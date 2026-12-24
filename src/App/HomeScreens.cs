@@ -16,6 +16,7 @@ namespace AimTrainer.App
         bool helper, measuring;
         double counts;
         string measured;
+        double keep;                // cm/360 to hold while the game is being switched, 0 = typed in
 
         public static readonly string[] GameNames = Names();
         static string[] Names()
@@ -27,17 +28,21 @@ namespace AimTrainer.App
 
         public void Load(Profile p)
         {
+            keep = 0;
             Game = p.Game;
             Dpi = Num.Short(p.Dpi, 0);
             Sens = Num.Short(p.Sens, 5);
         }
+
+        /// <summary>Slider and settings file together can be less than the slider's lowest step.</summary>
+        static double Least(GameInfo g) { return g.Id == GameId.R6 ? 0.01 : g.SensMin; }
 
         public bool Read(out double dpi, out double sens)
         {
             sens = 0;
             GameInfo g = Games.Get(Game);
             return Num.TryParse(Dpi, out dpi) && dpi >= 50 && dpi <= 50000
-                && Num.TryParse(Sens, out sens) && sens >= g.SensMin && sens <= g.SensMax;
+                && Num.TryParse(Sens, out sens) && sens >= Least(g) && sens <= g.SensMax;
         }
 
         public string Problem()
@@ -45,8 +50,8 @@ namespace AimTrainer.App
             double d, s;
             GameInfo g = Games.Get(Game);
             if (Dpi.Length > 0 && (!Num.TryParse(Dpi, out d) || d < 50 || d > 50000)) return "DPI is usually between 400 and 6400.";
-            if (Sens.Length > 0 && (!Num.TryParse(Sens, out s) || s < g.SensMin || s > g.SensMax))
-                return g.Name + " allows " + Num.Short(g.SensMin, 2) + " to " + Num.Short(g.SensMax, 2) + ".";
+            if (Sens.Length > 0 && (!Num.TryParse(Sens, out s) || s < Least(g) || s > g.SensMax))
+                return g.Name + " allows " + Num.Short(Least(g), 2) + " to " + Num.Short(g.SensMax, 2) + ".";
             return null;
         }
 
@@ -69,7 +74,8 @@ namespace AimTrainer.App
                     // Keep the feel: carry the cm/360 over to the new game's scale.
                     double d, s;
                     bool ok = Read(out d, out s);
-                    double cm = ok ? Games.Cm360(Game, s, d) : 0;
+                    double cm = !ok ? 0 : keep > 0 ? keep : Games.Cm360(Game, s, d);
+                    keep = cm;
                     Game = (GameId)i;
                     if (ok) Sens = Num.Short(Games.SensFromCm360(Game, cm, d), 5);
                     changed = true;
@@ -79,12 +85,16 @@ namespace AimTrainer.App
             GameInfo g = Games.Get(Game);
             float col = (w - 20) / 2;
             u.Text("Mouse DPI", x, y, Theme.Small, Theme.Muted);
-            changed |= u.Field("dpi", ref Dpi, x, y + 22, col, Theme.Mid, 6, "for example 800", true);
+            bool typed = u.Field("dpi", ref Dpi, x, y + 22, col, Theme.Mid, 6, "for example 800", true);
             u.Text(u.Fit("In-game: " + g.SensLabel, col, Theme.Small), x + col + 20, y, Theme.Small, Theme.Muted);
-            changed |= u.Field("sens", ref Sens, x + col + 20, y + 22, col, Theme.Mid, 8, "", true);
+            typed |= u.Field("sens", ref Sens, x + col + 20, y + 22, col, Theme.Mid, 8, "", true);
+            if (typed) { changed = true; keep = 0; }
+            double nd, ns, now = Read(out nd, out ns) ? Games.Cm360(Game, ns, nd) : 0;
             y += 72;
             string problem = Problem();
             if (problem != null) u.Text(problem, x, y, Theme.Small, Theme.Warn);
+            else if (keep > 0 && now > 0 && Math.Abs(now / keep - 1) > 0.01) u.Text(g.Name + " has no closer value. Before it was " + Num.F(keep, 1) + " cm.", x, y, Theme.Small, Theme.Warn);
+            else if (Game == GameId.R6 && ns != Math.Round(ns)) u.Text("Slider and GameSettings.ini together, as one number.", x, y, Theme.Small, Theme.Faint);
             else u.Text("The DPI is in your mouse software, or on the mouse maker's page.", x, y, Theme.Small, Theme.Faint);
             if (!helper && u.Link("Measure it", x + w, y, Theme.Small, Theme.Accent, 1)) { helper = true; measured = null; }
             y += 30;
@@ -115,6 +125,7 @@ namespace AimTrainer.App
                     {
                         double nice = Math.Round(dpi / 50) * 50;
                         Dpi = Num.Short(nice, 0);
+                        keep = 0;
                         measured = "Measured about " + Num.Short(nice, 0) + " DPI. Do it twice to be sure.";
                         changed = true;
                     }

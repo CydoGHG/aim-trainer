@@ -308,6 +308,7 @@ public static partial class CoreTests
             SensResult f = SensFinder.Fit(l, 43, Noon.AddMinutes(7));
             conf[kind] = f.Confidence;
             True(f.HasResult && !f.Flat && f.Steps.Count == 5 && f.Steps[0].Rounds == 2 && f.Steps[0].Parts != null && f.Steps[0].Parts.Lag == -1, "steps");
+            True(f.Fine && f.Explanation.Contains("No need to change"), "43 is already right");
             if (kind == 0) r = f; else Near(f.BestCm360, r.BestCm360, 1e-9, "mistakes never move the answer");
             foreach (string s in f.Reasons) Note("+ {0}", s);
             foreach (string s in f.Against) Note("- {0}", s);
@@ -326,6 +327,11 @@ public static partial class CoreTests
         foreach (SensRound q in SensTestPlan.Full(43, 3).Rounds) fresh.Add(Made(q, fresh.Count, (float)(70 - 60 * Math.Pow(Math.Log(q.Cm360 / 43), 2)), 5, 5));
         both = new List<SensPoint>(old); both.AddRange(fresh);
         True(SensFinder.Fit(both, 43, Noon).BestCm360 == SensFinder.Fit(fresh, 43, Noon).BestCm360, "old and new mixed");
+        // The profile's game decides, not the one of the last round.
+        foreach (SensPoint p in fresh) { p.Game = GameId.Valorant; p.Parts.Speed = 90; }
+        double shooter = SensFinder.Fit(fresh, 43, Noon).Steps[0].Score, asked = SensFinder.Fit(fresh, 43, Noon, GameId.Apex).Steps[0].Score;
+        foreach (SensPoint p in fresh) p.Game = GameId.Apex;
+        True(shooter > asked + 1 && asked == SensFinder.Fit(fresh, 43, Noon).Steps[0].Score, "weights of the asked game");
         foreach (GameId id in Enum.GetValues(typeof(GameId))) { double sum = 0; foreach (double w in SensScore.Weights(id)) sum += w; Near(sum, 100, 1e-9, "weights of " + id); }
     }
 
@@ -340,7 +346,7 @@ public static partial class CoreTests
         {
             SensResult r = SensFinder.Fit(t, 43, Noon.AddMinutes(7));
             if (!r.Split) continue;
-            True(r.SmallBestCm360 < r.WideBestCm360 && r.Explanation.Contains("wrist"), "the wrong way round");
+            True(r.SmallBestCm360 < r.WideBestCm360 && r.SplitNote.Contains("wrist") && r.Explanation.EndsWith(r.SplitNote), "the wrong way round");
             right++; small += r.SmallBestCm360; wide += r.WideBestCm360; text = r.Explanation;
         }
         Note("small flicks best at 35, wide at 53 cm: said so in {0} of {1} tests, on average {2:0} and {3:0} cm. {4}", right, b.Length, small / right, wide / right, text);

@@ -20,6 +20,7 @@ public static partial class CoreTests
         Add(l, "sens: learning does not hide the best value", LearningAndPeak);
         Add(l, "sens: no false winners", FalseWinners);
         Add(l, "games: real cm of the rounded values", RealCm);
+        Add(l, "storage: old on-target colour", OldHotColor);
         Add(l, "storage: two open copies", TwoCopies);
         Add(l, "storage: many programs at once", ManyPrograms);
     }
@@ -231,6 +232,35 @@ public static partial class CoreTests
     }
 
     // ---- two copies ----
+
+    static void OldHotColor()
+    {
+        string dir = Folder("look");
+        try
+        {
+            Store s = new Store(dir);
+            Profile p = s.CreateProfile("Kim");
+            string file = Path.Combine(dir, "profiles", p.Id + ".json"), now = new TargetStyle().HotColor;
+            foreach (string c in new string[] { "#47CBA8", "#47cba8", "#FF4D4D", "#47CBA9" })
+            {
+                p.Style.HotColor = c;
+                p.StylePresets.Clear();
+                p.StylePresets.Add(new TargetStyle()); p.StylePresets[0].Name = "Mine"; p.StylePresets[0].HotColor = c; p.StylePresets[0].Color = "#47CBA8";
+                s.SaveProfile(p);
+                Profile q = new Store(dir).LoadProfiles()[0];
+                True(q.Style.HotColor == c && q.StylePresets[0].HotColor == c, "a colour picked now stays: " + c);
+
+                // The same file as an earlier version wrote it.
+                string text = File.ReadAllText(file), old = text.Replace("\"Look\":1,", "");
+                True(old != text, "no mark in the file");
+                File.WriteAllText(file, old);
+                q = new Store(dir).LoadProfiles()[0];
+                string want = string.Equals(c, "#47CBA8", StringComparison.OrdinalIgnoreCase) ? now : c;
+                True(q.Style.HotColor == want && q.StylePresets[0].HotColor == want && q.StylePresets[0].Color == "#47CBA8", "{0} became {1}", c, q.Style.HotColor);
+            }
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 
     static void TwoCopies()
     {

@@ -362,6 +362,8 @@ namespace AimTrainer.Core
         public bool Split;
         /// <summary>Only when Split, otherwise 0.</summary>
         public double SmallBestCm360, WideBestCm360;
+        /// <summary>The sentence about it, which is also the end of Explanation. Empty when not Split.</summary>
+        public string SplitNote = "";
         public bool HasResult;
         public double BestCm360;
         public double LowCm360;
@@ -370,6 +372,8 @@ namespace AimTrainer.Core
         public double Confidence;
         /// <summary>True when the differences were too small to matter, so the current value is kept.</summary>
         public bool Flat;
+        /// <summary>The current value is already in the best range and practically as good as BestCm360.</summary>
+        public bool Fine;
         public string Explanation;
     }
 

@@ -136,6 +136,70 @@ namespace AimTrainer.App
             return l;
         }
 
+        /// <summary>
+        /// A test with all parts, best at top. side: 1 = flies past when fast and stops short when slow, 0 = no difference,
+        /// -1 = the other way round. apart: how far small and wide flicks want different values (log).
+        /// </summary>
+        static List<SensPoint> Full(double top, double side, double apart, double depth = 60)
+        {
+            Random r = new Random(4);
+            List<SensPoint> l = Points(top, 60, 0, 10);
+            foreach (SensPoint p in l)
+            {
+                double x = Math.Log(p.Cm360 / top), n = r.NextDouble() - 0.5, drop = depth * x * x;
+                Func<double, float> at = delegate(double v) { return (float)Math.Max(3, Math.Min(97, v + n + r.NextDouble() - 0.5)); };
+                p.Mode = "sens"; p.Game = a.P.Game;
+                p.OvershootPct = at(20 - 40 * side * x); p.UndershootPct = at(18 + 32 * side * x);
+                p.ShakeDegS = at(9 - 5 * side * x); p.WideMs = 270 + (float)(90 * side * x + 4 * n);
+                p.SmallScore = at(64 - 60 * (x + apart) * (x + apart)); p.WideScore = at(60 - 60 * (x - apart) * (x - apart));
+                SensParts s = p.Parts = new SensParts();
+                s.Speed = at(58 - drop); s.FirstShot = at(81 - drop); s.Landing = at(63 - drop); s.Corrections = at(55 - drop);
+                s.Balance = at(84 - drop); s.Straight = at(77 - drop); s.Steady = at(61);
+                s.OnTarget = at(66 - drop); s.TrackError = at(57 - drop); s.Lag = at(62 - drop - 14 * x); s.Shake = at(52 - drop + 14 * x); s.Turns = at(48);
+                p.Score = SensScore.Total(s, p.Game);
+            }
+            return l;
+        }
+
+        static void SensShots(Profile p)
+        {
+            GameId game = p.Game;
+            double sens = p.Sens, cm = a.Cm360;
+            p.SensPoints = Full(cm * 1.12, 1, 0);
+            Show("70_sens_result", new SensScreen());
+            SensScreen s = (SensScreen)a.Current;
+            s.ShowDetails(-1);
+            Shot("70_sens_details");
+            s.ShowDetails(0);
+            Shot("70_sens_details_fast");
+            p.SensPoints = Full(cm * 1.05, -1, 0.3);
+            Show("71_sens_split_against", new SensScreen());
+            p.SensPoints = Full(cm * 2, 1, 0);
+            Show("71_sens_edge", new SensScreen());
+            p.SensPoints = Points(cm * 1.12, 70, 1.5, 10);
+            Show("71_sens_old_points", new SensScreen());
+            ((SensScreen)a.Current).ShowDetails(-1);
+            Shot("71_sens_old_details");
+            p.SensPoints = Full(cm, 0, 0, 0);
+            Show("71_sens_flat", new SensScreen());
+            p.SensPoints = Full(cm, 1, 0).GetRange(0, 3);
+            Show("72_sens_unfinished", new SensScreen());
+
+            a.Go(new SettingsScreen());
+            a.Frame();
+            a.U.In.MouseX = a.U.X0 + 380; a.U.In.MouseY = 244; a.U.In.Pressed = true;     // Rainbow Six
+            a.Frame();
+            Shot("73_settings_other_game");
+
+            p.Game = GameId.R6; p.Sens = 6;
+            p.SensPoints = Full(a.Cm360 * 1.1, 1, 0);
+            Show("74_sens_rainbow", new SensScreen());
+            ((SensScreen)a.Current).ShowExact();
+            Shot("74_sens_rainbow_exact");
+            p.Game = game; p.Sens = sens;
+            p.SensPoints = Full(cm, 1, 0);
+        }
+
         // ---- every state ----
 
         static void All()
@@ -274,12 +338,7 @@ namespace AimTrainer.App
 
             OnlineShots();
 
-            p.SensPoints = Points(a.Cm360 * 1.12, 70, 1.5, 10);
-            Show("70_sens_result", new SensScreen());
-            p.SensPoints = Points(a.Cm360, 0, 6, 10);
-            Show("71_sens_flat", new SensScreen());
-            p.SensPoints = Points(a.Cm360, 40, 3, 3);
-            Show("72_sens_unfinished", new SensScreen());
+            SensShots(p);
 
             foreach (TrainingProgram t in Training.Programs) if (t.Id == "valorant") { p.ProgramId = t.Id; p.ProgramStartedUtc = now.AddDays(-1); }
             Add(Record("peek", 60, "train", now.AddMinutes(-20), new SimPlayer(60), 60, null));

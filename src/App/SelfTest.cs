@@ -307,6 +307,53 @@ namespace AimTrainer.App
             Check(tested.Count == 5, "five different values were really played");
             Check(SensFinder.Fit(a.P.SensPoints, a.Cm360, DateTime.UtcNow).HasResult, "the finder has an answer");
             Check(a.P.Sens == sens, "the sensitivity is never changed by itself");
+            Check(a.P.SensPoints.TrueForAll(delegate(SensPoint q) { return q.Game == GameId.Valorant && q.Mode == "sens" && q.Parts != null; }), "every round keeps its game and all its parts");
+            SwitchGame();
+        }
+
+        static void Click(float x, float y)
+        {
+            Press(delegate(UiInput i) { i.MouseX = x; i.MouseY = y; i.Pressed = true; });
+            a.U.In.MouseX = a.U.In.MouseY = -1000;
+        }
+
+        /// <summary>Clicks a game in the settings.</summary>
+        static void PickGame(GameId g)
+        {
+            a.Go(new SettingsScreen());
+            Frame(0.01);
+            float cell = (530 - 16) / 3f;
+            Click(a.U.X0 + (int)g % 3 * (cell + 8) + 20, 170 + 24 + (int)g / 3 * 40 + 10);
+        }
+
+        static void SwitchGame()
+        {
+            Dictionary<GameId, double> score = new Dictionary<GameId, double>();
+            foreach (GameId g in new GameId[] { GameId.Valorant, GameId.Apex })
+            {
+                a.P.Game = g;
+                a.Go(new SensScreen());
+                Frame(0.01);
+                double all = 0, want = 0;
+                foreach (SensStep s in ((SensScreen)a.Current).Result.Steps) all += s.Score * s.Rounds;
+                foreach (SensPoint q in a.P.SensPoints) want += SensScore.Total(q.Parts, g);
+                score[g] = all;
+                Check(Math.Abs(all - want) < 0.01, "the finder weighs the rounds for " + Games.Get(g).Name);
+            }
+            Check(Math.Abs(score[GameId.Valorant] - score[GameId.Apex]) > 0.1 && a.P.SensPoints.TrueForAll(delegate(SensPoint q) { return q.Game == GameId.Valorant; }),
+                "another game counts the same rounds differently and leaves them as they were");
+            a.P.Game = GameId.Valorant;
+
+            double sens = a.P.Sens, cm = a.Cm360;
+            PickGame(GameId.R6);
+            Check(a.P.Game == GameId.R6 && Math.Abs(a.Cm360 / cm - 1) < 0.15, "switching the game keeps the feel as closely as the game allows");
+            Click(a.U.X0 + 20, 204);
+            Check(a.P.Game == GameId.Valorant && a.P.Sens == sens, "switching there and back changes nothing");
+
+            // Slider plus file, as one number in the profile: the round then really has the wanted cm/360.
+            SensSetting six = Games.Setting(GameId.R6, cm, a.P.Dpi);
+            double both = Math.Round(six.Sens * six.Multiplier / Games.R6Multiplier, 5);
+            Check(!six.Close && Math.Abs(Games.Cm360(GameId.R6, both, a.P.Dpi) / cm - 1) < 0.001, "Rainbow Six with its file reaches the exact value");
         }
 
         static void Reload(string dir)

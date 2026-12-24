@@ -7,7 +7,8 @@ A small, fast aim trainer for Windows. It uses the sensitivity of your game, sho
 - Reaction test in milliseconds with every single try, shoot or leave, and pick the signal
 - Tactical drills in the style of Valorant: a range test with 30 heads in three difficulties, duels, holding an angle with your crosshair height, clearing corners and one tap
 - Warm-ups of 3, 6 and 10 minutes, one for tactical shooters and one made for you, training programmes with a goal for each day
-- A blind sensitivity finder, with the matching value for Valorant, CS2, Apex Legends, Overwatch 2, Fortnite and Rainbow Six Siege
+- A blind sensitivity finder that weighs speed, flying past, corrections, shaking and following for your game and tells
+  you why. It gives the matching value for Valorant, CS2, Apex Legends, Overwatch 2, Fortnite and Rainbow Six Siege
 - Every flick to look at again in slow motion, progress by drill, direction and distance
 - Balls, cubes or squares in your own size, speed and colours, scoped aim with your game's scopes
 - No account. Nothing is sent unless you turn on online scores, and then only the name you chose, a random player number with its key and, for each ranked run, drill, score, accuracy and time

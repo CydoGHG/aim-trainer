@@ -210,8 +210,9 @@ namespace AimTrainer.Core
         /// <summary>
         /// A parabola over log(cm/360), each test with its own level and trend, older tests counting less. The answer only
         /// becomes confident when flat scores with this much scatter could hardly have produced the curve.
+        /// playedGame: whose weights to use, normally the profile's; without it, those of the last round.
         /// </summary>
-        public static SensResult Fit(IList<SensPoint> points, double currentCm360, DateTime nowUtc)
+        public static SensResult Fit(IList<SensPoint> points, double currentCm360, DateTime nowUtc, GameId? playedGame = null)
         {
             double current = Sane(currentCm360);
             SensResult res = new SensResult();
@@ -230,7 +231,7 @@ namespace AimTrainer.Core
             if (parts) l.RemoveAll(delegate(SensPoint p) { return p.Parts == null; });
             l = Sorted(l);
             int[] test = Tests(l);
-            GameId game = l.Count > 0 ? l[l.Count - 1].Game : GameId.Valorant;
+            GameId game = playedGame != null ? playedGame.Value : l.Count > 0 ? l[l.Count - 1].Game : GameId.Valorant;
             Func<SensPoint, double> score = delegate(SensPoint p)
             {
                 double v = p.Parts != null ? SensScore.Total(p.Parts, game) : p.Score;
@@ -260,7 +261,7 @@ namespace AimTrainer.Core
                 res.LowCm360 = current * Math.Exp(lo); res.HighCm360 = current * Math.Exp(hi);
                 res.Confidence = Math.Min(0.15, trust);
                 res.Explanation = FindingWriter.F("No clear winner between {0:0} and {1:0} cm/360: the differences are no bigger than "
-                    + "your normal ups and downs. Keep your current sensitivity.", res.LowCm360, res.HighCm360) + SplitText(res);
+                    + "your normal ups and downs. Keep your current sensitivity.", res.LowCm360, res.HighCm360) + (res.SplitNote = SplitText(res));
                 return res;
             }
 
@@ -285,15 +286,15 @@ namespace AimTrainer.Core
             else
             {
                 res.Confidence = Math.Min(0.95, trust * (1 - 0.6 * (to - from) / (hi - lo)));
-                bool fine = 0 >= from && 0 <= to && Value(b, c, best) - Value(b, c, 0) < 1;
-                res.Explanation = fine
+                res.Fine = 0 >= from && 0 <= to && Value(b, c, best) - Value(b, c, 0) < 1;
+                res.Explanation = res.Fine
                     ? FindingWriter.F("Your best range is about {0:0} to {1:0} cm/360, and your current {2:0} is already in it. No need to change.",
                         res.LowCm360, res.HighCm360, current)
                     : FindingWriter.F("You play best around {0:0} cm/360, somewhere between {1:0} and {2:0}. Your current value is {3:0}.",
                         res.BestCm360, res.LowCm360, res.HighCm360, current);
             }
             Explain(res, q, l, test, current, nowUtc, parts);
-            res.Explanation += SplitText(res);
+            res.Explanation += res.SplitNote = SplitText(res);
             return res;
         }
 

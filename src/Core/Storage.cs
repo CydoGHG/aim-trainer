@@ -33,7 +33,8 @@ namespace AimTrainer.Core
         const int FileVersion = 1;
         const int MaxJson = 32 * 1024 * 1024, MaxHistory = 20000, MaxPoints = 2000, MaxPresets = 100;
 
-        public class ProfileFile { public int Version; public Profile Profile; }
+        /// <summary>Look: 0 = saved when the on-target colour was still the bright one, see NewLook.</summary>
+        public class ProfileFile { public int Version; public int Look; public Profile Profile; }
         public class FriendFile { public int Version; public ScoreCard Card; }
         public class SettingsFile { public int Version; public AppSettings Settings; }
 
@@ -231,6 +232,7 @@ namespace AimTrainer.Core
                 lock (seen) seen.TryGetValue(p.Id, out old);
                 ProfileFile f = new ProfileFile();
                 f.Version = FileVersion;
+                f.Look = 1;
                 f.Profile = disk == null ? p : Merge(p, disk, old);
                 WriteJson(file, f, disk != null || !File.Exists(file));
                 lock (seen) seen[p.Id] = new Seen(p);
@@ -398,6 +400,7 @@ namespace AimTrainer.Core
                 return null;
             }
             Repair(f.Profile);
+            if (f.Look < 1) NewLook(f.Profile);
             return f.Profile;
         }
 
@@ -469,6 +472,17 @@ namespace AimTrainer.Core
             // An unset date read as local time would move by some hours at the very start of the calendar.
             if (t.Year < 1970) return new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
             return t.Kind == DateTimeKind.Local ? t.ToUniversalTime() : DateTime.SpecifyKind(t, DateTimeKind.Utc);
+        }
+
+        /// <summary>
+        /// The old default could hardly be told from the crosshair. Done once per file, so whoever picks that colour later keeps it.
+        /// </summary>
+        static void NewLook(Profile p)
+        {
+            List<TargetStyle> all = new List<TargetStyle>(p.StylePresets);
+            all.Add(p.Style);
+            foreach (TargetStyle s in all)
+                if (string.Equals(s.HotColor, "#47CBA8", StringComparison.OrdinalIgnoreCase)) s.HotColor = new TargetStyle().HotColor;
         }
 
         static void Repair(TargetStyle s)
