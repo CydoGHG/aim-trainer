@@ -181,6 +181,7 @@ namespace AimTrainer.App
                 : info.Blurb;
             u.Para(text, x, 268, 600, Theme.Lead, Theme.Muted);
             if (info.IsScoped) u.Text("The right mouse button scopes in.", x, 330, Theme.Body, Theme.Muted);
+            PlayScreen.InexactNote(a, u, x, 442, 0);
             double wait = AutoSeconds - (a.Time - shownAt);
             bool counting = auto && index > 0 && !a.Headless;
             string label = counting ? "Start (" + Math.Max(1, (int)Math.Ceiling(wait)) + ")" : "Start";

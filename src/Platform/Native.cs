@@ -56,6 +56,7 @@ namespace AimTrainer.Platform
     internal struct RAWMOUSEINPUT
     {
         [FieldOffset(0)] public uint Type;
+        [FieldOffset(8)] public IntPtr Device;
         [FieldOffset(24)] public ushort Flags;
         [FieldOffset(28)] public ushort ButtonFlags;
         [FieldOffset(30)] public short ButtonData;
@@ -134,6 +135,7 @@ namespace AimTrainer.Platform
         public static extern int RegisterRawInputDevices(RAWINPUTDEVICE* devices, uint count, uint size);
         [DllImport("user32.dll")]
         public static extern uint GetRawInputData(IntPtr raw, uint command, void* data, uint* size, uint headerSize);
+        [DllImport("user32.dll")] public static extern int GetSystemMetrics(int index);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern int SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern int GetClientRect(IntPtr hwnd, RECT* rect);

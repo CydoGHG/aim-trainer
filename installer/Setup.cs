@@ -28,6 +28,7 @@ namespace AimTrainer.Setup
         public bool Quiet, Uninstall, NoLaunch, Desktop, RemoveData;
         public string Dir, TestRoot, Render;
         public double Scale;
+        public int Hold;
 
         public static Options Parse(string[] args)
         {
@@ -45,11 +46,12 @@ namespace AimTrainer.Setup
                 else if (name == "/dir" && value.Length > 0) o.Dir = value;
                 else if (name == "/testroot" && value.Length > 0) o.TestRoot = value;
                 else if (name == "/render" && value.Length > 0) o.Render = value;   // tests only
+                else if (name == "/hold") int.TryParse(value, out o.Hold);   // tests only: an open message box
                 else if (name == "/scale") double.TryParse(value, System.Globalization.NumberStyles.Float,
                     System.Globalization.CultureInfo.InvariantCulture, out o.Scale);
                 else throw new SetupException(3, "Unknown option: " + a);
             }
-            if ((o.RemoveData || o.Render != null) && o.TestRoot == null)
+            if ((o.RemoveData || o.Render != null || o.Hold != 0) && o.TestRoot == null)
                 throw new SetupException(3, "This option only works together with /testroot.");
             return o;
         }
@@ -440,8 +442,11 @@ namespace AimTrainer.Setup
             }
         }
 
-        /// <summary>Removes what the manifest lists. Returns a note for the player, or null.</summary>
-        public static string Uninstall(Places p, bool removeData)
+        /// <summary>
+        /// Removes what the manifest lists. Returns a note for the player, or null. finish must be called once
+        /// nothing keeps this process open any more: it takes care of the running exe and the folder.
+        /// </summary>
+        public static string Uninstall(Places p, bool removeData, out Action finish)
         {
             Manifest m = Manifest.Read(p.Dir);
             string registered = p.Registered("InstallLocation");
@@ -496,8 +501,9 @@ namespace AimTrainer.Setup
                 catch (UnauthorizedAccessException) { note = "Some training data could not be removed: " + p.Data; }
             }
 
-            if (deleteSelf) DeleteSelfLater(self, p.Dir);
-            else Files.RemoveIfEmpty(p.Dir);
+            // The delete loop only waits about a minute, so it must not start while a message box is still open.
+            if (deleteSelf) finish = delegate { DeleteSelfLater(self, p.Dir); };
+            else finish = delegate { Files.RemoveIfEmpty(p.Dir); };
             return note;
         }
 
@@ -762,6 +768,36 @@ namespace AimTrainer.Setup
             catch (Exception e) { return Fail(quiet, 1, "Setup could not finish: " + e.Message); }
         }
 
+        /// <summary>
+        /// True if the data folder holds the key to scores on the online leaderboard, or a deletion that has not
+        /// reached it yet. Both live in online\ below the data folder.
+        /// </summary>
+        static bool HoldsOnlineKey(string data)
+        {
+            string online = Path.Combine(data, "online");
+            if (!Directory.Exists(online)) return false;
+            try
+            {
+                if (Directory.GetFiles(online, "*.key", SearchOption.AllDirectories).Length > 0) return true;
+                foreach (string queue in Directory.GetFiles(online, "queue.json", SearchOption.AllDirectories))
+                    if (File.ReadAllText(queue).Contains("\"Deletes\":[{")) return true;
+                return false;
+            }
+            catch (IOException) { return true; }   // cannot tell: better to warn
+            catch (UnauthorizedAccessException) { return true; }
+        }
+
+        static string DataQuestion(string data)
+        {
+            string text = "Also delete your training data (profiles, results, settings)?\n\n" + data
+                + "\n\nChoose No to keep it for a later install.";
+            if (HoldsOnlineKey(data))
+                text += "\n\nThis data holds the key to your online scores. Without it they can never be deleted. "
+                    + "To delete them first, choose Cancel, then use Settings, \"Delete my online scores\", "
+                    + "in Aim Trainer while you are online.";
+            return text;
+        }
+
         static int RunUninstall(Options o, Places p)
         {
             bool removeData = o.RemoveData;
@@ -770,15 +806,22 @@ namespace AimTrainer.Setup
             {
                 if (MessageBox.Show("Remove Aim Trainer from this PC?", title, MessageBoxButtons.YesNo,
                         MessageBoxIcon.Question) != DialogResult.Yes) return 0;
-                removeData = Directory.Exists(p.Data) && MessageBox.Show(
-                    "Also delete your training data (profiles, results, settings)?\n\n" + p.Data
-                    + "\n\nChoose No to keep it for a later install.", title, MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) == DialogResult.Yes;
+                removeData = false;
+                if (Directory.Exists(p.Data))
+                {
+                    // Cancel stops the whole uninstall, so the app is still there to delete the online scores.
+                    DialogResult answer = MessageBox.Show(DataQuestion(p.Data), title,
+                        HoldsOnlineKey(p.Data) ? MessageBoxButtons.YesNoCancel : MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2);
+                    if (answer == DialogResult.Cancel) return 0;
+                    removeData = answer == DialogResult.Yes;
+                }
             }
             string note;
+            Action finish;
             while (true)
             {
-                try { note = Installer.Uninstall(p, removeData); break; }
+                try { note = Installer.Uninstall(p, removeData, out finish); break; }
                 catch (SetupException e)
                 {
                     if (o.Quiet || e.Code != 2 || MessageBox.Show(e.Message, title, MessageBoxButtons.RetryCancel,
@@ -787,6 +830,8 @@ namespace AimTrainer.Setup
             }
             if (!o.Quiet) MessageBox.Show(note ?? "Aim Trainer was removed.", title);
             else if (note != null) Console.Error.WriteLine(note);
+            if (o.Hold > 0) Thread.Sleep(o.Hold * 1000);
+            finish();
             return 0;
         }
 

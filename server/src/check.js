@@ -7,10 +7,11 @@ const EARLIEST = 1577836800; // 2020-01-01
 
 /** An answer that ends the request. The code is all the caller learns. */
 export class Refuse extends Error {
-	constructor(status, code) {
+	constructor(status, code, retry) {
 		super(code);
 		this.status = status;
 		this.code = code;
+		this.retry = retry; // seconds, if other than usual
 	}
 }
 

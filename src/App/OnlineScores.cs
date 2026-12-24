@@ -15,6 +15,7 @@ namespace AimTrainer.App
         string boardProfile;
         /// <summary>For pictures: this is shown and nothing is ever connected.</summary>
         public BoardState DemoBoard;
+        public string DemoProblem;
 
         /// <summary>address null = there is no online leaderboard and nothing about it is shown.</summary>
         public void SetOnline(string address)
@@ -67,7 +68,7 @@ namespace AimTrainer.App
 
         public BoardState OnlineRows(string scenarioId) { return DemoBoard ?? board.Get(scenarioId); }
         public void RefreshOnline(string scenarioId) { if (board != null) board.Refresh(scenarioId); }
-        public string OnlineProblem { get { return board == null ? null : board.LastError; } }
+        public string OnlineProblem { get { return DemoProblem ?? (board == null ? null : board.LastError); } }
         public bool OnlineDeletePending { get { return board != null && board.DeletePending; } }
 
         /// <summary>Deletes everything on the server and turns online scores off, so nothing new appears by itself.</summary>

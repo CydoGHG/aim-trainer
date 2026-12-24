@@ -160,11 +160,19 @@ namespace AimTrainer.App
             Shot("12_library_hover", null, a.U.X0 + 200, 205);
             Show("13_library_group", new LibraryScreen("Tactical"));
             Show("14_progress_rounds", new ProgressScreen("range_medium"));
+            Show("14_progress_one_flick", new ProgressScreen("micro"));
+            Show("14_progress_one_tracking", new ProgressScreen("track_react"));
+            Show("14_progress_one_reaction", new ProgressScreen("react_simple"));
             Flows.Drill(a, "react_simple", null);
             Shot("15_play_ready_rounds");
 
             Flows.Drill(a, "wide_flick", null);
             Shot("20_play_ready");
+            sim.Absolute = true;
+            Shot("20_play_ready_inexact");
+            Flows.Sens(a, false);
+            Shot("31_sens_start_inexact");
+            sim.Absolute = false;
             a.LastOptic = "operator_1";
             Flows.Drill(a, "scope_flick", null);
             Shot("21_play_ready_scope");
@@ -173,11 +181,19 @@ namespace AimTrainer.App
             cubes.Style.Shape = TargetShape.Cube; cubes.Style.Color = "#FF8A3D"; cubes.Style.Outline = true;
             Playing("23_play_cubes", "speed_grid", cubes, 5, false);
             RunOptions squares = new RunOptions();
-            squares.Style.Shape = TargetShape.Square; squares.Style.HotColor = "#47CBA8";
-            Playing("24_play_tracking", "track_smooth", squares, 8, false);
+            squares.Style.Shape = TargetShape.Square;
+            Playing("24_play_tracking", "track_smooth", squares, 8, false, On);
+            Playing("24_play_on_ball", "track_smooth", null, 8, false, On);
+            RunOptions cube = new RunOptions();
+            cube.Style.Shape = TargetShape.Cube;
+            Playing("24_play_on_cube", "track_smooth", cube, 8, false, On);
+            Playing("24_play_over_ball", "wide_flick", null, 2, false, Over);
+            Playing("24_play_over_cube", "wide_flick", cube, 2, false, Over);
+            Playing("24_play_over_square", "wide_flick", squares, 2, false, Over);
             RunOptions scope = new RunOptions();
             scope.OpticId = "marshal";
-            Playing("25_play_scope", "scope_track", scope, 7, false);
+            Playing("25_play_scope", "scope_track", scope, 7, false, On);
+            Playing("25_play_scope_over", "scope_flick", scope, 2, false, delegate(RunSession r) { return r.Scoped && Over(r); });
             Playing("26_play_paused", "wide_flick", null, 6, true);
             Count("27_play_countdown", "micro");
             Playing("28_play_peek", "peek", null, 5, false);
@@ -187,6 +203,7 @@ namespace AimTrainer.App
             Playing("29_play_go", "react_gonogo", null, 1, false, TargetState.Go);
             Playing("29_play_leave", "react_gonogo", null, 1, false, TargetState.Leave);
             Playing("29_play_react", "react_simple", null, 0.5, false, TargetState.Go);
+            Playing("29_play_react_ms", "react_simple", null, 5, false, delegate(RunSession r) { return r.Run.LastMs > 0 && Has(r, TargetState.Waiting); });
             Playing("29_play_range", "range_easy", null, 3, false);
             Playing("29_play_hold", "angle_hold", null, 2, false);
             Playing("29_play_corners", "site_clear", null, 3, false);
@@ -220,6 +237,15 @@ namespace AimTrainer.App
             Result("45_result_reaction", Record("react_simple", 60, "train", now, soon, 52, null));
             Result("46_result_range", Record("range_hard", 60, "train", now, new SimPlayer(47), 47, null));
             Result("47_result_hold", Record("angle_hold", 60, "train", now, new SimPlayer(48), 48, null));
+            SimPlayer low = new SimPlayer(53);
+            low.Low = 3;
+            Result("47_result_hold_low", Record("angle_hold", 60, "train", now, low, 53, null));
+            SimPlayer quick = new SimPlayer(54);
+            quick.Reaction = 0.18;
+            Result("45_result_reaction_best", Record("react_simple", 60, "train", now, quick, 54, null));
+            a.Go(new ResultScreen(Flows.Spec("react_simple", 60, "train", null), Record("react_simple", 60, "other", now, soon, 55, null)));
+            Shot("45_result_reaction_hover", null, a.U.X0 + 200, 250);
+            a.P.History.RemoveAt(a.P.History.Count - 1);
             Result("48_result_gonogo", Record("react_gonogo", 60, "train", now, new SimPlayer(49), 49, null));
             Result("49_result_duel", Record("duel", 60, "train", now, new SimPlayer(50), 50, null));
             Show("44_lesson", new LessonScreen(Lessons.Get("overshoot"), "wide_flick", a.Home));
@@ -310,6 +336,13 @@ namespace AimTrainer.App
             Show("84_settings_online", s);
             s.AskDelete();
             Shot("85_settings_online_delete");
+            a.DemoProblem = "Some online scores could not be deleted from here: their key belongs to another PC or Windows account. "
+                + "Ask the owner of the board to delete player 0a1b2c3d4e5f60718293a4b5c6d7e8f9.";
+            s = new SettingsScreen();
+            Show("86_settings_online_problem", s);
+            s.ReadProblem();
+            Shot("87_online_problem");
+            a.DemoProblem = null;
             a.AnswerOnline(false);
             a.DemoBoard = null;
         }
@@ -354,8 +387,20 @@ namespace AimTrainer.App
 
         static void Playing(string name, string id, RunOptions o, double seconds, bool pause, TargetState state)
         {
+            Playing(name, id, o, seconds, pause, delegate(RunSession r) { return Has(r, state); });
+        }
+
+        /// <summary>The crosshair is on a target that shows it / is over a target that does not.</summary>
+        static bool On(RunSession s) { return s.TargetCount > 0 && s.Targets[0].Hot; }
+        static bool Over(RunSession s)
+        {
+            return s.TargetCount > 0 && !s.Targets[0].Hot && Math.Abs(s.Targets[0].Yaw - s.Yaw) + Math.Abs(s.Targets[0].Pitch - s.Pitch) < s.Targets[0].RadiusDeg * 0.6;
+        }
+
+        static void Playing(string name, string id, RunOptions o, double seconds, bool pause, Predicate<RunSession> when)
+        {
             PlayScreen p = Start(id, o);
-            while (!p.IsRunning || p.Session.Now < seconds || p.Session.AllHidden || !Has(p.Session, state))
+            while (!p.IsRunning || p.Session.Now < seconds || p.Session.AllHidden || !when(p.Session))
             {
                 if (p.IsRunning) sim.Play(p.Session, 0.008); else sim.Wait(0.05);
                 targets[0].Bind();

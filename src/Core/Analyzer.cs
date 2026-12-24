@@ -74,7 +74,7 @@ namespace AimTrainer.Core
                     // Before the signal there is nothing to move to, and the reaction test needs no movement.
                     if (drill != null && (drill.AnyClick || Scoring.Early(t, t.EndT))) continue;
                     double start = Math.Max(Scoring.Start(t), t.Killed ? lastKill : 0);
-                    FlickResult f = AnalyzeFlick(run, path, t, start, ref next);
+                    FlickResult f = AnalyzeFlick(run, path, t, single ? null : click, start, ref next);
                     if (f != null) a.Flicks.Add(f);
                     if (t.Killed) lastKill = t.EndT;
                 }
@@ -305,7 +305,8 @@ namespace AimTrainer.Core
 
         // ---- one flick ----
 
-        static FlickResult AnalyzeFlick(RunRecord run, Path p, TargetTrack t, double start, ref int click)
+        /// <summary>Null when there is nothing to judge. others: all targets, if several are up at once.</summary>
+        static FlickResult AnalyzeFlick(RunRecord run, Path p, TargetTrack t, List<TargetTrack> others, double start, ref int click)
         {
             int i0 = Math.Max(0, (int)Math.Round(start / Ms)), i1 = Math.Min(p.N - 1, (int)Math.Floor(t.EndT / Ms));
 
@@ -313,16 +314,22 @@ namespace AimTrainer.Core
             while (click < run.Clicks.Count && run.Clicks[click].T <= start) click++;
             int misses = 0;
             double clickError = 0;
+            bool elsewhere = false;
             while (click < run.Clicks.Count && run.Clicks[click].T <= t.EndT)
             {
                 ClickEvent c = run.Clicks[click++];
-                if (!c.Hit) { misses++; continue; }
+                if (!c.Hit)
+                {
+                    misses++;
+                    if (!elsewhere) elsewhere = WentFor(others, t, c.T, c.Yaw, c.Pitch);
+                    continue;
+                }
                 float cx, cy;
                 t.PositionAt(c.T, out cx, out cy);
                 clickError = Geo.Dist(c.Yaw, c.Pitch, cx, cy);
             }
             int n = i1 - i0 + 1;
-            if (n < 20) return null;
+            if (n < 20 || elsewhere) return null;
 
             double[] tx = new double[n], ty = new double[n];
             TargetPath(t, i0, n, tx, ty);
@@ -333,29 +340,40 @@ namespace AimTrainer.Core
 
             // Aim speed
             double[] vx = new double[n], vy = new double[n], speed = new double[n];
-            int top = 0;
             for (int i = 0; i < n; i++)
             {
                 int k = i0 + i, a = Math.Max(0, k - 1), b = Math.Min(p.N - 1, k + 1);
                 vx[i] = (p.Sx[b] - p.Sx[a]) * cos / ((b - a) * Ms);
                 vy[i] = (p.Sy[b] - p.Sy[a]) / ((b - a) * Ms);
                 speed[i] = Math.Sqrt(vx[i] * vx[i] + vy[i] * vy[i]);
-                if (speed[i] > speed[top]) top = i;
+            }
+            int from = AfterLeftover(speed), top = from;
+            if (from == 0 && speed[0] > 8 && !t.Killed) return null;        // the old movement ran out and no new one came
+            // The main movement is the first one that gets anywhere, not the fastest: after stopping halfway, the second
+            // half can be just as fast. A twitch before it does not count.
+            double wx = (tx[from] - p.X[i0 + from]) * cos, wy = ty[from] - p.Y[i0 + from], w2 = wx * wx + wy * wy;
+            for (int i = from; i < n; i++)
+            {
+                if (speed[i] > speed[top]) { top = i; continue; }
+                if (speed[top] < 8 || speed[i] >= 0.12 * speed[top]) continue;
+                double gx = (p.X[i0 + i] - p.X[i0 + from]) * cos, gy = p.Y[i0 + i] - p.Y[i0 + from];
+                if (gx * wx + gy * wy >= 0.15 * w2) break;
+                bool more = false;
+                for (int k = i; k < n && !more; k++) more = speed[k] >= 8 && speed[k] > 0.3 * speed[top];
+                if (!more) break;
+                top = i;
             }
             double peak = speed[top];
             if (peak < 8) return null;
 
             // From where the aim was to where the target is during the movement
-            double sx = (tx[top] - p.X[i0]) * cos, sy = ty[top] - p.Y[i0];
+            double sx = (tx[top] - p.X[i0 + from]) * cos, sy = ty[top] - p.Y[i0 + from];
             double way = Math.Sqrt(sx * sx + sy * sy);
             if (way < 1e-6) return null;
             double ux = sx / way, uy = sy / way;
 
             // Reaction
             double go = Math.Max(8, 0.05 * peak);
-            int from = 0;
-            while (from < top && speed[from] > go) from++;      // still moving from the last target
-            if (from == top) from = 0;
             int move = -1, run15 = 0;
             for (int i = from; i <= top && move < 0; i++)
             {
@@ -379,15 +397,17 @@ namespace AimTrainer.Core
                 if (rel != speed) rel[i] = Math.Sqrt(gx * gx + gy * gy);
             }
             int end = n - 1;
+            bool ended = false;
             for (int i = top + 1; i < n; i++)
             {
-                if (along[i] <= 0) { end = i; break; }
+                if (along[i] <= 0) { end = i; ended = true; break; }
                 if (rel[i] >= 0.12 * peak) continue;
                 bool low = true;
                 for (int d = 1; d <= 10 && i + d < n && low; d++) low = rel[i] <= rel[i + d];
-                if (low) { end = i; break; }
+                if (low) { end = i; ended = true; break; }
             }
             if (!t.Killed && end + 150 > n) return null;        // gone before the movement was over
+            if (WentFor(others, t, start + end * Ms, p.X[i0 + end], p.Y[i0 + end])) return null;
 
             double ex = (p.X[i0 + end] - tx[end]) * cos, ey = p.Y[i0 + end] - ty[end];
             FlickResult f = new FlickResult();
@@ -405,7 +425,8 @@ namespace AimTrainer.Core
             double al = ex * ux + ey * uy, ac = -ex * uy + ey * ux;
             f.AlongErrorDeg = (float)al;
             f.AcrossErrorDeg = (float)ac;
-            if (Hit.Contains(t.Shape, tx[end], ty[end], r, p.X[i0 + end], p.Y[i0 + end])) f.Class = FlickClass.Clean;
+            // A hit on the way is a hit, wherever the hand would have stopped.
+            if ((t.Killed && !ended) || Hit.Contains(t.Shape, tx[end], ty[end], r, p.X[i0 + end], p.Y[i0 + end])) f.Class = FlickClass.Clean;
             else if (al > Hit.EdgeDeg(t.Shape, tx[end], ty[end], r, dir)) f.Class = FlickClass.Overshoot;
             else if (al < -Hit.EdgeDeg(t.Shape, tx[end], ty[end], r, dir + 180)) f.Class = FlickClass.Undershoot;
             else f.Class = FlickClass.OffAxis;
@@ -446,6 +467,38 @@ namespace AimTrainer.Core
             double lx = (p.X[i1] - p.X[i0]) * cos, ly = p.Y[i1] - p.Y[i0];
             f.PathEfficiency = len > 0 ? (float)Math.Min(1, Math.Sqrt(lx * lx + ly * ly) / len) : 0;
             return f;
+        }
+
+        /// <summary>Shot on the way, the hand still has to stop: that movement belongs to the last target.</summary>
+        static int AfterLeftover(double[] speed)
+        {
+            if (speed[0] <= 8) return 0;
+            double high = speed[0];
+            int dip = 0;
+            for (int i = 1; i < speed.Length; i++)
+            {
+                if (speed[i] > high && dip == 0) { high = speed[i]; continue; }
+                if (dip == 0 || speed[i] < speed[dip]) { dip = i; continue; }
+                if (speed[dip] < 0.6 * high && speed[i] > 8 && speed[i] > 1.6 * speed[dip]) return dip;
+            }
+            return 0;       // one movement right through to the next target
+        }
+
+        /// <summary>Is the aim beside another target that is up, and nearer to it than to this one?</summary>
+        static bool WentFor(List<TargetTrack> others, TargetTrack t, double at, double yaw, double pitch)
+        {
+            if (others == null) return false;
+            float x, y;
+            t.PositionAt(at, out x, out y);
+            double own = Geo.Dist(yaw, pitch, x, y) / t.RadiusDeg;
+            foreach (TargetTrack o in others)
+            {
+                if (o == t || Scoring.Start(o) > at || o.EndT <= at) continue;
+                o.PositionAt(at, out x, out y);
+                double d = Geo.Dist(yaw, pitch, x, y) / o.RadiusDeg;
+                if (d < 2.5 && d < own) return true;
+            }
+            return false;
         }
 
         static bool On(RunRecord run, TargetTrack t, double yaw, double pitch, double aimYaw, double aimPitch)

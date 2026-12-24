@@ -30,9 +30,9 @@ namespace AimTrainer.App
         public const uint Tint = 0x26EAEDF0;            // see-through light grey
 
         // The practice room, in the same hue
-        public const uint Floor = 0xFF1A2126;
+        public const uint Floor = 0xFF1A2125; // Floor, Wall and Grid: same distance between red, green and blue, see Draw3D
         public const uint Wall = 0xFF131A1E;
-        public const uint Grid = 0x70434F57;
+        public const uint Grid = 0x70474E52;
         public const uint Cover = 0xFF2C363D;
 
         /// <summary>A target that does not want to be shot yet: clearly there, clearly not teal.</summary>

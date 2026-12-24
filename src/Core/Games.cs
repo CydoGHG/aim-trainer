@@ -18,6 +18,26 @@ namespace AimTrainer.Core
         public string SensLabel;
     }
 
+    /// <summary>What to type into a game for a wanted cm/360, and what that really gives.</summary>
+    public class SensSetting
+    {
+        public GameId Game;
+        public double WantedCm360;
+        /// <summary>The in-game value, rounded as the game takes it, and the cm/360 it really gives.</summary>
+        public double Sens, Cm360;
+        /// <summary>How far that is from the wanted cm/360, in percent; above 0 = slower.</summary>
+        public double OffPct;
+        /// <summary>Within 1 %: nobody feels that. Otherwise show Cm360 next to the value.</summary>
+        public bool Close;
+        /// <summary>
+        /// Only for games whose slider is too coarse, otherwise 0: the same Sens together with this multiplier hits the
+        /// wanted value. MultiplierName is the line in MultiplierFile, MultiplierCm360 what the pair really gives.
+        /// </summary>
+        public double Multiplier, MultiplierCm360;
+        public string MultiplierName, MultiplierFile;
+        public const int MultiplierDecimals = 6;
+    }
+
     public static class Games
     {
         const double CmPerInch = 2.54;
@@ -66,6 +86,37 @@ namespace AimTrainer.Core
             double s = 360.0 * CmPerInch / (cm * dpi * g.YawPerSens);
             s = Math.Max(g.SensMin, Math.Min(g.SensMax, s));
             return Math.Round(s, g.Decimals, MidpointRounding.AwayFromZero);
+        }
+
+        /// <summary>MouseSensitivityMultiplierUnit in R6's GameSettings.ini; YawPerSens is measured at this default.</summary>
+        public const double R6Multiplier = 0.02;
+
+        public static SensSetting Setting(GameId id, double cm, double dpi)
+        {
+            SensSetting s = new SensSetting();
+            s.Game = id;
+            s.WantedCm360 = cm;
+            s.Sens = SensFromCm360(id, cm, dpi);
+            s.Cm360 = Cm360(id, s.Sens, dpi);
+            if (!(cm > 0) || !(s.Cm360 > 0) || double.IsInfinity(cm)) return s;
+            s.OffPct = 100 * (s.Cm360 / cm - 1);
+            s.Close = Math.Abs(s.OffPct) <= 1;
+            if (id == GameId.R6)
+            {
+                s.MultiplierName = "MouseSensitivityMultiplierUnit";
+                s.MultiplierFile = "GameSettings.ini";
+                s.Multiplier = Math.Max(0.0001, Math.Min(1, Math.Round(R6Multiplier * s.Cm360 / cm, SensSetting.MultiplierDecimals)));
+                s.MultiplierCm360 = s.Cm360 * R6Multiplier / s.Multiplier;
+            }
+            return s;
+        }
+
+        /// <summary>One entry per game, in the order of All.</summary>
+        public static List<SensSetting> Settings(double cm, double dpi)
+        {
+            List<SensSetting> l = new List<SensSetting>();
+            foreach (GameInfo g in list) l.Add(Setting(g.Id, cm, dpi));
+            return l;
         }
 
         /// <summary>

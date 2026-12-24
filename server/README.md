@@ -58,6 +58,12 @@ Now the line you need:
 | Block a player and remove their scores | `Send-Admin block @{ player = $id; blocked = $true }` |
 | Allow them again | `Send-Admin block @{ player = $id; blocked = $false }` |
 
+Players can delete their own scores in the app. If they moved to another PC or Windows account, the app has lost their key;
+it then shows their player id and asks them to turn to you. Check with them that the scores are theirs, because every id
+is public, and use the line "Remove all scores of a player". To delete the name as well, open **D1**, `aim-trainer-board`,
+**Console** in Cloudflare and run `DELETE FROM players WHERE id = 'THE-ID'` afterwards. The app keeps showing the hint when
+the player presses delete again; it cannot see that you did it.
+
 The board shows it after half a minute at the latest. A removed player can send new scores, a blocked one cannot. Somebody
 who deletes their data on their own PC becomes a new player, so blocking stops annoying people, not determined ones.
 
@@ -67,7 +73,8 @@ characters the admin actions stay switched off.
 ## Delete everything
 
 - **Only the scores and names:** Cloudflare, **Storage & databases**, **D1**, `aim-trainer-board`, **Console**. Run
-  `DELETE FROM scores`, then `DELETE FROM players`.
+  `DELETE FROM scores`, then `DELETE FROM players`,
+  `DELETE FROM networks` and `DELETE FROM days`.
 - **The whole server:** delete the Worker (**Settings**, at the very bottom), then the database (**D1**,
   `aim-trainer-board`, **Settings**, **Delete**), then the copied repository on GitHub. Remove `online.json` from the app.
 
@@ -84,9 +91,15 @@ Per player a random id, the display name, the SHA-256 of a random secret, whethe
 they made on their last active day. Per player and drill the best score, its accuracy and when it was reached. Names, ids
 and scores are public.
 
-No IP address is stored or logged. Cloudflare sees addresses, as with every website, and its rate limiter counts requests per
-address for a minute. Request logs are switched off. Cloudflare keeps an automatic backup of the database for 7 days, so
-deleted data is gone from there a week later.
+No IP address is stored or logged in readable form. To limit new players per internet connection, a first score stores a
+keyed hash of the address (for IPv6 only its first part) and a count, without a link to the player. The key is random and new every
+day and also contains the admin password, so hashes of different days cannot be compared. Hash and key are deleted
+shortly after midnight UTC. While they exist, somebody with both the database and the admin password could test whether a certain
+address was there.
+
+Cloudflare sees addresses, as with every website, and its rate limiter counts requests per address for a minute. Request logs
+are switched off. Cloudflare keeps an automatic backup of the database for 7 days, so
+deleted data, including those hashes and keys, is gone from there a week later.
 
 ## Limits of the free plan
 
@@ -97,14 +110,30 @@ used up the server answers with errors until midnight; the app keeps waiting sco
 |---|---|---|---|
 | A run that is no new best | 1 | 2 | 0 |
 | A new best | 1 | about 5 | about 4 |
+| A player's first score | 1 | about 10 | about 6 |
 | Looking at a board | 1 | up to 200, then none for 30 seconds | 0 |
 | Your place, if it is not in the top 100 | with the board | 1, and up to 1,000 per drill every 10 minutes | 0 |
 
 An example: with 20 runs, 5 new bests and 10 looks at a board, a player needs about 35 requests, 20 written rows and
 at most 3,000 read rows. That is enough for roughly **1,000 players a day**, and for more while the boards are short.
 
-The server also limits: 30 writes and 90 reads a minute per internet connection, 200 changes a day per player, 2,000 new
-players a day in total. The numbers are at the top of `src/index.js` and in `wrangler.jsonc`.
+The server also limits: 30 writes and 90 reads a minute per internet connection, 200 changes a day per player,
+20 new players a day per internet connection and 2,000 in total. The numbers are at the top of `src/index.js` and in `wrangler.jsonc`.
+
+### If somebody floods it
+
+These limits stop a single annoying person, not a determined attack from many addresses. Refused requests count too, so such a flood
+can use up the 100,000 free requests of a day, or the 2,000 places for new players.
+
+What happens then: Cloudflare answers with an error until midnight UTC, so the online board pauses. Nothing is lost and nothing costs money on
+the free plan. The aim trainer keeps working, keeps waiting scores on the PC and sends them later.
+
+What you can do:
+- Wait. The next day starts fresh.
+- Take the board offline for a while: Worker, **Settings**, **Domains & Routes**, switch off `workers.dev`. Switch it on again later.
+- If it keeps happening, put the Worker on a domain of your own at Cloudflare. There you can block addresses or
+  countries before they reach the Worker. Players need the new address in `online.json`.
+- Workers Paid (a monthly fee) lifts the daily limit, but then a flood can cost money.
 
 Scores come from the players' own PCs. The server refuses impossible values and floods, but a determined cheater can send
 a believable one.

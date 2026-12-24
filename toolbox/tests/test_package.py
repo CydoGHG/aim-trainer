@@ -176,6 +176,34 @@ class InstallerTest(unittest.TestCase):
         self.assertFalse(os.path.exists(self.data))
         self.wait_gone(self.dir)
 
+    def data_question(self):
+        """The text of the uninstaller's data question, read from the exe without showing anything."""
+        script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+                  "$t=[Reflection.Assembly]::LoadFile($env:AT_EXE).GetType('AimTrainer.Setup.Program');"
+                  "$m=$t.GetMethod('DataQuestion',[Reflection.BindingFlags]'NonPublic,Static');"
+                  "$m.Invoke($null,[object[]]@($env:AT_DATA))")
+        done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+                              env=dict(os.environ, AT_EXE=self.setups["old"], AT_DATA=self.data),
+                              capture_output=True, timeout=60, check=True, creationflags=subprocess.CREATE_NO_WINDOW)
+        return done.stdout.decode("utf-8-sig")
+
+    def test_data_question_warns_about_online_scores(self):
+        player = os.path.join(self.data, "online", "p1")
+        write(os.path.join(player, "queue.json"), b'{"Scores":[],"Names":[],"Deletes":[]}')
+        text = self.data_question()
+        self.assertIn("Also delete your training data", text)
+        self.assertNotIn("online scores", text)
+        for name, content in (("p1.key", b"x"), ("queue.json", b'{"Deletes":[{"Profile":"p1","Key":"k"}]}')):
+            shutil.rmtree(player)
+            write(os.path.join(player, name), content)
+            self.assertIn('Settings, "Delete my online scores"', self.data_question(), name)
+
+    def test_uninstall_exe_goes_even_if_the_box_stays_open(self):
+        self.install()
+        done = self.uninstall("/hold=70")   # longer than the delete loop waits
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.wait_gone(self.dir)
+
     def test_file_in_use(self):
         self.install()
         with open(self.path("AimTrainer.exe"), "rb"):

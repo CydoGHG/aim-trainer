@@ -110,6 +110,9 @@ uniform vec2 uLine; // half line width in pixels, screen height / 1080
 uniform vec3 uCentre;
 uniform vec3 uHalf;
 out vec4 oColor;
+// Lighter and darker by adding grey. Red, green and blue then stay the same number of steps apart and are rounded
+// together, so no pixel changes its hue. Multiplying lets them step one by one: coloured patches in colours this dark.
+vec3 shade(vec3 c, float light) { return c + dot(c, vec3(0.2126, 0.7152, 0.0722)) * (light - 1.0); }
 float lines(vec2 at, vec2 pixel) {
     vec2 d = abs(fract(at - 0.5) - 0.5) / pixel;
     vec2 l = clamp(uLine.x + 0.5 - d, 0.0, 1.0) * (1.0 - smoothstep(0.12, 0.4, pixel));
@@ -122,7 +125,7 @@ float finer(vec2 at, vec2 pixel, float n) {
 }
 void main() {
     vec2 pixel = max(sqrt(dFdx(vGrid) * dFdx(vGrid) + dFdy(vGrid) * dFdy(vGrid)), 1e-7);
-    vec3 base = vKind < 0.5 ? uFloor.rgb : vKind < 1.5 ? uWall.rgb : uWall.rgb * 0.8;
+    vec3 base = vKind < 0.5 ? uFloor.rgb : vKind < 1.5 ? uWall.rgb : shade(uWall.rgb, 0.8);
     vec3 q = max(uHalf - abs(vPos - uCentre), 0.0);
     float corner = max(min(q.x, q.y), min(max(q.x, q.y), q.z)); // distance to the nearest edge of this face
     // Soft light in the middle of every face. Of the three axes one is the face's own normal and always 0.
@@ -130,11 +133,12 @@ void main() {
     float far = max(e.x, max(e.y, e.z));
     float near = max(min(e.x, e.y), min(max(e.x, e.y), e.z));
     float light = mix(0.72, 1.22, smoothstep(0.0, 1.0, sqrt(far * near)));
-    base *= light * (1.0 - 0.2 * exp(-corner * 0.8));
+    base = shade(base, light * (1.0 - 0.2 * exp(-corner * 0.8)));
     float g = max(lines(vGrid, pixel), max(0.65 * finer(vGrid, pixel, 5.0), 0.45 * finer(vGrid, pixel, 25.0)));
-    vec3 col = mix(base, uGrid.rgb * light, g * uGrid.a);
+    vec3 col = mix(base, shade(uGrid.rgb, light), g * uGrid.a);
     float noise = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453) - 0.5;
-    oColor = vec4(col + noise / 255.0, 1.0); // hides the steps of dark gradients
+    // The noise hides the steps of dark gradients. Rounded here and once for all three, because the card rounds each by itself.
+    oColor = vec4(col + (floor(col.r * 255.0 + noise + 0.5) / 255.0 - col.r), 1.0);
 }";
 
         const float HalfRoom = 9, FloorY = -1.7f, CeilingY = 4.3f;

@@ -67,6 +67,7 @@ public static partial class CoreTests
             bool hit = run.OnClick(t, round > 5 ? 30 : 0, 0);
             True(hit == (round > 1), "try {0}: {1}", round + 1, hit);
             True(run.RoundsDone == round + 1, "one click ends the try");
+            Near(run.LastMs, hit ? 200 : 0, 1.01, "time of this try");
             True(go > 0, "signal");
         }
         double score = run.LiveScore;

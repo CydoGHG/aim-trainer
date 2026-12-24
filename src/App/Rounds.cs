@@ -175,9 +175,11 @@ namespace AimTrainer.App
             u.Ring(cx, cy, r, 1.5f, Theme.Muted);
             u.Rect(cx - 9, ay - 1, 18, 2, Theme.Accent);
             u.Rect(cx - 1, ay - 9, 2, 18, Theme.Accent);
-            bool level = off < 0.1f;
+            string deg = Num.F(off, 1) + "\u00B0";
+            // Inside the head it is a small thing, outside it costs the shot.
+            string said = off < 0.1f ? "at head height" : off < radiusDeg ? deg + (a.PlacementUpDeg > 0 ? " above" : " below") + " the middle" : deg + " too " + (a.PlacementUpDeg > 0 ? "high" : "low");
             u.Text("Your crosshair waited", x + 112, cy - 30, Theme.Small, Theme.Muted);
-            u.Text(level ? "at head height" : Num.F(off, 1) + "\u00B0 too " + (a.PlacementUpDeg > 0 ? "high" : "low"), x + 112, cy - 8, Theme.Lead, Theme.Text, true);
+            u.Text(said, x + 112, cy - 8, Theme.Lead, Theme.Text, true);
         }
     }
 }

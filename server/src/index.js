@@ -8,6 +8,7 @@ const BOARD_MS = 30000;
 const PLACES_MS = 600000;
 const CHANGES_PER_DAY = 200; // per player: new bests and renames
 const NEW_PLAYERS_PER_DAY = 2000; // for everybody together
+const NEW_PLAYERS_PER_NETWORK = 20; // per day and internet connection
 
 // Lives as long as this copy of the Worker does. Losing it only costs a few database reads.
 const cache = new Map();
@@ -17,9 +18,13 @@ export default {
 		try {
 			return await route(request, env);
 		} catch (e) {
-			if (e instanceof Refuse) return answer(e.status, { error: e.code });
+			if (e instanceof Refuse) return answer(e.status, { error: e.code }, e.retry);
 			return answer(503, { error: "unavailable" });
 		}
+	},
+	/** Once a day, see "triggers" in wrangler.jsonc. */
+	async scheduled(event, env) {
+		await env.DB.batch(forgetDaysBefore(env, Math.floor(Date.now() / 86400000)));
 	},
 };
 
@@ -73,16 +78,17 @@ async function submit(request, env) {
 		checkChanges(old, day);
 		work.push(changePlayer(env, id, hash, name, day));
 	} else {
-		const today = await env.DB.prepare("SELECT players FROM days WHERE day = ?1").bind(day).first();
-		if (today && today.players >= NEW_PLAYERS_PER_DAY) throw new Refuse(503, "busy");
+		const network = await admitNew(request, env, day);
 		work.push(
 			env.DB.prepare(
-				"INSERT INTO players (id, hash, name, day, changes) VALUES (?1, ?2, ?3, ?4, 1) ON CONFLICT (id) DO NOTHING",
-			).bind(id, hash, name, day),
+				"INSERT INTO networks (day, network, players) VALUES (?1, ?2, 1) ON CONFLICT (day, network) DO UPDATE SET players = players + 1",
+			).bind(day, network),
+			// Counted again here, for requests that arrive at the same moment.
 			env.DB.prepare(
-				"INSERT INTO days (day, players) VALUES (?1, 1) ON CONFLICT (day) DO UPDATE SET players = players + 1",
-			).bind(day),
-			env.DB.prepare("DELETE FROM days WHERE day < ?1").bind(day),
+				"INSERT INTO players (id, hash, name, day, changes) SELECT ?1, ?2, ?3, ?4, 1 FROM networks " +
+					"WHERE day = ?4 AND network = ?5 AND players <= ?6 ON CONFLICT (id) DO NOTHING",
+			).bind(id, hash, name, day, network, NEW_PLAYERS_PER_NETWORK),
+			env.DB.prepare("UPDATE days SET players = players + 1 WHERE day = ?1").bind(day),
 		);
 	}
 	// Owner and best score are checked again here: two requests can arrive at the same moment.
@@ -94,9 +100,40 @@ async function submit(request, env) {
 				"achieved = excluded.achieved WHERE excluded.score > scores.score",
 		).bind(id, hash, s.drill, s.score, s.accuracy, s.achieved),
 	);
-	await env.DB.batch(work);
+	const done = await env.DB.batch(work);
+	if (!old && !done[1].meta.changes && !done[3].meta.changes) throw new Refuse(429, "too_many", 3600);
 	cache.delete("board " + s.drill);
 	return answer(200, { best: true });
+}
+
+/** Refuses when there were too many new players today. Otherwise returns the caller's network as today's hash. */
+async function admitNew(request, env, day) {
+	const find = env.DB.prepare("SELECT players, nonce FROM days WHERE day = ?1").bind(day);
+	let today = await find.first();
+	if (!today) {
+		const done = await env.DB.batch([
+			...forgetDaysBefore(env, day),
+			env.DB.prepare("INSERT INTO days (day, players, nonce) VALUES (?1, 0, ?2) ON CONFLICT (day) DO NOTHING").bind(
+				day,
+				hex(crypto.getRandomValues(new Uint8Array(32))),
+			),
+			find,
+		]);
+		today = done[3].results[0];
+	}
+	if (today.players >= NEW_PLAYERS_PER_DAY) throw new Refuse(503, "busy");
+	// The admin secret is part of the key, so the database alone is not enough to find an address by trying them all.
+	const bytes = new TextEncoder().encode(today.nonce + (env.ADMIN_SECRET || ""));
+	const key = await crypto.subtle.importKey("raw", bytes, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+	const address = network(request.headers.get("CF-Connecting-IP") || "unknown", 3);
+	const hash = hex(new Uint8Array(await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(address))));
+	const seen = await env.DB.prepare("SELECT players FROM networks WHERE day = ?1 AND network = ?2").bind(day, hash).first();
+	if (seen && seen.players >= NEW_PLAYERS_PER_NETWORK) throw new Refuse(429, "too_many", 3600);
+	return hash;
+}
+
+function forgetDaysBefore(env, day) {
+	return ["DELETE FROM networks WHERE day < ?1", "DELETE FROM days WHERE day < ?1"].map((q) => env.DB.prepare(q).bind(day));
 }
 
 async function rename(request, env) {
@@ -258,8 +295,11 @@ async function credentials(request) {
 }
 
 async function sha256(text) {
-	const d = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text)));
-	return Array.from(d, (b) => b.toString(16).padStart(2, "0")).join("");
+	return hex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+}
+
+function hex(bytes) {
+	return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 }
 
 /** Compares two hashes in the same time wherever they differ. */
@@ -271,32 +311,35 @@ function same(a, b) {
 }
 
 /**
- * The address is only handed to Cloudflare's own counter, which forgets it after a minute. It is never stored or logged.
+ * The address is only handed to Cloudflare's own counter, which forgets it after a minute. It is not stored or logged.
  * Without the binding only the limits per player and per day are left.
  */
 async function limit(binding, request) {
 	if (!binding) return;
-	const { success } = await binding.limit({ key: network(request.headers.get("CF-Connecting-IP") || "unknown") });
+	const { success } = await binding.limit({ key: network(request.headers.get("CF-Connecting-IP") || "unknown", 4) });
 	if (!success) throw new Refuse(429, "too_many");
 }
 
-/** One household usually has a whole /64 of IPv6 addresses, so these count as one. */
-function network(ip) {
+/**
+ * IPv6 addresses count by their first groups of 16 bits: 4 is what a household has, 3 also covers rented servers that
+ * can choose between many of those.
+ */
+function network(ip, groups) {
 	if (!ip.includes(":")) return ip;
 	const [head, tail] = ip.split("::");
 	const h = head ? head.split(":") : [];
 	const t = tail ? tail.split(":") : [];
 	const zeros = tail === undefined ? 0 : Math.max(0, 8 - h.length - t.length);
-	return [...h, ...Array(zeros).fill("0"), ...t].slice(0, 4).join(":");
+	return [...h, ...Array(zeros).fill("0"), ...t].slice(0, groups).join(":");
 }
 
-function answer(status, body) {
+function answer(status, body, retry) {
 	const headers = {
 		"Content-Type": "application/json; charset=utf-8",
 		"Cache-Control": "no-store",
 		"X-Content-Type-Options": "nosniff",
 	};
-	if (status === 429) headers["Retry-After"] = "60";
+	if (status === 429) headers["Retry-After"] = String(retry || 60);
 	if (status === 503) headers["Retry-After"] = "600";
 	return new Response(JSON.stringify(body), { status, headers });
 }

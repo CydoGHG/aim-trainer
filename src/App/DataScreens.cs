@@ -201,11 +201,58 @@ namespace AimTrainer.App
             else
             {
                 u.TextMid(Num.Count(runs.Count, "run", "runs"), x + u.TextW(info.Name, Theme.Body, true) + 68, 104, Theme.Small, Theme.Faint);
-                Charts(a, u, info, x, 140);
+                if (runs.Count == 1) { if (OneRun(a, u, info, x, 140)) return; }
+                else Charts(a, u, info, x, 140);
                 Side(a, u, info, x + 790, 140, 330);
             }
             if (pick.List(a, u, x, 126)) Load(a);
         }
+
+        /// <summary>A chart with one point says nothing, so the numbers of that run are shown instead. True when the screen changed.</summary>
+        bool OneRun(App a, Ui u, ScenarioInfo info, float x, float y)
+        {
+            RunSummary s = runs[0];
+            int all = 0;
+            foreach (RunSummary h in a.P.History) if (h.ScenarioId == pick.Id && h.Mode != "warmup") all++;
+            u.Text(all > 1 ? "One run in this time range" : "One run so far", x, y, Theme.Title, Theme.Text, true);
+            u.Text(all > 1 ? "Pick a longer range above to see a trend." : "Play it again to see a trend.", x, y + 36, Theme.Body, Theme.Muted);
+            List<string> n = new List<string>(), v = new List<string>();
+            n.Add(info.ScoreRule == ScoreRule.Reaction ? "Median" : "Score"); v.Add(RoundView.Score(info, s));
+            n.Add("Skill, 0 to 100"); v.Add(Num.F(s.SkillScore, 0));
+            if (info.IsTracking)
+            {
+                n.Add("On target"); v.Add(Num.F(s.OnTargetPct, 0) + "%");
+                n.Add("Following late"); v.Add(Num.F(Math.Max(0, s.LagMs), 0) + " ms");
+                n.Add("Tremble"); v.Add(Some(s.ShakeDegS, 1, "\u00B0/s"));
+            }
+            else if (info.Rounds > 0)
+            {
+                if (info.ScoreRule != ScoreRule.Reaction) { n.Add("Until the hit"); v.Add(Some(s.MedianMs, 0, " ms")); }
+                if (info.ScoreRule != ScoreRule.Count) { n.Add(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : "Rounds won"); v.Add(s.Won + " of " + info.Rounds); }
+                n.Add("Fastest"); v.Add(Some(s.BestMs, 0, " ms"));
+                if (s.PlacementCount > 0) { n.Add("Crosshair away from head height"); v.Add(Num.F(s.PlacementHeightDeg, 1) + "\u00B0"); }
+            }
+            else
+            {
+                n.Add("Too far"); v.Add(Num.F(s.OvershootPct, 0) + "%");
+                n.Add("Too short"); v.Add(Num.F(s.UndershootPct, 0) + "%");
+                n.Add("Time per target"); v.Add(Some(s.MedianTotalMs, 0, " ms"));
+                n.Add("Accuracy"); v.Add(Num.F(s.AccuracyPct, 0) + "%");
+            }
+            const float w = 720, row = 40;
+            y += 84;
+            for (int i = 0; i < n.Count; i++, y += row)
+            {
+                u.Rect(x, y, w, 1, Theme.Line);
+                u.TextMid(n[i], x, y + row / 2, Theme.Body, Theme.Muted);
+                u.TextMid(v[i], x + w, y + row / 2, Theme.Body, Theme.Text, true, 1);
+            }
+            u.Rect(x, y, w, 1, Theme.Line);
+            if (!u.Button("Play again", x, y + 24, 160, Theme.Big, Kind.Primary)) return false;
+            Flows.Drill(a, info.Id, null);
+            return true;
+        }
+        static string Some(double v, int dec, string unit) { return v > 0 ? Num.F(v, dec) + unit : "\u2013"; }
 
         void Charts(App a, Ui u, ScenarioInfo info, float x, float y)
         {

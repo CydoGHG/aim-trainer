@@ -1,5 +1,6 @@
 """Tests of the online leaderboard's server. They use the browser page from toolbox/server_test.py."""
 import hashlib
+import hmac
 import json
 import pathlib
 import re
@@ -40,6 +41,7 @@ class FilesTest(unittest.TestCase):
         self.assertEqual([r["name"] for r in c["ratelimits"]], ["WRITES", "READS", "ADMINS"])
         self.assertTrue(all(r["simple"]["period"] in (10, 60) for r in c["ratelimits"]))
         self.assertIs(c["observability"]["enabled"], False)
+        self.assertEqual(len(c["triggers"]["crons"]), 1)
         p = json.loads((tool.SERVER / "package.json").read_text(encoding="utf-8"))
         self.assertIn("migrations apply DB --remote", p["scripts"]["deploy"])
         self.assertNotIn("dependencies", p)
@@ -150,7 +152,7 @@ class WorkerTest(unittest.TestCase):
         for text in self.rig.statements:
             count = max([int(n) for n in re.findall(r"\?(\d+)", text)] or [0])
             plan = " | ".join(r[3] for r in self.rig.query("EXPLAIN QUERY PLAN " + text, [1] * count))
-            self.assertNotRegex(plan, r"SCAN (s|p|scores|players)\b", text)
+            self.assertNotRegex(plan, r"SCAN (s|p|scores|players|networks|days)\b", text)
             self.assertNotIn("TEMP B-TREE", plan, text)
 
     def test_board_is_cached_for_a_short_time(self):
@@ -349,11 +351,66 @@ class WorkerTest(unittest.TestCase):
         self.submit(1)
         with self.rig.lock:
             self.rig.db.execute("UPDATE days SET players = 2000")
+        nonce = self.rig.query("SELECT nonce FROM days")
         self.refused(self.submit(2), 503, "busy")
         self.assertEqual(self.submit(1, 1500).status, 200)
         self.rig.later(86400)
         self.assertEqual(self.submit(2).status, 200)
         self.assertEqual(self.rig.query("SELECT players FROM days"), [(1,)])
+        self.assertNotEqual(self.rig.query("SELECT nonce FROM days"), nonce)
+
+    def come(self, n, ip):
+        return self.submit(n, headers=dict(keys(n), **{"CF-Connecting-IP": ip}))
+
+    def test_new_players_per_network(self):
+        for n in range(20):
+            self.assertEqual(self.come(n, "192.0.2.1").status, 200)
+        a = self.come(20, "192.0.2.1")
+        self.refused(a, 429, "too_many")
+        self.assertEqual(a.headers["retry-after"], "3600")
+        self.assertEqual(self.rig.query("SELECT players FROM days"), [(20,)])       # a flood does not use up the places
+        self.assertEqual(self.come(20, "192.0.2.2").status, 200)                    # others still get in
+        self.assertEqual(self.submit(3, 5000, headers=dict(keys(3), **{"CF-Connecting-IP": "192.0.2.1"})).status, 200)
+        # one rented IPv6 block, a new /64 each time
+        got = [self.come(100 + i, "2001:db8:7:%x::1" % i).status for i in range(25)]
+        self.assertEqual(got, [200] * 20 + [429] * 5)
+        self.rig.later(86400)
+        self.assertEqual(self.come(21, "192.0.2.1").status, 200)
+
+    def test_network_limit_at_the_same_moment(self):
+        threads = [threading.Thread(target=self.come, args=(n, "192.0.2.1")) for n in range(40)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM players"), [(20,)])
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM scores"), [(20,)])
+
+    def test_network_limit_between_reading_and_writing(self):
+        self.come(1, "192.0.2.1")
+        self.rig.meanwhile = "UPDATE networks SET players = 20"
+        self.refused(self.come(2, "192.0.2.1"), 429, "too_many")
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM players"), [(1,)])
+
+    def test_addresses_are_not_stored(self):
+        self.come(1, "192.0.2.1")
+        dump = "\n".join(self.rig.db.iterdump())
+        first = self.rig.query("SELECT day, network FROM networks")[0]
+        nonce = self.rig.query("SELECT nonce FROM days")[0][0]
+        self.assertNotIn("192.0.2", dump)
+        self.assertRegex(first[1], "^[0-9a-f]{64}$")
+        # not a plain hash, and the database alone does not lead to the address
+        self.assertNotEqual(first[1], hashlib.sha256(b"192.0.2.1").hexdigest())
+        self.assertNotEqual(first[1], hmac.new(nonce.encode(), b"192.0.2.1", "sha256").hexdigest())
+        self.assertEqual(first[1], hmac.new((nonce + tool.ADMIN).encode(), b"192.0.2.1", "sha256").hexdigest())
+        self.rig.cron()
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM networks"), [(1,)])
+        self.rig.later(86400)
+        self.come(2, "192.0.2.1")
+        self.assertNotIn(first[1], "\n".join(self.rig.db.iterdump()))
+        self.rig.later(2 * 86400)
+        self.rig.cron()                             # also gone when nobody new comes
+        self.assertEqual(self.rig.query("SELECT * FROM networks") + self.rig.query("SELECT * FROM days"), [])
 
     # ---- the owner ----
 

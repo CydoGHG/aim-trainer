@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace AimTrainer.Core
@@ -38,6 +39,7 @@ namespace AimTrainer.Core
 
         readonly string dir;
         readonly List<string> warnings = new List<string>();
+        readonly Dictionary<string, Seen> seen = new Dictionary<string, Seen>(StringComparer.OrdinalIgnoreCase);
 
         public Store(string dataDir)
         {
@@ -127,9 +129,22 @@ namespace AimTrainer.Core
             }
         }
 
+        static FileStream Open(string file)
+        {
+            for (int tries = 0; ; tries++)
+            {
+                try { return new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
+                catch (IOException)
+                {
+                    if (tries >= 4 || !File.Exists(file)) throw;    // another program may be replacing it right now
+                    System.Threading.Thread.Sleep(40);
+                }
+            }
+        }
+
         static byte[] ReadBounded(string file, int max)
         {
-            using (FileStream f = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            using (FileStream f = Open(file))
             {
                 if (f.Length > max) throw new InvalidDataException("the file is too large");
                 byte[] b = new byte[(int)f.Length];
@@ -200,17 +215,151 @@ namespace AimTrainer.Core
             return p;
         }
 
+        /// <summary>
+        /// Merges with what another open copy of the program saved in the meantime: runs and sensitivity points of both
+        /// are kept, presets and settings follow whoever changed them. p itself does not get the other copy's runs.
+        /// </summary>
         public void SaveProfile(Profile p)
         {
             string file = FileFor("profiles", p.Id, ".json");
             Repair(p);
-            ProfileFile f = new ProfileFile();
-            f.Version = FileVersion;
-            f.Profile = p;
-            WriteJson(file, f, !File.Exists(file) || ReadProfile(file) != null);
+            Mutex m = Lock();
+            try
+            {
+                Profile disk = File.Exists(file) ? ReadProfile(file) : null;
+                Seen old;
+                lock (seen) seen.TryGetValue(p.Id, out old);
+                ProfileFile f = new ProfileFile();
+                f.Version = FileVersion;
+                f.Profile = disk == null ? p : Merge(p, disk, old);
+                WriteJson(file, f, disk != null || !File.Exists(file));
+                lock (seen) seen[p.Id] = new Seen(p);
+            }
+            finally { m.ReleaseMutex(); m.Dispose(); }
         }
 
+        /// <summary>One program at a time may read, merge and write.</summary>
+        Mutex Lock()
+        {
+            string name;
+            using (System.Security.Cryptography.SHA256 h = System.Security.Cryptography.SHA256.Create())
+                name = BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(dir.TrimEnd('\\').ToUpperInvariant()))).Replace("-", "");
+            Mutex m = new Mutex(false, "Local\\AimTrainer" + name);
+            bool mine = false;
+            try { mine = m.WaitOne(10000); }
+            catch (AbandonedMutexException) { mine = true; }        // the other program was ended while saving; files stay whole
+            if (mine) return m;
+            m.Dispose();
+            throw new IOException("Another open copy of the aim trainer is still saving.");
+        }
+
+        /// <summary>What the caller had when it last loaded or saved a profile: the difference to now is its own work.</summary>
+        sealed class Seen
+        {
+            public readonly HashSet<string> Runs, Points;
+            public readonly Dictionary<string, string> Presets = new Dictionary<string, string>();
+            public readonly string Name, Aim, Style, Scope, Program;
+            public readonly bool Balanced;
+
+            public Seen(Profile p)
+            {
+                Runs = new HashSet<string>(Keys(p.History, RunKey));
+                Points = new HashSet<string>(Keys(p.SensPoints, PointKey));
+                foreach (TargetStyle s in p.StylePresets) Presets[s.Name] = Text(s);
+                Name = p.Name; Aim = AimText(p); Style = Text(p.Style); Scope = Text(p.ScopeSens); Program = ProgramText(p);
+                Balanced = p.BalancedTestDone;
+            }
+        }
+
+        static string Text(object o) { return Json().Serialize(o); }
+        static string Num(double v) { return v.ToString("R", System.Globalization.CultureInfo.InvariantCulture); }
+        static string AimText(Profile p) { return p.Game + " " + Num(p.Dpi) + " " + Num(p.Sens) + " " + p.SettingsConfirmed; }
+        static string ProgramText(Profile p) { return p.ProgramId + " " + Ms(p.ProgramStartedUtc); }
+        static long Ms(DateTime t) { return t.Ticks / TimeSpan.TicksPerMillisecond; }       // the file keeps no more
+        static string RunKey(RunSummary s) { return s.RunId ?? s.ScenarioId + " " + Ms(s.StartedUtc) + " " + Num(s.Score); }
+        static string PointKey(SensPoint s) { return Ms(s.WhenUtc) + " " + Num(s.Cm360) + " " + Num(s.Score); }
+
+        /// <summary>One key per entry; the second of two equal entries gets its own.</summary>
+        static List<string> Keys<T>(List<T> l, Func<T, string> key)
+        {
+            Dictionary<string, int> times = new Dictionary<string, int>();
+            List<string> r = new List<string>(l.Count);
+            foreach (T v in l)
+            {
+                string k = key(v);
+                int n;
+                times.TryGetValue(k, out n);
+                times[k] = n + 1;
+                r.Add(n == 0 ? k : k + "#" + n);
+            }
+            return r;
+        }
+
+        /// <summary>Mine, plus what is on disk and was not deleted here, in order of time.</summary>
+        static List<T> Union<T>(List<T> mine, List<T> disk, HashSet<string> seen, Func<T, string> key, Func<T, DateTime> when)
+        {
+            HashSet<string> have = new HashSet<string>(Keys(mine, key));
+            List<string> names = Keys(disk, key);
+            List<T> extra = new List<T>();
+            for (int i = 0; i < disk.Count; i++)
+                if (!have.Contains(names[i]) && (seen == null || !seen.Contains(names[i]))) extra.Add(disk[i]);
+            if (extra.Count == 0) return mine;
+            List<T> r = new List<T>(mine.Count + extra.Count);
+            int e = 0;
+            foreach (T v in mine)
+            {
+                while (e < extra.Count && when(extra[e]) < when(v)) r.Add(extra[e++]);
+                r.Add(v);
+            }
+            while (e < extra.Count) r.Add(extra[e++]);
+            return r;
+        }
+
+        static Profile Merge(Profile p, Profile disk, Seen old)
+        {
+            Profile r = new Profile();
+            r.Id = p.Id; r.CreatedUtc = p.CreatedUtc;
+            r.History = Union(p.History, disk.History, old == null ? null : old.Runs, RunKey, delegate(RunSummary s) { return s.StartedUtc; });
+            r.SensPoints = Union(p.SensPoints, disk.SensPoints, old == null ? null : old.Points, PointKey, delegate(SensPoint s) { return s.WhenUtc; });
+
+            Profile f = old != null && old.Name == p.Name ? disk : p;
+            r.Name = f.Name;
+            // These belong together: a DPI from one copy with a sensitivity from the other would be a third setting.
+            f = old != null && old.Aim == AimText(p) ? disk : p;
+            r.Game = f.Game; r.Dpi = f.Dpi; r.Sens = f.Sens; r.SettingsConfirmed = f.SettingsConfirmed;
+            r.Style = (old != null && old.Style == Text(p.Style) ? disk : p).Style;
+            r.ScopeSens = (old != null && old.Scope == Text(p.ScopeSens) ? disk : p).ScopeSens;
+            f = old != null && old.Program == ProgramText(p) ? disk : p;
+            r.ProgramId = f.ProgramId; r.ProgramStartedUtc = f.ProgramStartedUtc;
+            r.BalancedTestDone = (old != null && old.Balanced == p.BalancedTestDone ? disk : p).BalancedTestDone;
+
+            foreach (TargetStyle s in p.StylePresets)
+            {
+                string was = null;
+                bool unchanged = old != null && old.Presets.TryGetValue(s.Name, out was) && was == Text(s);
+                TargetStyle there = unchanged ? disk.StylePresets.Find(delegate(TargetStyle d) { return d.Name == s.Name; }) : s;
+                if (there != null) r.StylePresets.Add(there);       // otherwise deleted in the other copy
+            }
+            foreach (TargetStyle d in disk.StylePresets)
+                if (!p.StylePresets.Exists(delegate(TargetStyle s) { return s.Name == d.Name; }) && (old == null || !old.Presets.ContainsKey(d.Name)))
+                    r.StylePresets.Add(d);
+            Repair(r);      // the limits
+            return r;
+        }
+
+        /// <summary>
+        /// Load once and keep the result: what is missing from it at the next save counts as deleted.
+        /// </summary>
         public List<Profile> LoadProfiles()
+        {
+            List<Profile> l = ReadProfiles();
+            lock (seen)
+                foreach (Profile p in l)
+                    if (!seen.ContainsKey(p.Id)) seen[p.Id] = new Seen(p);
+            return l;
+        }
+
+        List<Profile> ReadProfiles()
         {
             List<Profile> l = new List<Profile>();
             foreach (string file in Files("profiles"))
@@ -285,9 +434,18 @@ namespace AimTrainer.Core
             p.SensPoints = p.SensPoints ?? new List<SensPoint>();
             p.SensPoints.RemoveAll(delegate(SensPoint s)
             {
-                return s == null || !Finite(s.Cm360) || !Finite(s.Score) || !Finite(s.OvershootPct) || !Finite(s.UndershootPct);
+                return s == null || !Finite(s.Cm360) || !Finite(s.Score) || !Finite(s.OvershootPct) || !Finite(s.UndershootPct)
+                    || !Finite(s.SmallScore) || !Finite(s.WideScore) || !Finite(s.WideMs) || !Finite(s.ShakeDegS);
             });
-            foreach (SensPoint s in p.SensPoints) s.WhenUtc = Utc(s.WhenUtc);
+            foreach (SensPoint s in p.SensPoints)
+            {
+                s.WhenUtc = Utc(s.WhenUtc);
+                if (s.Mode != "sens" && s.Mode != "refine") s.Mode = null;
+                if (!Enum.IsDefined(typeof(GameId), s.Game)) s.Game = GameId.Valorant;
+                if (s.Parts == null) continue;
+                foreach (float v in SensScore.List(s.Parts))
+                    if (!(v == -1 || (v >= 0 && v <= 100))) { s.Parts = null; break; }
+            }
             if (p.SensPoints.Count > MaxPoints) p.SensPoints.RemoveRange(0, p.SensPoints.Count - MaxPoints);
 
             p.Style = p.Style ?? new TargetStyle();
@@ -369,7 +527,7 @@ namespace AimTrainer.Core
         {
             List<LeaderboardRow> l = new List<LeaderboardRow>();
             HashSet<string> own = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (Profile p in LoadProfiles())
+            foreach (Profile p in ReadProfiles())
             {
                 own.Add(p.Id);
                 RunSummary b = ScoreCode.Best(p, scenarioId);

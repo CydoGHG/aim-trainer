@@ -15,6 +15,8 @@ namespace AimTrainer.App
         public double Pace = 1;
         /// <summary>Share of signals that are answered before they come.</summary>
         public double Hasty = 0;
+        /// <summary>Degrees below head height at which the crosshair is brought back to a hidden target. 0 = it stays where it was.</summary>
+        public double Low = 0;
 
         readonly Random rng;
         readonly Queue<InputEvent> queue = new Queue<InputEvent>(4096);
@@ -42,6 +44,9 @@ namespace AimTrainer.App
         public void Clear() { queue.Clear(); }
         public long Now { get { return now; } }
         public double PollingHz { get { return 1000; } }
+        /// <summary>For the pictures.</summary>
+        public bool Absolute;
+        public bool Inexact { get { return Absolute; } }
 
         /// <summary>Lets time pass without playing.</summary>
         public void Wait(double seconds) { now += (long)(seconds * Clock.Frequency); }
@@ -121,7 +126,11 @@ namespace AimTrainer.App
                     double d = Math.Abs(s.Targets[i].Yaw - yaw) + Math.Abs(s.Targets[i].Pitch - pitch);
                     if (d < best) { best = d; at = i; }
                 }
-                if (at < 0) return 0;
+                if (at < 0)
+                {
+                    if (Low != 0 && s.TargetCount > 0) y = pitch + (s.Targets[0].Pitch - Low - pitch) * 0.02;
+                    return 0;
+                }
                 targetId = s.Targets[at].Id;
                 phase = 0;
                 until = t + Math.Max(0.12, Reaction + 0.025 * Gauss());

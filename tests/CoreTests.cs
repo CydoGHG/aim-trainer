@@ -15,12 +15,20 @@ public static partial class CoreTests
     static int Main(string[] args)
     {
         Thread.CurrentThread.CurrentCulture = new CultureInfo("de-DE");     // the owner's PC
+        if (args.Length == 4 && args[0] == "--save-runs") return SaveRuns(args[1], args[2], args[3]);
         string filter = args.Length > 0 ? args[0] : "";
         List<KeyValuePair<string, Action>> all = new List<KeyValuePair<string, Action>>();
         Collect(all);
         CollectMore(all);
         CollectCover(all);
         CollectModes(all);
+        CollectReview(all);
+        if (args.Length == 1 && args[0] == "--sens-study")
+        {
+            all.Clear();
+            Add(all, "--sens-study: parts", ExploreParts);
+            Add(all, "--sens-study: weights", Ablate);
+        }
         int run = 0, bad = 0;
         foreach (KeyValuePair<string, Action> t in all)
         {

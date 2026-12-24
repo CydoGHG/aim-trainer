@@ -10,7 +10,7 @@ namespace AimTrainer.App
     /// <summary>A row of colours plus a field for any #RRGGBB value.</summary>
     public sealed class ColorRow
     {
-        static readonly string[] choices = { "#E8EAED", "#47CBA8", "#4FC3F7", "#FFD54A", "#FF8A3D", "#FF4D4D", "#FF5EC4", "#B388FF", "#000000" };
+        static readonly string[] choices = { "#E8EAED", "#47CBA8", "#1E7D64", "#4FC3F7", "#FFD54A", "#FF8A3D", "#FF4D4D", "#FF5EC4", "#B388FF", "#000000" };
         readonly string id;
         string text, shown;
         public ColorRow(string id) { this.id = id; }
@@ -159,6 +159,8 @@ namespace AimTrainer.App
     public sealed class SettingsScreen : Screen
     {
         string oldName;
+        bool reading;               // the page with the whole message about online scores
+        public void ReadProblem() { reading = true; }
         bool confirm;               // the question before deleting online scores
         public void AskDelete() { confirm = true; }
         readonly MouseForm form = new MouseForm();
@@ -170,7 +172,7 @@ namespace AimTrainer.App
         {
             form.Load(a.P);
             name = oldName = a.P.Name;
-            confirm = false;
+            confirm = reading = false;
             cap = a.Settings.FrameCap <= 0 ? "" : a.Settings.FrameCap.ToString(Num.Inv);
             if (Optics.Get(a.P.Game, optic) == null) optic = a.LastOptic != null && Optics.Get(a.P.Game, a.LastOptic) != null ? a.LastOptic : Optics.For(a.P.Game)[0].Id;
             scopeText = null;
@@ -185,7 +187,11 @@ namespace AimTrainer.App
 
         public override void Draw(App a, Ui u)
         {
+            string problem = a.OnlineThere ? a.OnlineProblem : null;
+            if (reading && problem != null) { Problem(a, u, problem); return; }
+            reading = false;
             if (u.Header("Settings", null)) { a.Home(); return; }
+            u.TextMid("Version " + Program.Version, u.X0 + Ui.ContentW, 48, Theme.Small, Theme.Faint, false, 1);
             float x = u.X0, y = 92;
             const float lw = 530;
             u.Text("Name", x, y, Theme.Small, Theme.Muted);
@@ -298,8 +304,22 @@ namespace AimTrainer.App
                     if (u.Button("Keep", rr - 84, y - 16, 84, Theme.Low, Kind.Quiet)) confirm = false;
                 }
             }
-            y += 40;
-            u.TextMid("Version " + Program.Version, rx, y, Theme.Small, Theme.Faint);
+            if (problem == null) return;
+            y += 30;
+            float link = u.TextW("Read it", Theme.Small, false);
+            u.TextMid(u.Fit(problem, rw - link - 16, Theme.Small), rx, y, Theme.Small, Theme.Warn);
+            if (u.Link("Read it", rr - link, y - 9, Theme.Small, Theme.Accent)) reading = true;
+        }
+
+        /// <summary>The message can be long and names the player number, which the owner of the board needs.</summary>
+        void Problem(App a, Ui u, string text)
+        {
+            float x = u.X0;
+            if (u.Header("Online scores", null) || u.In.Escape) { reading = false; return; }
+            float y = 130 + u.Para(text, x, 130, 640, Theme.Lead, Theme.Text) + 32;
+            if (u.Button("Copy this message", x, y, 200, Theme.Big, Kind.Normal))
+                a.Tell(a.Headless || a.Win.SetClipboardText(text) ? "Copied." : "It could not be copied. Please try again.");
+            if (u.Button("Back", x + 212, y, 100, Theme.Big, Kind.Quiet)) reading = false;
         }
     }
 }

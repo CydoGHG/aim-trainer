@@ -73,6 +73,7 @@ namespace AimTrainer.Core
         readonly double[] times;        // seconds, sorted
         double speed;
         int streak;
+        public double Last;             // seconds of the last round, 0 when it was lost
         public int Rounds, Hits, Left, Wrong, Early, Late, BestStreak;
 
         public Tally(Drill drill) { d = drill; times = new double[drill.Info.Rounds]; }
@@ -91,7 +92,7 @@ namespace AimTrainer.Core
             if (Hits == times.Length) return;
             int i = Hits++;
             for (; i > 0 && times[i - 1] > seconds; i--) times[i] = times[i - 1];
-            times[i] = seconds;
+            times[i] = Last = seconds;
             if (d.SlowAt > 0) speed += Math.Max(0, 1 - seconds / d.SlowAt);
             Round(true);
         }
@@ -103,6 +104,7 @@ namespace AimTrainer.Core
             if (leave) { if (shot) Wrong++; else Left++; }
             else if (shot && Scoring.Early(t, t.EndT)) Early++;
             else Late++;
+            Last = 0;
             Round(leave && !shot);
         }
 
@@ -224,6 +226,8 @@ namespace AimTrainer.Core
         // Phases: one for normal drills, flicks and tracking in turn for sens_mix.
         readonly double[] phaseStart;
         readonly Drill[] phaseDrill;
+        readonly int[] bands = { 0, 1, 2 };
+        int bandAt;
         int phase = -1;
         Drill cur;
 
@@ -504,6 +508,15 @@ namespace AimTrainer.Core
             for (int i = 0; i < slotCount; i++) Extend(slots[i], t);
             // Never so close that a large target already sits under the aim.
             double min = Math.Max(cur.MinDist, 2 * radius), max = Math.Max(cur.MaxDist, 1.5 * min);
+            if (cur == Drills.Mix)
+            {
+                // Every three targets hold one small, one medium and one wide flick, so each round has enough of all.
+                if (bandAt == 0) for (int i = 2; i > 0; i--) { int k = rng.Int(i + 1), b = bands[i]; bands[i] = bands[k]; bands[k] = b; }
+                int band = bands[bandAt];
+                bandAt = (bandAt + 1) % 3;
+                min = band == 0 ? 3 : band == 1 ? SensScore.SmallDeg : SensScore.WideDeg;
+                max = band == 0 ? SensScore.SmallDeg : band == 1 ? SensScore.WideDeg : cur.MaxDist;
+            }
             for (int tries = 0; tries < 400; tries++)
             {
                 double d = rng.Range(min, max), ang = rng.Range(0, 2 * Math.PI);
@@ -682,6 +695,7 @@ namespace AimTrainer.Core
         public ScenarioInfo Info { get { return main.Info; } }
         public double Duration { get { return duration; } }
         public int RoundsDone { get { return tally == null ? 0 : tally.Rounds; } }
+        public double LastMs { get { return tally == null ? 0 : 1000 * tally.Last; } }
         public bool Finished { get { return finished || over || now >= duration; } }
         public double LiveScore { get { return tally != null ? tally.Score(misses) : Scoring.Score(kills, misses, hotSteps); } }
         public double Difficulty { get { return difficulty; } }

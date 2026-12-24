@@ -15,6 +15,8 @@ namespace AimTrainer.App
         void Clear();
         long Now { get; }
         double PollingHz { get; }
+        /// <summary>The device reports positions, not movement (remote desktop, some virtual machines, tablets).</summary>
+        bool Inexact { get; }
     }
 
     public sealed class RealInput : IAimInput
@@ -25,6 +27,7 @@ namespace AimTrainer.App
         public void Clear() { Mouse.Clear(); }
         public long Now { get { return Clock.Now; } }
         public double PollingHz { get { return Mouse.MeasuredHz; } }
+        public bool Inexact { get { return Mouse.AbsoluteDevice; } }
     }
 
     public abstract class Screen

@@ -144,6 +144,8 @@ static class OnlineTests
         Test("rename", Rename);
         Test("delete, also offline and while disabled", Delete);
         Test("nothing is lost when the app closes at once", CloseAtOnce);
+        Test("delete without a usable key says so", DeleteWithoutKey);
+        Test("a drill the server does not know yet", UnknownDrill);
         Test("names", Names);
         if (real != null) Test("with the real server code", RealServer);
         Console.WriteLine(passed + " passed, " + failed + " failed");
@@ -400,7 +402,7 @@ static class OnlineTests
         using (FakeServer s = new FakeServer())
         using (OnlineBoard b = Board(s.Url, Folder()))
         {
-            foreach (string code in new string[] { "bad_score", "blocked", "wrong_secret", "unknown_drill", "bad_name" })
+            foreach (string code in new string[] { "bad_score", "blocked", "wrong_secret", "bad_name" })
             {
                 int n = s.Requests.Length;
                 s.OnRequest = FakeServer.Fixed(code == "blocked" || code == "wrong_secret" ? 403 : 400, "{\"error\":\"" + code + "\"}");
@@ -574,9 +576,10 @@ static class OnlineTests
             foreach (string f in Directory.GetFiles(d, "*", SearchOption.AllDirectories))
             {
                 string t = File.ReadAllText(f);
-                Check(!t.Contains(secret) && !t.Contains(id), f);
+                Check(!t.Contains(secret), f);
                 if (!f.EndsWith(".key", StringComparison.Ordinal)) continue;
-                string raw = Encoding.ASCII.GetString(Convert.FromBase64String(t));
+                Same(id, t.Split('\n')[0], "the id can be read");
+                string raw = Encoding.ASCII.GetString(Convert.FromBase64String(t.Split('\n')[1]));
                 Check(!raw.Contains(secret.Substring(0, 16)), "readable in " + f);
             }
             using (OnlineBoard b = Board(s.Url, d)) { b.Submit(Player("p1"), Run("micro", 200)); Until(delegate { return Scores(s) == 2; }, "score"); }
@@ -597,7 +600,7 @@ static class OnlineTests
             {
                 b.Submit(Player("p1"), Run("micro", 100));
                 Until(delegate { return Scores(s) == 1; }, "works with " + text);
-                Check(File.Exists(Path.Combine(d, "online", "p1.key.unreadable")), "the old key is kept");
+                Same(1, Directory.GetFiles(Path.Combine(d, "online"), "p1.*.unreadable").Length, "the old key is kept");
             }
         }
     }
@@ -664,6 +667,13 @@ static class OnlineTests
         }
     }
 
+    static string RealKey(int i)
+    {
+        string id = i.ToString("x32");
+        return id + "\n" + Convert.ToBase64String(System.Security.Cryptography.ProtectedData.Protect(
+            Encoding.ASCII.GetBytes(id + new string('a', 64)), null, System.Security.Cryptography.DataProtectionScope.CurrentUser));
+    }
+
     static void CloseAtOnce()
     {
         FakeServer s = new FakeServer();
@@ -671,7 +681,7 @@ static class OnlineTests
         string d = Folder(), key = Path.Combine(d, "online", "p1.key"), queue = Path.Combine(d, "online", "queue.json");
         for (int i = 0; i < 120; i++)
         {
-            if (!File.Exists(key)) File.WriteAllText(Directory.CreateDirectory(Path.GetDirectoryName(key)).FullName + "\\p1.key", "key" + i);
+            if (!File.Exists(key)) File.WriteAllText(Directory.CreateDirectory(Path.GetDirectoryName(key)).FullName + "\\p1.key", RealKey(i));
             using (OnlineBoard b = Board(s.Url, d))
             {
                 b.RetryMs = 100000;
@@ -682,10 +692,120 @@ static class OnlineTests
                 b.DeleteMine(Player("p1"));
             }
             string q = File.ReadAllText(queue);
-            Check(!File.Exists(key) && q.Contains("\"key" + i + "\""), "deletion " + i);
+            Check(!File.Exists(key) && q.Contains("\"Key\":\"" + i.ToString("x32")), "deletion " + i);
             Check(q.Contains("\"Score\":" + (i + 1.5).ToString(CultureInfo.InvariantCulture)), "score " + i);
         }
         s.Dispose();
+    }
+
+    static void DeleteWithoutKey()
+    {
+        // As after copying the data folder to another PC or Windows account: the id is there, the secret cannot be opened.
+        string old = "0123456789abcdef0123456789abcdef", text = old + "\nbm90IG91cnM=";
+        string d = Folder(), key = Path.Combine(d, "online", "p1.key");
+        Directory.CreateDirectory(Path.GetDirectoryName(key));
+        File.WriteAllText(key, text);
+        using (FakeServer s = new FakeServer())
+        {
+            using (OnlineBoard b = new OnlineBoard(s.Url, d))
+            {
+                b.DeleteMine(Player("p1"));
+                Until(delegate { return !b.DeletePending; }, "done");
+                Check(b.LastError != null && b.LastError.Contains("could not be deleted") && b.LastError.Contains(old), "words: " + b.LastError);
+                Same(text, File.ReadAllText(key), "the key file stays");
+                Same(0, s.Requests.Length, "requests");
+            }
+            using (OnlineBoard b = Board(s.Url, d))
+            {
+                // Playing on makes a new online player; the old one is still remembered, and so is the failed deletion.
+                b.Submit(Player("p1"), Run("micro", 100));
+                Until(delegate { return Scores(s) == 1; }, "score");
+                string id = s.Requests[0].Headers["X-Player"];
+                Check(id != old, "new player");
+                b.DeleteMine(Player("p1"));
+                Until(delegate { return !b.DeletePending; }, "deleted");
+                Check(s.Requests[1].Method == "DELETE" && s.Requests[1].Headers["X-Player"] == id, "the new one is deleted");
+                Check(b.LastError != null && b.LastError.Contains(old) && !b.LastError.Contains(id), "words: " + b.LastError);
+                b.Submit(Player("p1"), Run("micro", 100));
+                Until(delegate { return Scores(s) == 2; }, "score");
+                Thread.Sleep(100);
+                Check(b.LastError != null && b.LastError.Contains(old), "a later success does not hide it");
+            }
+        }
+        // The server says no
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, Folder()))
+        {
+            b.Submit(Player("p1"), Run("micro", 100));
+            Until(delegate { return Scores(s) == 1; }, "score");
+            s.OnRequest = FakeServer.Fixed(403, "{\"error\":\"wrong_secret\"}");
+            for (int i = 0; i < 2; i++)
+            {
+                b.DeleteMine(Player("p1"));
+                Until(delegate { return !b.DeletePending; }, "refused");
+                Check(b.LastError != null && b.LastError.Contains(s.Requests[0].Headers["X-Player"]), "words: " + b.LastError);
+            }
+        }
+        // A waiting deletion whose key can no longer be opened
+        d = Folder();
+        Directory.CreateDirectory(Path.Combine(d, "online"));
+        File.WriteAllText(Path.Combine(d, "online", "queue.json"), "{\"Version\":1,\"Deletes\":[{\"Profile\":\"p1\",\"Key\":\"" + text.Replace("\n", "\\n") + "\"}]}");
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = new OnlineBoard(s.Url, d))
+        {
+            Until(delegate { return b.LastError != null; }, "problem");
+            Check(b.LastError.Contains(old), "words: " + b.LastError);
+            Same(1, Directory.GetFiles(Path.Combine(d, "online"), "p1.*.unreadable").Length, "kept");
+        }
+    }
+
+    static void UnknownDrill()
+    {
+        string d = Folder();
+        using (FakeServer s = new FakeServer())
+        {
+            FakeServer.Answer old = delegate(FakeServer.Request q, Stream st)
+            {
+                if (q.Body.Contains("\"micro\"")) FakeServer.Send(st, 400, "{\"error\":\"unknown_drill\"}", ""); else FakeServer.Ok(q, st);
+            };
+            s.OnRequest = old;
+            using (OnlineBoard b = Board(s.Url, d))
+            {
+                b.Submit(Player("p1"), Run("micro", 100));
+                Until(delegate { return b.LastError != null; }, "refused");
+                Check(b.LastError.Contains("kept"), b.LastError);
+                b.Submit(Player("p1"), Run("switch", 50));
+                Until(delegate { return Scores(s) == 2; }, "other drills go on");
+                b.Submit(Player("p1"), Run("micro", 90));
+                Thread.Sleep(300);
+                Same(2, Scores(s), "not asked again today");
+            }
+            using (OnlineBoard b = Board(s.Url, d)) { Thread.Sleep(200); Same(2, Scores(s), "nor after a restart"); }
+
+            // A day later; the file is the only place where the time is kept.
+            string file = Path.Combine(d, "online", "queue.json"), text = File.ReadAllText(file);
+            long later = Convert.ToInt64(((Dictionary<string, object>)((object[])((Dictionary<string, object>)new JavaScriptSerializer().DeserializeObject(text))["Scores"])[0])["Later"]);
+            double hours = (new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc).AddSeconds(later) - DateTime.UtcNow).TotalHours;
+            Check(hours > 23.9 && hours <= 24, "about a day: " + hours);
+            File.WriteAllText(file, text.Replace("\"Later\":" + later, "\"Later\":" + (later - 86400)));
+            s.OnRequest = FakeServer.Ok;
+            using (OnlineBoard b = Board(s.Url, d))
+            {
+                Until(delegate { return Scores(s) == 3; }, "asked again");
+                Same("micro", s.Requests[2].Json["drill"], "drill");
+                Until(delegate { return ReadShared(file).Contains("\"Scores\":[]"); }, "done");
+            }
+        }
+        // Without a restart, too
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, Folder()))
+        {
+            b.UnknownDrillSeconds = 1;
+            s.OnRequest = FakeServer.Fixed(400, "{\"error\":\"unknown_drill\"}");
+            b.Submit(Player("p1"), Run("micro", 100));
+            Until(delegate { return Scores(s) >= 3; }, "asks again by itself");
+            Check(Scores(s) < 5, "not in a rush");
+        }
     }
 
     static void Names()

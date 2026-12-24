@@ -27,14 +27,19 @@ namespace AimTrainer.App
             End3D();
         }
 
-        /// <summary>Open cross with a gap and a dark rim, readable on any background.</summary>
+        static bool Bright(uint c) { return 0.3 * (c >> 16 & 255) + 0.59 * (c >> 8 & 255) + 0.11 * (c & 255) > 60; }
+
+        /// <summary>Open cross with a gap and a solid rim, dark around light colours and light around dark ones, readable on any background.</summary>
         public void Crosshair(float x, float y, double size, uint color)
         {
-            float s = (float)size, gap = s * 0.45f, th = Math.Max(1.4f, s * 0.22f);
-            uint rim = 0xD0000000;
+            // Whole pixels, so that the rim is equally wide on all sides: at least 2, more on larger screens.
+            float px = 1 / U.S, e0 = Math.Max(2, (float)Math.Round(1.25f * U.S)) * px;
+            float th = 2 * Math.Max(1, (float)Math.Round(Math.Max(1.4f, size * 0.22) * U.S / 2 + 0.2)) * px;
+            float s = (float)Math.Round(size * U.S) * px, gap = Math.Max((float)Math.Round(size * 0.45 * U.S) * px, e0 + px);
+            uint rim = Bright(color) ? 0xFF05080A : 0xFFE8EAED;
             for (int pass = 0; pass < 2; pass++)
             {
-                float e = pass == 0 ? 0.8f : 0, w = th + 2 * e;
+                float e = pass == 0 ? e0 : 0, w = th + 2 * e;
                 uint c = pass == 0 ? rim : color;
                 D2.Rect(x - gap - s - e, y - w / 2, s + 2 * e, w, c);
                 D2.Rect(x + gap - e, y - w / 2, s + 2 * e, w, c);
@@ -71,6 +76,7 @@ namespace AimTrainer.App
         readonly Action<RunRecord> onDone;
         readonly Action onQuit;
         RunSession run;
+        TryEnd lastTry;
         State state;
         long countFrom;
         int lastTick;
@@ -139,6 +145,7 @@ namespace AimTrainer.App
             {
                 a.D2.WarmText(Theme.Lead, FontWeight.Semibold);
                 a.D2.WarmText(90, FontWeight.Semibold);
+                a.D2.WarmText(Theme.Title, FontWeight.Semibold);
             }
             Calm(true);
             countFrom = a.Input.Now;
@@ -173,8 +180,10 @@ namespace AimTrainer.App
                 // The clock is read first: a report that comes in meanwhile must never be older than the run's time.
                 long now = a.Input.Now;
                 InputEvent e;
+                int done = run.Run.RoundsDone;
                 while (a.Input.TryRead(out e)) run.Process(ref e);
                 run.Advance(now);
+                if (run.Run.RoundsDone != done) lastTry = run.Run.LastMs > 0 ? TryEnd.Hit : run.MissNow ? TryEnd.TooSoon : TryEnd.Missed;
                 if (run.HitNow) { a.Play(SoundId.Hit); run.HitNow = false; }
                 if (run.MissNow) { a.Play(SoundId.Miss); run.MissNow = false; }
                 double dt = Clock.Seconds(now - lastFrame);
@@ -257,6 +266,12 @@ namespace AimTrainer.App
             double score = run.Run.LiveScore;
             n = Append(run.Run.Info.ScoreRule == ScoreRule.Count ? RoundView.Hits(score) : (int)Math.Round(score), 1, 0);
             a.D2.Text(digits, n, cx + 16, 18, Theme.Lead, Theme.Accent, TextAlign.Left, FontWeight.Semibold);
+            if (run.Run.Info.ScoreRule != ScoreRule.Reaction || run.Run.RoundsDone == 0) return;
+            // Stays until the next click: anything else that changes on the screen could be taken for the signal.
+            if (lastTry != TryEnd.Hit) { u.Text(lastTry == TryEnd.TooSoon ? "Too soon" : "Too late", cx, u.H * 0.68f, Theme.Title, Theme.Over, true, 0.5f); return; }
+            n = Append((int)Math.Round(run.Run.LastMs), 1, 0);
+            digits[n++] = ' '; digits[n++] = 'm'; digits[n++] = 's';
+            a.D2.Text(digits, n, cx, u.H * 0.68f, Theme.Title, Theme.Text, TextAlign.Center, FontWeight.Semibold);
         }
 
         int Append(int v, int minDigits, int at)
@@ -374,7 +389,14 @@ namespace AimTrainer.App
             bool start = u.Button("Start", x, y + h - 84, 200, Theme.Big, Kind.Primary) || (u.In.Enter && !u.HasFocus);
             if (u.Button("Back", x + 212, y + h - 84, 100, Theme.Big, Kind.Quiet) || u.In.Escape) { onQuit(); return; }
             u.TextMid("Esc pauses", r, y + h - 60, Theme.Small, Theme.Faint, false, 1);
+            InexactNote(a, u, u.W / 2, y + h + 18, 0.5f);
             if (start) BeginCount(a);
+        }
+
+        /// <summary>Before a round, never during one.</summary>
+        public static void InexactNote(App a, Ui u, float x, float y, float align)
+        {
+            if (a.Input != null && a.Input.Inexact) u.Text("This device doesn't report raw mouse movement, so results may be less exact.", x, y, Theme.Small, Theme.Warn, false, align);
         }
 
         static void Arrow(Ui u, float x, float cy, float d)

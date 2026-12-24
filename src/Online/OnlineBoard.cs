@@ -38,7 +38,7 @@ namespace AimTrainer.Online
         static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         // The tests make these shorter.
-        internal int TimeoutMs = 10000, RetryMs = 15000, MaxRetryMs = 15 * 60000, StopMs = 1500;
+        internal int TimeoutMs = 10000, RetryMs = 15000, MaxRetryMs = 15 * 60000, StopMs = 1500, UnknownDrillSeconds = 86400;
 
         // ---- kept in queue.json ----
 
@@ -47,12 +47,14 @@ namespace AimTrainer.Online
             public string Profile, Name, Drill;
             public double Score, Accuracy;
             public long Achieved;
+            /// <summary>Not before this time (seconds since 1970): the server did not know the drill yet.</summary>
+            public long Later;
         }
 
         public class QueuedName { public string Profile, Name; }
 
         /// <summary>The key moves here when the player deletes everything, so a new score starts with a new one.</summary>
-        public class QueuedDelete { public string Profile, Key; }
+        public class QueuedDelete { public string Profile, Key; }      // Key = text of the key file
 
         public class QueueFile
         {
@@ -87,7 +89,7 @@ namespace AimTrainer.Online
         readonly Dictionary<string, BoardState> boards = new Dictionary<string, BoardState>();
         string player;              // profile whose rank is asked for
         bool enabled, dirty, stop;
-        string lastError;
+        string lastError, deleteProblem;
         HttpWebRequest running;
         bool runningNeedsEnabled;
 
@@ -170,7 +172,8 @@ namespace AimTrainer.Online
         }
 
         /// <summary>Words for the player about the last problem, or null when all is well.</summary>
-        public string LastError { get { lock (gate) return lastError; } }
+        /// <remarks>A deletion that could not be done stays here until DeleteMine is called again.</remarks>
+        public string LastError { get { lock (gate) return deleteProblem ?? lastError; } }
 
         /// <summary>True until the server has confirmed the deletion. After a start it takes a moment to know.</summary>
         public bool DeletePending { get { lock (gate) return eraseWanted.Count + queue.Deletes.Count > 0; } }
@@ -247,7 +250,7 @@ namespace AimTrainer.Online
                     {
                         // A new object: the thread may be sending the old one.
                         QueuedScore c = new QueuedScore();
-                        c.Profile = q.Profile; c.Name = name; c.Drill = q.Drill; c.Score = q.Score; c.Accuracy = q.Accuracy; c.Achieved = q.Achieved;
+                        c.Profile = q.Profile; c.Name = name; c.Drill = q.Drill; c.Score = q.Score; c.Accuracy = q.Accuracy; c.Achieved = q.Achieved; c.Later = q.Later;
                         queue.Scores[queue.Scores.IndexOf(q)] = c;
                     }
                 queue.Names.RemoveAll(delegate(QueuedName o) { return o.Profile == p.Id; });
@@ -262,7 +265,8 @@ namespace AimTrainer.Online
 
         /// <summary>
         /// Deletes everything about this profile on the server, also while Enabled is false, and tries again until it
-        /// worked. Scores sent afterwards belong to a new, unconnected online player.
+        /// worked. Scores sent afterwards belong to a new, unconnected online player. When the key cannot be opened here
+        /// (another PC or Windows account) nothing can be deleted: LastError then says so and names the player id.
         /// </summary>
         public void DeleteMine(Profile p)
         {
@@ -270,6 +274,7 @@ namespace AimTrainer.Online
             lock (gate)
             {
                 Forget(queue, p.Id);
+                deleteProblem = null;
                 if (!eraseWanted.Contains(p.Id)) eraseWanted.Add(p.Id);
                 foreach (string s in new List<string>(boards.Keys))
                 {
@@ -385,16 +390,27 @@ namespace AimTrainer.Online
                 }
                 if (more) continue;
                 long wait = nextTry - clock.ElapsedMilliseconds;
-                bool waiting;
-                lock (gate) waiting = dirty || HasWork();
-                wake.WaitOne(waiting ? (int)Math.Max(20, Math.Min(wait, 60000)) : Timeout.Infinite);
+                bool waiting, later;
+                lock (gate) { waiting = dirty || HasWork(); later = enabled && queue.Scores.Count > 0; }
+                wake.WaitOne(waiting ? (int)Math.Max(20, Math.Min(wait, 60000)) : later ? Math.Min(3600, UnknownDrillSeconds) * 1000 : Timeout.Infinite);
             }
         }
 
         bool HasWork()
         {
-            return eraseWanted.Count + queue.Deletes.Count > 0 || (enabled && queue.Scores.Count + queue.Names.Count > 0);
+            return eraseWanted.Count + queue.Deletes.Count > 0 || (enabled && (queue.Names.Count > 0 || NextScore() != null));
         }
+
+        /// <summary>Inside the lock: the first score that is due, or null.</summary>
+        QueuedScore NextScore()
+        {
+            long now = Now();
+            foreach (QueuedScore s in queue.Scores)
+                if (s.Later <= now || s.Later > now + UnknownDrillSeconds) return s;       // the second: the clock was set back
+            return null;
+        }
+
+        static long Now() { return (long)(DateTime.UtcNow - Epoch).TotalSeconds; }
 
         /// <summary>One request. True when there may be more to do at once.</summary>
         bool Step()
@@ -408,8 +424,8 @@ namespace AimTrainer.Online
             {
                 if (ready && queue.Deletes.Count > 0) del = queue.Deletes[0];
                 else if (ready && enabled && queue.Names.Count > 0) name = queue.Names[0];
-                else if (ready && enabled && queue.Scores.Count > 0) score = queue.Scores[0];
-                else if (enabled && fetchWanted.Count > 0) fetch = fetchWanted[0];
+                else if (ready && enabled) score = NextScore();
+                if (del == null && name == null && score == null && enabled && fetchWanted.Count > 0) fetch = fetchWanted[0];
             }
             if (del != null) return SendDelete(del);
             if (name != null) return SendName(name);
@@ -423,11 +439,15 @@ namespace AimTrainer.Online
             Key k = Unprotect(d.Key);
             Reply r = k == null ? null : Call("DELETE", "/v1/me", k, null, false);
             if (r != null && r.Status != 200 && !Refused(r)) return Failed(r);
+            bool deleted = r != null && r.Status == 200;
+            // The scores are still online, so the id must not get lost.
+            if (!deleted) WriteFile(AsideFile(d.Profile), d.Key);
             lock (gate)
             {
                 queue.Deletes.Remove(d);
                 dirty = true;
-                lastError = r == null || r.Status == 200 ? null : "The online board refused to delete these scores. Ask its owner to remove them.";
+                lastError = null;
+                if (!deleted) deleteProblem = CannotDelete(new List<string> { IdOf(d.Key) });
             }
             Worked();
             return true;
@@ -466,6 +486,19 @@ namespace AimTrainer.Online
             body["name"] = s.Name;
             Reply r = Call("POST", "/v1/scores", k, body, true);
             if (r.Status != 200 && !Refused(r)) return Failed(r);
+            if (r.Code == "unknown_drill")
+            {
+                // The server is older than this app. Its owner may update it, so ask again tomorrow.
+                lock (gate)
+                {
+                    int i = queue.Scores.IndexOf(s);
+                    if (i >= 0) s.Later = Now() + UnknownDrillSeconds;      // otherwise a better score or a deletion replaced it
+                    dirty = true;
+                    lastError = Words(r.Code);
+                }
+                Worked();
+                return true;
+            }
             lock (gate)
             {
                 // Only this one: a better score may have taken its place meanwhile.
@@ -536,7 +569,7 @@ namespace AimTrainer.Online
                 case "bad_name": return "The online board does not accept this name. Please choose another one.";
                 case "too_many": case "busy": return "The online board is busy. Trying again later.";
                 case "bad_score": case "bad_time": return "The online board did not accept a score.";
-                case "unknown_drill": return "The online board does not know this drill yet.";
+                case "unknown_drill": return "The online board does not know this drill yet. The score is kept and tried again tomorrow.";
                 case null: return "The online board cannot be reached. Trying again later.";
                 default: return "The online board has a problem. Trying again later.";
             }
@@ -729,6 +762,7 @@ namespace AimTrainer.Online
         }
 
         // ---- the secret: one file per profile, readable only for this Windows user ----
+        // First line: the player id, which is public. Second line: id and secret, encrypted by Windows.
 
         string KeyFile(string profile) { return Path.Combine(dir, profile + ".key"); }
 
@@ -743,8 +777,7 @@ namespace AimTrainer.Online
                 if (k != null) { keys[profile] = k; return k; }
                 if (!create) return null;
                 // Copied from another PC or user: it cannot be opened here, so this becomes a new online player.
-                File.Delete(file + ".unreadable");
-                File.Move(file, file + ".unreadable");
+                File.Move(file, AsideFile(profile));
             }
             if (!create) return null;
             byte[] b = new byte[48];
@@ -754,16 +787,40 @@ namespace AimTrainer.Online
             k.Id = hex.Substring(0, 32);
             k.Secret = hex.Substring(32);
             byte[] p = ProtectedData.Protect(Encoding.ASCII.GetBytes(hex), null, DataProtectionScope.CurrentUser);
-            WriteFile(file, Convert.ToBase64String(p));
+            WriteFile(file, k.Id + "\n" + Convert.ToBase64String(p));
             keys[profile] = k;
             return k;
+        }
+
+        /// <summary>A key that is of no use here is kept under a name of its own.</summary>
+        string AsideFile(string profile)
+        {
+            return Path.Combine(dir, profile + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".unreadable");
+        }
+
+        /// <summary>The player id in a key file, also when the secret cannot be opened. Null when it is damaged.</summary>
+        static string IdOf(string text)
+        {
+            string id = (text ?? "").Split('\n')[0].Trim();
+            if (id.Length != 32) return null;
+            foreach (char c in id) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return null;
+            return id;
+        }
+
+        static string CannotDelete(List<string> ids)
+        {
+            ids.RemoveAll(delegate(string s) { return s == null; });
+            return "Some online scores could not be deleted from here: their key belongs to another PC or Windows account. "
+                + (ids.Count == 0 ? "Ask the owner of the board to delete them and tell your player name."
+                    : "Ask the owner of the board to delete player " + string.Join(", ", ids.ToArray()) + ".");
         }
 
         static Key Unprotect(string text)
         {
             try
             {
-                string hex = Encoding.ASCII.GetString(ProtectedData.Unprotect(Convert.FromBase64String(text ?? ""), null, DataProtectionScope.CurrentUser));
+                text = text == null ? "" : text.Substring(text.LastIndexOf('\n') + 1);
+                string hex = Encoding.ASCII.GetString(ProtectedData.Unprotect(Convert.FromBase64String(text), null, DataProtectionScope.CurrentUser));
                 if (hex.Length != 96) return null;
                 Key k = new Key();
                 k.Id = hex.Substring(0, 32);
@@ -787,9 +844,16 @@ namespace AimTrainer.Online
                 }
                 string file = KeyFile(profile);
                 string key = File.Exists(file) ? File.ReadAllText(file) : null;
+                bool usable = key != null && Unprotect(key) != null;
+                List<string> stuck = new List<string>();
+                if (key != null && !usable) stuck.Add(IdOf(key));
+                if (Directory.Exists(dir))
+                    foreach (string f in Directory.GetFiles(dir, profile + ".*.unreadable"))
+                        if (new FileInfo(f).Length < 65536) stuck.Add(IdOf(File.ReadAllText(f)));
                 lock (gate)
                 {
-                    if (key != null)
+                    if (stuck.Count > 0) deleteProblem = CannotDelete(stuck);
+                    if (usable)
                     {
                         QueuedDelete d = new QueuedDelete();
                         d.Profile = profile; d.Key = key;
@@ -799,7 +863,7 @@ namespace AimTrainer.Online
                     dirty = true;
                 }
                 SaveQueue();                // first the note, then the file: a crash in between loses nothing
-                File.Delete(file);
+                if (usable) File.Delete(file);
                 keys.Remove(profile);
                 lock (gate) eraseWanted.RemoveAt(0);
                 Worked();                   // the player is waiting for this one

@@ -9,6 +9,8 @@ public class SimTruth
     public int TargetId;
     public FlickClass Class;
     public double Along, Across, MoveT, Distance, Direction;
+    /// <summary>Shot at and left for another target / hit after another one was given up / shot while still moving.</summary>
+    public bool GaveUp, AfterGivingUp, Moving;
 }
 
 public class SimPlayer
@@ -23,6 +25,12 @@ public class SimPlayer
     public double HandTremorDeg, JitterShare;              // tremble while flicking; uneven report times
     public double PollHz = 1000, DegPerCount = 0.0133;     // 1600 DPI, Valorant 0.19
     public List<SimTruth> Truth = new List<SimTruth>();
+    public double StopShort, StopAt = 0.5;                // share of movements that stop at this part of the way, rest, and go on
+    public double ShootMoving;                             // share of clean movements shot as soon as the crosshair is on the target
+    public double GiveUp;                                  // with several targets: share shot at beside the edge and then left for another
+    public Func<double, double[]> At;                       // optional: distance -> extra share too far, too short, extra time
+    public double SlowWide;                                // how much longer a movement of 25 degrees or more takes
+    public double MinReaction = 0.12;
     public double FalseStart, WrongShot;                   // chance per try to click before the signal, per wrong target to shoot it
     public double HeightError;                             // how far too high the crosshair waits beside an edge
     public List<double> Answers = new List<double>();      // reaction test: ms from the first moment it showed to the click
@@ -47,6 +55,10 @@ public class SimPlayer
         int waiting = -1;
         double press = -1, answer = -1, restAt = -1;
         double edge = holds ? (walls[0].YawRight < 30 ? walls[0].YawRight + 1 : walls[0].YawLeft - 1) : 0;
+        // What is left of the last movement when it was shot on the way: the hand cannot stop dead.
+        double kx = 0, ky = 0, k0 = 0, k1 = 1;
+        int avoid = -1;
+        bool giving = false, moveShot = false, after = false;
         double t0 = 0, t1 = 0, t2 = 0, t3 = 0, shot = 0, early = 0;
         double ax = 0, ay = 0, bx = 0, by = 0, ex = 0, ey = 0;
         bool started = false, scoped = false;
@@ -128,10 +140,10 @@ public class SimPlayer
                 if (n > 0 && at < 0)
                 {
                     // A new plan: the nearest target
-                    at = 0;
-                    for (int i = 1; i < n; i++) if (Far(live[i], yaw, pitch) < Far(live[at], yaw, pitch)) at = i;
+                    at = n > 1 && live[0].Id == avoid ? 1 : 0;
+                    for (int i = 0; i < n; i++) if (live[i].Id != avoid && Far(live[i], yaw, pitch) < Far(live[at], yaw, pitch)) at = i;
                     plan = live[at].Id;
-                    t0 = t + Math.Max(0.12, (ReactionMs + ReactionSpread * Normal()) / 1000);
+                    t0 = t + Math.Max(MinReaction, (ReactionMs + ReactionSpread * Normal()) / 1000);
                     started = false;
                     if (run.Info.IsScoped)
                     {
@@ -160,23 +172,32 @@ public class SimPlayer
                         double ux = d > 0 ? -ax / d : 1, uy = d > 0 ? -ay / d : 0;
                         s.Direction = Math.Atan2(uy, ux) * 180 / Math.PI;
                         double scale = Math.Max(0.15, Math.Min(1, d / 15)), u = dice.NextDouble();
-                        double over = OverAt != null ? OverAt(d, s.Direction) : Over;
+                        double over = OverAt != null ? OverAt(d, s.Direction) : Over, under = Under, late = 0;
+                        if (At != null) { double[] e = At(d); over += e[0]; under += e[1]; late = e[2]; }
                         double extra = R(0.3, 1.5) * scale;
                         if (u < over) { s.Class = FlickClass.Overshoot; s.Along = r + extra; s.Across = R(-0.3, 0.3) * r; }
-                        else if (u < over + Under) { s.Class = FlickClass.Undershoot; s.Along = -(r + extra); s.Across = R(-0.3, 0.3) * r; }
-                        else if (u < over + Under + Off)
+                        else if (u < over + under) { s.Class = FlickClass.Undershoot; s.Along = -(r + extra); s.Across = R(-0.3, 0.3) * r; }
+                        else if (u < over + under + Off)
                         {
                             s.Class = FlickClass.OffAxis; s.Along = R(-0.4, 0.4) * r;
                             s.Across = (dice.Next(2) == 0 ? -1 : 1) * (r + extra);
                         }
                         else { s.Class = FlickClass.Clean; s.Along = R(-0.5, 0.5) * r; s.Across = R(-0.4, 0.4) * r; }
+                        double more = 0;
+                        giving = GiveUp > 0 && n > 1 && avoid < 0 && dice.NextDouble() < GiveUp;
+                        if (giving) { s.Class = FlickClass.Overshoot; s.Along = 1.4 * r; s.Across = 0; s.GaveUp = true; }
+                        else if (StopShort > 0 && (1 - StopAt) * d > 1.3 * r && dice.NextDouble() < StopShort)
+                        { s.Class = FlickClass.Undershoot; s.Along = -(1 - StopAt) * d; s.Across = 0; more = 0.09; }
+                        moveShot = ShootMoving > 0 && s.Class == FlickClass.Clean && dice.NextDouble() < ShootMoving;
+                        s.Moving = moveShot;
+                        s.AfterGivingUp = after;
                         Truth.Add(s);
                         bx = ux * s.Along - uy * s.Across; by = uy * s.Along + ux * s.Across;
                         ex = R(-0.25, 0.25) * r; ey = R(-0.25, 0.25) * r;
-                        t1 = t0 + (0.08 + 0.022 * Math.Log(d / r + 1, 2)) * Slow;
-                        t2 = t1 + R(PauseMin, PauseMax) / 1000;
+                        t1 = t0 + (0.08 + 0.022 * Math.Log(d / r + 1, 2)) * Slow * (1 + SlowWide * Math.Min(1, d / 25) + late);
+                        t2 = t1 + more + R(PauseMin, PauseMax) / 1000;
                         t3 = t2 + R(0.09, 0.14) * Slow;
-                        if (s.Class == FlickClass.Clean) { t3 = t2; ex = bx; ey = by; }
+                        if (s.Class == FlickClass.Clean || giving) { t3 = t2; ex = bx; ey = by; }
                         shot = t3 + R(0.6, 1.4) * DwellMs / 1000;
                         early = s.Class != FlickClass.Clean && dice.NextDouble() < EarlyClick ? t1 : -1;
                     }
@@ -187,7 +208,8 @@ public class SimPlayer
                 }
             }
 
-            long nx = (long)Math.Round(yaw / DegPerCount), ny = (long)Math.Round(pitch / DegPerCount);
+            double rest = kx == 0 && ky == 0 ? 0 : 1 - Jerk((t - k0) / (k1 - k0));
+            long nx = (long)Math.Round((yaw - kx * rest) / DegPerCount), ny = (long)Math.Round((pitch - ky * rest) / DegPerCount);
             if (nx != cx || ny != cy)
             {
                 cx = nx; cy = ny;
@@ -197,12 +219,31 @@ public class SimPlayer
             if (!moving && started && plan >= 0 && (n > 0 || !fresh))
             {
                 bool now = t >= shot, soon = early > 0 && t >= early;
+                if (moveShot && at >= 0 && t < t1 && rest == 0)
+                {
+                    LiveTarget g = live[at];
+                    double c = Math.Cos(g.Pitch * Math.PI / 180), dx = (cx * DegPerCount - g.Yaw) * c, dy = cy * DegPerCount - g.Pitch;
+                    if (dx * dx + dy * dy < 0.64 * g.RadiusDeg * g.RadiusDeg)
+                    {
+                        now = true;
+                        if (run.OnClick(t, (float)(cx * DegPerCount), (float)(cy * DegPerCount)))
+                        {
+                            Log(2, t, (float)(cx * DegPerCount), (float)(cy * DegPerCount));
+                            kx = (bx - ax) / c; ky = by - ay; k0 = t0; k1 = t1;
+                            yaw = g.Yaw + bx / c; pitch = g.Pitch + by;
+                            plan = -1; started = false; avoid = -1; after = false;
+                            continue;
+                        }
+                    }
+                }
                 if (now || soon)
                 {
                     bool hit = run.OnClick(t, (float)(cx * DegPerCount), (float)(cy * DegPerCount));
                     Log(2, t, (float)(cx * DegPerCount), (float)(cy * DegPerCount));
                     if (soon) early = -1;
-                    if (hit) { plan = -1; started = false; } else if (now) shot = t + 0.15;
+                    if (hit) { plan = -1; started = false; avoid = -1; after = false; }
+                    else if (now && giving) { avoid = plan; plan = -1; started = false; after = true; }
+                    else if (now) shot = t + 0.15;
                 }
             }
         }

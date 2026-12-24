@@ -19,6 +19,8 @@
 		{ "name": "READS", "namespace_id": "7402", "simple": { "limit": 90, "period": 60 } },
 		{ "name": "ADMINS", "namespace_id": "7403", "simple": { "limit": 10, "period": 60 } }
 	],
+	// Shortly after midnight UTC: deletes yesterday's counters.
+	"triggers": { "crons": ["5 0 * * *"] },
 	// No request logs about players.
 	"observability": { "enabled": false }
 }

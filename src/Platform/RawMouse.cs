@@ -110,13 +110,115 @@ namespace AimTrainer.Platform
         }
     }
 
+    /// <summary>
+    /// Turns one Windows report into an event. Absolute positions become differences in screen pixels, kept apart per
+    /// device. Used by the input thread only; allocates nothing.
+    /// </summary>
+    internal sealed class MouseDecoder
+    {
+        struct Position
+        {
+            public IntPtr Device;
+            public bool Known, Virtual;
+            public int X, Y, Width, Height;
+        }
+
+        readonly Position[] last = new Position[8];
+        int activation, replace;
+
+        /// <summary>The latest report that moved, or the latest from an absolute device, was absolute.</summary>
+        public bool Absolute { get; private set; }
+
+        /// <summary>A new activation number forgets all positions. False if the report holds nothing of use.</summary>
+        public bool Decode(ref RAWMOUSEINPUT raw, long now, int activation, out InputEvent e)
+        {
+            const int AbsoluteFlag = 1, VirtualDesktop = 2;
+            if ((raw.Flags & AbsoluteFlag) == 0) return Decode(ref raw, now, activation, 0, 0, out e);
+            bool all = (raw.Flags & VirtualDesktop) != 0;
+            return Decode(ref raw, now, activation, Native.GetSystemMetrics(all ? 78 : 0), Native.GetSystemMetrics(all ? 79 : 1), out e);
+        }
+
+        /// <summary>Width and height: pixels the 0..65535 range covers, for absolute reports.</summary>
+        internal bool Decode(ref RAWMOUSEINPUT raw, long now, int activation, int width, int height, out InputEvent e)
+        {
+            const int AbsoluteFlag = 1, VirtualDesktop = 2, Wheel = 0x400;
+            if (activation != this.activation)
+            {
+                this.activation = activation;
+                for (int i = 0; i < last.Length; i++) last[i].Known = false;
+            }
+            e.Qpc = now;
+            e.Dx = raw.LastX;
+            e.Dy = raw.LastY;
+            e.Buttons = raw.ButtonFlags & 15; // RI_MOUSE_LEFT_BUTTON_DOWN.. have the same bit values
+            e.Wheel = (raw.ButtonFlags & Wheel) != 0 ? raw.ButtonData : 0;
+            if ((raw.Flags & AbsoluteFlag) != 0)
+            {
+                Absolute = true;
+                Difference(raw.Device, (raw.Flags & VirtualDesktop) != 0, width, height, raw.ButtonFlags != 0, ref e);
+            }
+            else if (e.Dx != 0 || e.Dy != 0) Absolute = false;
+            return e.Dx != 0 || e.Dy != 0 || e.Buttons != 0 || e.Wheel != 0;
+        }
+
+        void Difference(IntPtr device, bool all, int width, int height, bool button, ref InputEvent e)
+        {
+            int rawX = e.Dx, rawY = e.Dy;
+            e.Dx = 0;
+            e.Dy = 0;
+            if (button && rawX == 0 && rawY == 0) return; // some devices send clicks without a position
+            // Rounding positions, not differences, so slow movement does not add up to an error.
+            int x = (int)((rawX * (long)width + 32767) / 65535), y = (int)((rawY * (long)height + 32767) / 65535);
+            int i = 0;
+            while (i < last.Length && last[i].Device != device) i++;
+            if (i == last.Length)
+            {
+                i = replace;
+                replace = (replace + 1) % last.Length;
+                last[i].Known = false;
+            }
+            Position p = last[i];
+            if (p.Known && p.Virtual == all && p.Width == width && p.Height == height)
+            {
+                e.Dx = x - p.X;
+                e.Dy = y - p.Y;
+            }
+            p.Device = device;
+            p.Known = true;
+            p.Virtual = all;
+            p.Width = width;
+            p.Height = height;
+            p.X = x;
+            p.Y = y;
+            last[i] = p;
+        }
+    }
+
     public sealed class RawMouse : IDisposable
     {
         /// <summary>
         /// Reports are only recorded while this is true. It starts false: set it each frame, for example
         /// mouse.Active = window.Focused.
         /// </summary>
-        public volatile bool Active;
+        public bool Active
+        {
+            get { return active; }
+            set
+            {
+                if (value && !active) activation++; // absolute devices start from a new position
+                active = value;
+            }
+        }
+
+        /// <summary>
+        /// True while the device in use reports positions instead of movement (remote desktop, virtual machine, tablet).
+        /// Its movement is then in screen pixels and stops at the screen edge, so aim is not measured exactly.
+        /// </summary>
+        public volatile bool AbsoluteDevice;
+
+        volatile bool active;
+        volatile int activation;
+        readonly MouseDecoder decoder = new MouseDecoder();
 
         readonly MouseRing ring = new MouseRing(65536);
         readonly RateMeter meter = new RateMeter();
@@ -193,20 +295,15 @@ namespace AimTrainer.Platform
         unsafe void Record(IntPtr handle, long now)
         {
             const uint Input = 0x10000003;
-            const int Absolute = 1, Wheel = 0x400;
             RAWMOUSEINPUT raw;
             uint size = (uint)sizeof(RAWMOUSEINPUT);
             uint got = Native.GetRawInputData(handle, Input, &raw, &size, 24);
-            if (got == uint.MaxValue || got == 0 || raw.Type != 0 || (raw.Flags & Absolute) != 0) return;
+            if (got == uint.MaxValue || got == 0 || raw.Type != 0) return;
 
             InputEvent e;
-            e.Qpc = now;
-            e.Dx = raw.LastX;
-            e.Dy = raw.LastY;
-            e.Buttons = raw.ButtonFlags & 15; // RI_MOUSE_LEFT_BUTTON_DOWN.. have the same bit values
-            e.Wheel = (raw.ButtonFlags & Wheel) != 0 ? raw.ButtonData : 0;
+            if (!decoder.Decode(ref raw, now, activation, out e)) return;
+            AbsoluteDevice = decoder.Absolute;
             if (e.Dx != 0 || e.Dy != 0) meter.AddMoving(now);
-            else if (e.Buttons == 0 && e.Wheel == 0) return;
             ring.Write(ref e);
         }
 

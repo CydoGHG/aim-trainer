@@ -59,7 +59,7 @@ namespace AimTrainer.Core
         public double SpeedScale = 1;
         /// <summary>#RRGGBB.</summary>
         public string Color = "#E8EAED";
-        public string HotColor = "#47CBA8";
+        public string HotColor = "#1E7D64";
         public bool Outline;
         public string OutlineColor = "#000000";
         /// <summary>Only runs with the drill's own size and speed count for the leaderboard; look does not matter.</summary>
@@ -305,6 +305,20 @@ namespace AimTrainer.Core
         public int PlacementCount;
     }
 
+    /// <summary>
+    /// What a round of the sensitivity finder is made of, each 0..100 on a fixed scale (SensScore.cs says which), higher
+    /// is better, -1 = not measured. Which parts count how much depends on the game.
+    /// </summary>
+    public class SensParts
+    {
+        /// <summary>Flicks: time for the difficulty, targets hit with the first shot, how close the first movement ends.</summary>
+        public float Speed = -1, FirstShot = -1, Landing = -1;
+        /// <summary>Flicks: flying past and stopping short in balance, few and quick corrections, straight, even.</summary>
+        public float Balance = -1, Corrections = -1, Straight = -1, Steady = -1;
+        /// <summary>Tracking: time on target, distance, delay, shaking, reaction to turns.</summary>
+        public float OnTarget = -1, TrackError = -1, Lag = -1, Shake = -1, Turns = -1;
+    }
+
     /// <summary>One scored round of the sensitivity finder.</summary>
     public class SensPoint
     {
@@ -314,10 +328,40 @@ namespace AimTrainer.Core
         public double Score;
         public float OvershootPct;
         public float UndershootPct;
+        /// <summary>Null in points from before the parts existed. Those are never mixed with newer ones.</summary>
+        public SensParts Parts;
+        /// <summary>"sens" or "refine", and the game whose weights made the score.</summary>
+        public string Mode;
+        public GameId Game;
+        /// <summary>Same scale as Score, only from flicks below 8 and above 18 degrees; 0 = too few.</summary>
+        public float SmallScore, WideScore;
+        /// <summary>Average time of the first movement of flicks above 18 degrees, and unsteady aim speed while tracking; 0 = not measured.</summary>
+        public float WideMs, ShakeDegS;
+    }
+
+    /// <summary>Everything measured at one tested sensitivity, averaged over its rounds.</summary>
+    public class SensStep
+    {
+        public double Cm360;
+        public int Rounds;
+        public double Score;
+        /// <summary>Null when only old points without parts are left.</summary>
+        public SensParts Parts;
+        public float OvershootPct, UndershootPct, WideMs, ShakeDegS;
     }
 
     public class SensResult
     {
+        /// <summary>One entry per tested sensitivity, fastest first, for a chart. Never null.</summary>
+        public List<SensStep> Steps = new List<SensStep>();
+        /// <summary>Up to three reasons for the choice and up to two against it, strongest first. Never null.</summary>
+        public List<string> Reasons = new List<string>(), Against = new List<string>();
+        /// <summary>
+        /// Small corrections (wrist) and wide flicks (arm) clearly want different values. BestCm360 is the compromise.
+        /// </summary>
+        public bool Split;
+        /// <summary>Only when Split, otherwise 0.</summary>
+        public double SmallBestCm360, WideBestCm360;
         public bool HasResult;
         public double BestCm360;
         public double LowCm360;
@@ -412,6 +456,8 @@ namespace AimTrainer.Core
         double Duration { get; }
         /// <summary>Always 0 in drills that end by time.</summary>
         int RoundsDone { get; }
+        /// <summary>How long the last finished round took until the hit, in milliseconds. 0 before the first one and when it was lost.</summary>
+        double LastMs { get; }
         bool Finished { get; }
         /// <summary>Live score for the corner of the screen.</summary>
         double LiveScore { get; }

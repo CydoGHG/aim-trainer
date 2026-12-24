@@ -31,6 +31,7 @@ static class PlatformTests
         Run("ring order", RingOrder);
         Run("ring overflow", RingOverflow);
         Run("report rate", ReportRate);
+        Run("absolute devices", AbsoluteDevices);
         Run("raw mouse thread", RawMouseThread);
         Run("frame limiter", Limiter);
         Run("sound", Sounds);
@@ -160,6 +161,53 @@ static class PlatformTests
             }
             Check(F("report rate at {0} Hz", hz), Math.Abs(m.Hz / hz - 1) < 0.03, F("measured {0:0}", m.Hz));
         }
+    }
+
+    static InputEvent Report(MouseDecoder d, int device, int flags, int x, int y, int buttons, int activation, int width)
+    {
+        RAWMOUSEINPUT r = new RAWMOUSEINPUT();
+        r.Device = new IntPtr(device);
+        r.Flags = (ushort)flags;
+        r.LastX = x;
+        r.LastY = y;
+        r.ButtonFlags = (ushort)buttons;
+        InputEvent e;
+        d.Decode(ref r, 1, activation, width, 1000, out e);
+        return e;
+    }
+
+    static bool Is(InputEvent e, int dx, int dy, int buttons) { return e.Dx == dx && e.Dy == dy && e.Buttons == buttons; }
+
+    static void AbsoluteDevices()
+    {
+        const int Abs = 1, AllScreens = 3, Px = 65535 / 1000 + 1; // Px: just over one pixel of a 1000 pixel screen
+        MouseDecoder d = new MouseDecoder();
+        bool ok = Is(Report(d, 1, 0, 5, -3, 1, 0, 0), 5, -3, 1) && !d.Absolute;
+        Check("relative reports pass unchanged", ok, "");
+        ok = Is(Report(d, 1, Abs, 30000, 30000, InputEvent.LeftDown, 0, 1000), 0, 0, InputEvent.LeftDown) && d.Absolute;
+        Check("first absolute report clicks but does not jump", ok, "");
+        ok = Is(Report(d, 1, Abs, 30000 + 100 * Px, 30000 - 50 * Px, 0, 0, 1000), 100, -51, 0); // 558 - 458, 407 - 458
+        Check("absolute movement in pixels", ok, "");
+
+        d = new MouseDecoder();
+        Report(d, 1, Abs, 0, 32768, 0, 0, 1000);
+        int sum = 0;
+        for (int x = 7; x <= 65535; x += 7) sum += Report(d, 1, Abs, x, 32768, 0, 0, 1000).Dx;
+        Check("slow absolute movement loses nothing", Math.Abs(sum - 1000) <= 1, sum + " of 1000 pixels");
+
+        Report(d, 2, Abs, 1000, 1000, 0, 0, 1000);
+        ok = Is(Report(d, 1, Abs, 65535, 32768, 0, 0, 1000), 0, 0, 0);
+        Check("each device has its own position", ok, "");
+        ok = Is(Report(d, 1, AllScreens, 20000, 20000, 0, 0, 3000), 0, 0, 0) &&
+            Is(Report(d, 1, AllScreens, 20000 + 21845, 20000, 0, 0, 3000), 1000, 0, 0);
+        Check("virtual desktop uses its own size, no jump on the change", ok, "");
+        ok = Is(Report(d, 1, AllScreens, 60000, 60000, InputEvent.RightDown, 1, 3000), 0, 0, InputEvent.RightDown);
+        Check("no jump after a focus change", ok, "");
+        ok = Is(Report(d, 1, AllScreens, 0, 0, InputEvent.RightUp, 1, 3000), 0, 0, InputEvent.RightUp) &&
+            Is(Report(d, 1, AllScreens, 60000, 60000, 0, 1, 3000), 0, 0, 0);
+        Check("click without a position does not move", ok, "");
+        Report(d, 3, 0, 1, 0, 0, 1, 0);
+        Check("a normal mouse clears the absolute flag", !d.Absolute, "");
     }
 
     static void RawMouseThread()
@@ -674,6 +722,7 @@ static class PlatformTests
 
         using (OffscreenTarget t = new OffscreenTarget(1920, 1080))
         {
+            RoomHue(d3);
             Scene(t, d, d3, "scene.png", 71, 0, 0, false);
             Scene(t, d, d3, "scene_corner.png", 71, 38, -22, false);
             Scene(t, d, d3, "scope_20.png", 20, 8, 3, true);
@@ -681,6 +730,30 @@ static class PlatformTests
         }
         Gl.Check("pictures");
         Check("pictures saved, look at them", File.Exists(Path.Combine(outDir, "text.png")), outDir);
+    }
+
+    /// <summary>Colours whose channels are equally far apart must stay so in every pixel, however the light falls.</summary>
+    static void RoomHue(Draw3D d3)
+    {
+        int all = 0, wrong = 0, edge = 0, darkest = 255, lightest = 0;
+        using (OffscreenTarget t = new OffscreenTarget(1280, 720))
+            for (int view = 0; view < 4; view++)
+            {
+                t.Bind();
+                d3.Begin(t.Width, t.Height, view == 3 ? 20 : 71, view * 50, view == 1 ? -25 : view == 2 ? 20 : 0);
+                d3.Room(0xFF1A2125, 0xFF131A1E, 0x70474E52);
+                d3.End();
+                foreach (uint p in t.ReadPixels())
+                {
+                    int r = (int)(p >> 16 & 255), g = (int)(p >> 8 & 255), b = (int)(p & 255);
+                    // Where two faces meet, edge smoothing averages samples and may round a channel by one step.
+                    all++;
+                    if (Math.Abs(g - r - 7) > 1 || Math.Abs(b - r - 11) > 1) wrong++;
+                    else if (g - r != 7 || b - r != 11) edge++;
+                    darkest = Math.Min(darkest, g); lightest = Math.Max(lightest, g);
+                }
+            }
+        Check("the room has one hue in every pixel", wrong == 0 && edge < all / 2000 && lightest - darkest > 15, wrong + " pixels differ, " + edge + " of " + all + " by one step at edges, green " + darkest + " to " + lightest);
     }
 
     static void Scene(OffscreenTarget t, Draw2D d, Draw3D d3, string file, float fov, float yaw, float pitch, bool scope)

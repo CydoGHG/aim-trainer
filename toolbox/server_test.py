@@ -61,6 +61,7 @@ const limiter = (name, max) => ({limit: async ({key}) => {
 const logged = [];
 for (const k of ["log", "info", "warn", "error", "debug"]) console[k] = (...a) => logged.push(a.join(" "));
 async function handle(job) {
+  if (job.cron) { await worker.scheduled({}, env, {}); return {status: 200, headers: {}, body: "", logged}; }
   if (job.later !== undefined) { shift = job.later * 1000; return {status: 200, headers: {}, body: "", logged}; }
   if (job.reset) {
     const o = job.reset;
@@ -230,6 +231,12 @@ class Rig:
     def later(self, seconds):
         """Moves the Worker's clock to this many seconds from now."""
         self._send({"later": seconds})
+
+    def cron(self):
+        """What Cloudflare starts once a day."""
+        a = self._send({"cron": True})
+        if a.status != 200:
+            raise AssertionError(a.body)
 
     def _send(self, job):
         with self.lock:
