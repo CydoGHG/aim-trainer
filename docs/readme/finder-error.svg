@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 452" role="img" aria-label="How far off is the sensitivity finder?" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<rect width="1000" height="452" rx="14" fill="#0C1113"/>
+<text x="40" y="52" font-size="26" fill="#E8EBED" text-anchor="start" font-weight="600">How far off is the sensitivity finder?</text>
+<text x="40" y="82" font-size="17" fill="#A0A7AB" text-anchor="start">Average distance from the simulated player's real best sensitivity. Shorter is better.</text>
+<rect x="40" y="104" width="16" height="16" rx="5" fill="#5E676B"/>
+<text x="64" y="118" font-size="16" fill="#A0A7AB" text-anchor="start">speed, misses and time on target only</text>
+<rect x="392" y="104" width="16" height="16" rx="5" fill="#48CCAA"/>
+<text x="416" y="118" font-size="16" fill="#A0A7AB" text-anchor="start">all aim stats</text>
+<text x="40" y="182" font-size="19" fill="#E8EBED" text-anchor="start">Flies past a lot</text>
+<rect x="270" y="150" width="350.806" height="20" rx="5" fill="#5E676B"/>
+<text x="632.806" y="166" font-size="17" fill="#A0A7AB" text-anchor="start">7.5 %</text>
+<rect x="270" y="176" width="322.742" height="20" rx="5" fill="#48CCAA"/>
+<text x="604.742" y="192" font-size="17" fill="#E8EBED" text-anchor="start">6.9 %</text>
+<text x="40" y="254" font-size="19" fill="#E8EBED" text-anchor="start">Shaky when tracking</text>
+<rect x="270" y="222" width="580" height="20" rx="5" fill="#5E676B"/>
+<text x="862" y="238" font-size="17" fill="#A0A7AB" text-anchor="start">12.4 %</text>
+<rect x="270" y="248" width="191.774" height="20" rx="5" fill="#48CCAA"/>
+<text x="473.774" y="264" font-size="17" fill="#E8EBED" text-anchor="start">4.1 %</text>
+<text x="40" y="326" font-size="19" fill="#E8EBED" text-anchor="start">Slow on wide flicks</text>
+<rect x="270" y="294" width="556.613" height="20" rx="5" fill="#5E676B"/>
+<text x="838.613" y="310" font-size="17" fill="#A0A7AB" text-anchor="start">11.9 %</text>
+<rect x="270" y="320" width="271.29" height="20" rx="5" fill="#48CCAA"/>
+<text x="553.29" y="336" font-size="17" fill="#E8EBED" text-anchor="start">5.8 %</text>
+<text x="40" y="398" font-size="19" fill="#E8EBED" text-anchor="start">All-rounder</text>
+<rect x="270" y="366" width="491.129" height="20" rx="5" fill="#5E676B"/>
+<text x="773.129" y="382" font-size="17" fill="#A0A7AB" text-anchor="start">10.5 %</text>
+<rect x="270" y="392" width="154.355" height="20" rx="5" fill="#48CCAA"/>
+<text x="436.355" y="408" font-size="17" fill="#E8EBED" text-anchor="start">3.3 %</text>
+</svg>

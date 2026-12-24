@@ -1,17 +1,96 @@
-# Aim Trainer
+<h1 align="center">Aim Trainer</h1>
 
-A small, fast aim trainer for Windows. It uses the sensitivity of your game, shows after every round what went wrong
-(too far, too short, off to the side, late, shaky) and suggests what to train next.
+<p align="center">
+  <b>Finds out why you miss, and what to train next.</b><br>
+  A small, fast aim trainer for Windows, with a sensitivity finder for six games.
+</p>
 
-- 34 drills in nine groups: flicking, micro adjusting, target switching, tracking, speed, click timing, scoped aim, reaction and tactical, plus easy ones for warming up
-- Reaction test in milliseconds with every single try, shoot or leave, and pick the signal
-- Tactical drills in the style of Valorant: a range test with 30 heads in three difficulties, duels, holding an angle with your crosshair height, clearing corners and one tap
-- Warm-ups of 3, 6 and 10 minutes, one for tactical shooters and one made for you, training programmes with a goal for each day
-- A blind sensitivity finder that weighs speed, flying past, corrections, shaking and following for your game and tells
-  you why. It gives the matching value for Valorant, CS2, Apex Legends, Overwatch 2, Fortnite and Rainbow Six Siege
-- Every flick to look at again in slow motion, progress by drill, direction and distance
-- Balls, cubes or squares in your own size, speed and colours, scoped aim with your game's scopes
-- No account. Nothing is sent unless you turn on online scores, and then only the name you chose, a random player number with its key and, for each ranked run, drill, score, accuracy and time
+<p align="center"><img src="docs/readme/home.png" alt="Home screen: what to work on, eight skills as bars, warm-ups and today's plan" width="900"></p>
+
+| | |
+|---|---|
+| **34 drills** in nine groups | flicking, micro adjusting, switching, tracking, speed, click timing, scoped aim, reaction, tactical |
+| **Sensitivity finder** | about five minutes, blind, and it tells you why |
+| **Every flick measured** | too far, too short, off to the side, late or shaky, with a slow-motion replay |
+| **Six games** | Valorant, CS2, Apex Legends, Overwatch 2, Fortnite, Rainbow Six Siege |
+| **No account** | everything stays on your PC unless you turn on online scores |
+
+## How it works
+
+```mermaid
+flowchart LR
+    A[Warm up] --> B[Play a drill]
+    B --> C[Every flick is measured]
+    C --> D[Your main mistake]
+    D --> E[The drill that trains it]
+    E --> B
+```
+
+After every round you see what went wrong and get the drill that trains it, one click away. If a drill does not help
+after a few runs, you get a different one.
+
+![Result of a round: 44% of the flicks went too far, with the matching drill to start](docs/readme/result.png)
+
+Look at any flick again, at full speed or in slow motion: the path of your mouse, where the first movement ended and how
+fast you were.
+
+![Replay of one flick with its path, its speed and its times](docs/readme/replay.png)
+
+## Find your sensitivity
+
+You play short rounds at five sensitivities around yours, in mixed order and without knowing which one is on. The finder
+then weighs speed, first shots, landing, flying past and stopping short, corrections, straightness and tracking.
+
+![Sensitivity finder: recommended value, range, reasons and the matching value for every game](docs/readme/sens-result.png)
+
+Tactical shooters reward precise shots, Apex and Overwatch reward tracking, so the same stats count differently:
+
+![Graph: share of speed, precision and tracking in the score for each group of games](docs/readme/finder-weights.svg)
+
+Does counting everything help? In tests with 600 simulated players whose best sensitivity was known, the finder came
+closer for every kind of player:
+
+![Graph: average error of the finder for four kinds of players, before and with all aim stats](docs/readme/finder-error.svg)
+
+These are simulated players, not people. When there is no clear winner, the finder says so and you keep your value.
+The averages are over the tests that gave an answer.
+
+<details>
+<summary><b>Everything it measured, step by step</b></summary>
+
+![Score at every tested sensitivity, and the parts it is made of](docs/readme/sens-details.png)
+
+</details>
+
+## Drills
+
+| Tactical: corners, angles, duels, one tap | Reaction in milliseconds, every try |
+|---|---|
+| ![Corner clearing: a target behind one of four walls](docs/readme/corners.png) | ![Reaction test with a bar for every try](docs/readme/reaction.png) |
+| **Head range with 30 heads, three difficulties** | **Scoped aim with your game's scopes** |
+| ![Head range: 23 of 30 heads](docs/readme/range.png) | ![Aiming through a scope](docs/readme/scope.png) |
+
+There are warm-ups of 3, 6 and 10 minutes, one for tactical shooters and one made for you, and training programmes with
+a goal for each day.
+
+<details>
+<summary><b>All drills</b></summary>
+
+![List of all drills with best scores](docs/readme/drills.png)
+
+</details>
+
+## Your targets, your progress
+
+Balls, cubes or squares, in your own size, speed and colours:
+
+![Target editor with yellow cubes](docs/readme/targets.png)
+
+See how you improve in each drill, and in which direction and at which distance you miss:
+
+![Progress: skill, missed first movements, time per target and misses by direction](docs/readme/progress.png)
+
+<sub>The names and scores in the pictures are made up.</sub>
 
 ## Start
 
@@ -42,6 +121,8 @@ From then on your display name, a random player number with its key and, for eac
 Mouse movements, settings and anything else about your PC are never sent. In Settings you can turn it off again and delete your online scores.
 The server is in the folder `server`.
 
+![Online leaderboard with places, scores and accuracy](docs/readme/leaderboard.png)
+
 ## Build and test
 
 Python 3 is needed for the tools, Pillow for the pictures and the icon. The C# compiler is the one that comes with Windows.
@@ -54,6 +135,7 @@ Python 3 is needed for the tools, Pillow for the pictures and the icon. The C# c
 | `server_test.py` | Tests of the leaderboard server and of the program's side of it | `python toolbox\server_test.py` |
 | `shots.py` | Pictures of every screen and a contact sheet in `build\shots` | `python toolbox\shots.py --only play` |
 | `package.py` | Builds the installer `dist\AimTrainerSetup.exe` and its checksum | `python toolbox\package.py` |
+| `readme_pictures.py` | Pictures and graphs of this page, after `shots.py` | `python toolbox\readme_pictures.py` |
 | `make_icon.py` | Draws `assets\icon.ico` again | `python toolbox\make_icon.py` |
 
 `dist\AimTrainer.exe --selftest` plays through the whole program with a simulated player, without a visible window, and ends
