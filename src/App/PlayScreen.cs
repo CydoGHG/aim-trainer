@@ -1,0 +1,404 @@
+// The run itself: start panel, countdown, playing, pause. While running, nothing here allocates.
+using System;
+using System.Runtime;
+using AimTrainer.Core;
+using AimTrainer.Platform;
+
+namespace AimTrainer.App
+{
+    public sealed partial class App
+    {
+        /// <summary>Remembered between runs until the program closes.</summary>
+        public bool Adaptive;
+        public double RunSeconds = 60;
+        int seedCounter = Environment.TickCount & 0xFFFFFF;
+        public int NextSeed() { return ++seedCounter; }
+
+        /// <summary>Draws room and targets as seen from the given aim. Allocates nothing.</summary>
+        public void Scene(LiveTarget[] targets, int count, Occluder[] covers, int coverCount, float vfov, double yaw, double pitch, SceneColors c)
+        {
+            Begin3D(vfov, yaw, pitch);
+            for (int i = 0; i < count; i++)
+            {
+                LiveTarget t = targets[i];
+                D3.Target(t.Shape, t.Yaw, t.Pitch, t.RadiusDeg, t.State != TargetState.Normal ? RoundView.StateColor(t.State, c.Color) : t.Hot ? c.Hot : c.Color, c.Outline, c.OutlineColor);
+            }
+            for (int i = 0; i < coverCount; i++) D3.Occluder(covers[i].YawLeft, covers[i].YawRight, covers[i].PitchBottom, covers[i].PitchTop, Theme.Cover);
+            End3D();
+        }
+
+        /// <summary>Open cross with a gap and a dark rim, readable on any background.</summary>
+        public void Crosshair(float x, float y, double size, uint color)
+        {
+            float s = (float)size, gap = s * 0.45f, th = Math.Max(1.4f, s * 0.22f);
+            uint rim = 0xD0000000;
+            for (int pass = 0; pass < 2; pass++)
+            {
+                float e = pass == 0 ? 0.8f : 0, w = th + 2 * e;
+                uint c = pass == 0 ? rim : color;
+                D2.Rect(x - gap - s - e, y - w / 2, s + 2 * e, w, c);
+                D2.Rect(x + gap - e, y - w / 2, s + 2 * e, w, c);
+                D2.Rect(x - w / 2, y - gap - s - e, w, s + 2 * e, c);
+                D2.Rect(x - w / 2, y + gap - e, w, s + 2 * e, c);
+            }
+        }
+
+        public uint CrosshairArgb { get { return Theme.FromHex(Settings.CrosshairColor, Theme.Accent); } }
+    }
+
+    /// <summary>A target style with its colours already read, so drawing does no text work.</summary>
+    public struct SceneColors
+    {
+        public uint Color, Hot, OutlineColor;
+        public bool Outline;
+        public SceneColors(TargetStyle s)
+        {
+            Color = Theme.FromHex(s.Color, Theme.Text);
+            Hot = Theme.FromHex(s.HotColor, Theme.Accent);
+            OutlineColor = Theme.FromHex(s.OutlineColor, 0xFF000000);
+            Outline = s.Outline;
+        }
+    }
+
+    public sealed class PlayScreen : Screen
+    {
+        enum State { Ready, Count, Running, Paused, Done }
+
+        const double CountSeconds = 3;
+        const float ScopeViewFrom = 3;   // from this zoom on the round scope picture is shown
+
+        readonly PlaySpec spec;
+        readonly Action<RunRecord> onDone;
+        readonly Action onQuit;
+        RunSession run;
+        State state;
+        long countFrom;
+        int lastTick;
+        SceneColors colors;
+        float hipFov, scopeFov, fov, zoom;
+        uint cross;
+        long lastFrame;
+        bool resumed;
+        readonly char[] digits = new char[16];
+        string scopeText;
+
+        public PlayScreen(PlaySpec spec, Action<RunRecord> onDone, Action onQuit)
+        {
+            this.spec = spec;
+            this.onDone = onDone;
+            this.onQuit = onQuit;
+        }
+
+        public RunSession Session { get { return run; } }
+        public PlaySpec Spec { get { return spec; } }
+        public bool IsRunning { get { return state == State.Running; } }
+        public bool IsPaused { get { return state == State.Paused; } }
+        public override bool FullView { get { return true; } }
+        public override bool Aiming { get { return state == State.Count || state == State.Running; } }
+
+        public override void Enter(App a)
+        {
+            if (spec.Seconds <= 0) spec.Seconds = 60;
+            if (run == null || state == State.Ready) Prepare(a);
+            if (spec.AutoStart && state == State.Ready) BeginCount(a);
+        }
+
+        public override void Leave(App a) { Calm(false); }
+
+        void Prepare(App a)
+        {
+            if (spec.Seed == 0) spec.Seed = a.NextSeed();
+            run = new RunSession(spec, a.P, a.Settings.ScopeToggle, a.Win.RefreshHz);
+            colors = new SceneColors(spec.Options.Style);
+            cross = a.CrosshairArgb;
+            double aspect = a.PixelW / (double)a.PixelH;
+            hipFov = (float)Games.VerticalFov(a.P.Game, aspect);
+            OpticInfo o = Optics.Get(a.P.Game, spec.Options.OpticId);
+            scopeFov = o == null ? hipFov : (float)Optics.VerticalFov(a.P.Game, o.Id, aspect);
+            zoom = o == null ? 1 : (float)o.Zoom;
+            fov = hipFov;
+            scopeText = null;
+            state = State.Ready;
+        }
+
+        /// <summary>Loads everything a run uses once, and keeps the collector quiet while it lasts.</summary>
+        void Calm(bool on)
+        {
+            if (on)
+            {
+                GC.Collect();
+                GC.WaitForPendingFinalizers();
+                GC.Collect();
+            }
+            GCSettings.LatencyMode = on ? GCLatencyMode.SustainedLowLatency : GCLatencyMode.Interactive;
+        }
+
+        void BeginCount(App a)
+        {
+            if (!resumed)
+            {
+                a.D2.WarmText(Theme.Lead, FontWeight.Semibold);
+                a.D2.WarmText(90, FontWeight.Semibold);
+            }
+            Calm(true);
+            countFrom = a.Input.Now;
+            lastTick = 4;
+            state = State.Count;
+        }
+
+        void Pause(App a)
+        {
+            if (state == State.Running) run.Pause(a.Input.Now);
+            else if (state != State.Count) return;
+            Calm(false);
+            state = State.Paused;
+        }
+
+        public override void Draw(App a, Ui u)
+        {
+            long begin = Clock.Now;
+            bool focused = a.Headless || a.Win.Focused;
+            if (Aiming && (u.In.Escape || !focused))
+            {
+                // Escape during the very first countdown goes back to the start panel.
+                if (state == State.Count && !resumed) { Calm(false); if (spec.AutoStart) state = State.Paused; else state = State.Ready; }
+                else Pause(a);
+                u.In.Escape = false;
+            }
+            if (state == State.Count) Count(a);
+
+            // Last thing before drawing: everything the mouse did until now, in order.
+            if (state == State.Running)
+            {
+                // The clock is read first: a report that comes in meanwhile must never be older than the run's time.
+                long now = a.Input.Now;
+                InputEvent e;
+                while (a.Input.TryRead(out e)) run.Process(ref e);
+                run.Advance(now);
+                if (run.HitNow) { a.Play(SoundId.Hit); run.HitNow = false; }
+                if (run.MissNow) { a.Play(SoundId.Miss); run.MissNow = false; }
+                double dt = Clock.Seconds(now - lastFrame);
+                lastFrame = now;
+                float want = run.Scoped ? scopeFov : hipFov;
+                fov += (want - fov) * (float)(1 - Math.Exp(-Math.Max(0, dt) / 0.03));
+                if (Math.Abs(fov - want) < 0.05f) fov = want;
+            }
+
+            a.Scene(run.Targets, run.TargetCount, run.Covers, run.CoverCount, fov, run.Yaw, run.Pitch, colors);
+            float cx = u.W / 2, cy = u.H / 2;
+            if (run.Scoped && zoom >= ScopeViewFrom)
+            {
+                float r = u.H * 0.44f;
+                a.D2.OutsideCircle(cx, cy, r, Theme.Dark);
+                a.D2.Rect(cx - r, cy - 0.5f, r - 14, 1, 0xC0000000);
+                a.D2.Rect(cx + 14, cy - 0.5f, r - 14, 1, 0xC0000000);
+                a.D2.Rect(cx - 0.5f, cy - r, 1, r - 14, 0xC0000000);
+                a.D2.Rect(cx - 0.5f, cy + 14, 1, r - 14, 0xC0000000);
+            }
+            a.Crosshair(cx, cy, a.Settings.CrosshairSize, cross);
+
+            if (state == State.Running || state == State.Count || state == State.Paused) Hud(a, u);
+            if (state == State.Running)
+            {
+                a.Stats.Add(Clock.Seconds(Clock.Now - begin) * 1000);
+                if (run.Finished) Done(a);
+                return;
+            }
+            if (state == State.Count) DrawCount(a, u);
+            else if (state == State.Ready) ReadyPanel(a, u);
+            else if (state == State.Paused) PausePanel(a, u);
+        }
+
+        void Count(App a)
+        {
+            // The view stays still, so nobody starts half turned away.
+            double left = (resumed ? 2 : CountSeconds) - Clock.Seconds(a.Input.Now - countFrom);
+            int tick = (int)Math.Ceiling(left);
+            if (tick < lastTick && tick > 0) { lastTick = tick; a.Play(SoundId.Tick); }
+            if (left > 0) return;
+            a.Input.Clear();
+            lastFrame = a.Input.Now;
+            run.Start(lastFrame);
+            resumed = true;
+            state = State.Running;
+        }
+
+        void Done(App a)
+        {
+            state = State.Done;
+            a.Play(SoundId.Done);
+            RunRecord r = run.Finish(a.Input.PollingHz);
+            Calm(false);
+            onDone(r);
+        }
+
+        // ---- on top of the view ----
+
+        void Hud(App a, Ui u)
+        {
+            // Digits go into a reused buffer, so no strings are made.
+            int n = 0, rounds = run.Run.Info.Rounds;
+            if (rounds > 0)
+            {
+                n = Append(Math.Min(rounds, run.Run.RoundsDone + 1), 1, n);
+                digits[n++] = ' '; digits[n++] = '/'; digits[n++] = ' ';
+                n = Append(rounds, 1, n);
+            }
+            else
+            {
+                int left = (int)Math.Ceiling(run.TimeLeft - 1e-9);
+                n = Append(left / 60, 1, n);
+                digits[n++] = ':';
+                n = Append(left % 60, 2, n);
+            }
+            float cx = u.W / 2;
+            a.D2.Text(digits, n, spec.Blind ? cx : cx - 16, 18, Theme.Lead, Theme.Text, spec.Blind ? TextAlign.Center : TextAlign.Right, FontWeight.Semibold);
+            if (spec.Blind) return;
+            double score = run.Run.LiveScore;
+            n = Append(run.Run.Info.ScoreRule == ScoreRule.Count ? RoundView.Hits(score) : (int)Math.Round(score), 1, 0);
+            a.D2.Text(digits, n, cx + 16, 18, Theme.Lead, Theme.Accent, TextAlign.Left, FontWeight.Semibold);
+        }
+
+        int Append(int v, int minDigits, int at)
+        {
+            if (v < 0) v = 0;
+            int len = 1;
+            for (int t = v; t >= 10; t /= 10) len++;
+            if (len < minDigits) len = minDigits;
+            for (int i = len - 1; i >= 0; i--) { digits[at + i] = (char)('0' + v % 10); v /= 10; }
+            return at + len;
+        }
+
+        void DrawCount(App a, Ui u)
+        {
+            int n = Append(Math.Max(1, lastTick), 1, 0);
+            if (lastTick > 3) n = Append(3, 1, 0);
+            a.D2.Text(digits, n, u.W / 2, u.H * 0.22f, 90, Theme.Text, TextAlign.Center, FontWeight.Semibold);
+            string hint = RoundView.Hint(run.Run.Info);
+            if (hint != null) u.Text(hint, u.W / 2, u.H * 0.68f, Theme.Body, Theme.Text, false, 0.5f);
+        }
+
+        void PausePanel(App a, Ui u)
+        {
+            u.Rect(0, 0, u.W, u.H, Theme.Shade);
+            float w = 340, x = (u.W - w) / 2, y = u.H / 2 - 128;
+            u.Round(x, y, w, 256, Theme.RoundPanel, Theme.Panel);
+            u.Text("Paused", x + 32, y + 26, Theme.Title, Theme.Text, true);
+            if (spec.Step != null) u.Text(spec.Step, x + w - 32, y + 35, Theme.Small, Theme.Muted, false, 1);
+            if (u.Button("Continue", x + 32, y + 80, w - 64, Theme.Big, Kind.Primary) || u.In.Enter || u.In.Escape) { BeginCount(a); return; }
+            if (u.Button("Start again", x + 32, y + 140, w - 64, Theme.Mid, Kind.Normal))
+            {
+                resumed = false;
+                spec.Seed = a.NextSeed();
+                Prepare(a);
+                BeginCount(a);
+                return;
+            }
+            if (u.Button(spec.Step != null ? "Stop here" : "Quit", x + 32, y + 192, w - 64, Theme.Mid, Kind.Quiet)) onQuit();
+        }
+
+        void ReadyPanel(App a, Ui u)
+        {
+            u.Rect(0, 0, u.W, u.H, Theme.Shade);
+            ScenarioInfo info = run.Run.Info;
+            OpticInfo optic = Optics.Get(a.P.Game, spec.Options.OpticId);
+            const float w = 560, pad = 36;
+            bool byCount = info.Rounds > 0;
+            float blurb = u.ParaH(info.Blurb, w - 2 * pad, Theme.Body);
+            float h = 398 + blurb + (optic != null ? 58 : 0) - (byCount ? 48 : 0);
+            float x = (u.W - w) / 2, y = (u.H - h) / 2, r = x + w - pad;
+            u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
+            x += pad;
+            u.Text(info.Name, x, y + 28, Theme.Title, Theme.Text, true);
+            RunSummary best = a.Best(info.Id);
+            if (best != null) u.Text("Best " + RoundView.Score(info, best), r, y + 38, Theme.Small, Theme.Muted, false, 1);
+            u.Para(info.Blurb, x, y + 68, w - 2 * pad, Theme.Body, Theme.Muted);
+
+            float ry = y + 112 + blurb;
+            bool changed = false;
+            u.TextMid("Length", x, ry, Theme.Body, Theme.Text);
+            if (byCount) u.TextMid(RoundView.Length(info, 0) + ", about " + Num.F(info.DefaultSeconds, 0) + " s", r, ry, Theme.Body, Theme.Muted, false, 1);
+            else
+            {
+                int li = spec.Seconds <= 30 ? 0 : spec.Seconds <= 60 ? 1 : 2;
+                int ln = u.Segments(new string[] { "30 s", "60 s", "2 min" }, li, r - 220, ry - 16, 220, Theme.Low);
+                if (ln != li) { spec.Seconds = ln == 0 ? 30 : ln == 1 ? 60 : 120; a.RunSeconds = spec.Seconds; changed = true; }
+
+                ry += 48;
+                u.TextMid("Adaptive", x, ry, Theme.Body, Theme.Text);
+                u.TextMid("gets harder or easier as you play", x + 76, ry, Theme.Small, Theme.Faint);
+                bool ad = u.Toggle("adaptive", spec.Options.Adaptive, r - 44, ry - 12);
+                if (ad != spec.Options.Adaptive) { spec.Options.Adaptive = a.Adaptive = ad; spec.Options.StartDifficulty = ad ? a.StartDifficulty(info.Id) : 1; changed = true; }
+            }
+
+            ry += 48;
+            u.TextMid("Targets", x, ry, Theme.Body, Theme.Text);
+            if (u.Button("Change", r - 84, ry - 16, 84, Theme.Low, Kind.Normal))
+            {
+                PlayScreen self = this;
+                a.Go(new TargetScreen(delegate { spec.Options.Style = a.P.Style; a.Go(self); }));
+                return;
+            }
+            u.TextMid(u.Fit(a.StyleText(spec.Options.Style), 280, Theme.Body), r - 100, ry, Theme.Body, Theme.Muted, false, 1);
+
+            ry += 48;
+            u.TextMid("Scope", x, ry, Theme.Body, Theme.Text);
+            string id = OpticPicker(a, u, spec.Options.OpticId, !info.IsScoped, r, ry);
+            if (id != spec.Options.OpticId) { spec.Options.OpticId = id; a.LastOptic = id; changed = true; scopeText = null; }
+            if (optic != null)
+            {
+                ry += 46;
+                float lw = 300;
+                string label = optic.SettingLabel + (optic.Approximate ? ", approximate" : "");
+                u.TextMid(u.Fit(label, lw, Theme.Small), x, ry, Theme.Small, Theme.Muted);
+                if (scopeText == null) scopeText = Num.Short(RunSession.ScopeSetting(a.P, optic.Id), 3);
+                if (u.Field("scopeSens", ref scopeText, r - 100, ry - 16, 100, Theme.Low, 7, "", true))
+                {
+                    double v;
+                    if (Num.TryParse(scopeText, out v) && v >= optic.SettingMin && v <= optic.SettingMax)
+                    {
+                        a.P.ScopeSens[RunSession.ScopeKey(a.P.Game, optic.Id)] = v;
+                        a.SaveProfile();
+                        string keep = scopeText;
+                        Prepare(a);
+                        scopeText = keep;
+                    }
+                }
+            }
+
+            string why = info.IsWarmup ? "Warm-up, not ranked." : spec.Options.Adaptive ? "Not ranked, because the difficulty changes."
+                : spec.Options.Style.ChangesDifficulty ? "Not ranked, because target size or speed is changed."
+                : !byCount && spec.Seconds != info.DefaultSeconds ? "Not ranked. Only " + Num.Short(info.DefaultSeconds, 0) + " s runs count for the leaderboard." : null;
+            if (why != null) u.Text(why, x, y + h - 114, Theme.Small, Theme.Faint);
+            if (changed) { Prepare(a); }
+            bool start = u.Button("Start", x, y + h - 84, 200, Theme.Big, Kind.Primary) || (u.In.Enter && !u.HasFocus);
+            if (u.Button("Back", x + 212, y + h - 84, 100, Theme.Big, Kind.Quiet) || u.In.Escape) { onQuit(); return; }
+            u.TextMid("Esc pauses", r, y + h - 60, Theme.Small, Theme.Faint, false, 1);
+            if (start) BeginCount(a);
+        }
+
+        static void Arrow(Ui u, float x, float cy, float d)
+        {
+            u.Line(x + d, cy - 6, x, cy, 2, Theme.Muted);
+            u.Line(x, cy, x + d, cy + 6, 2, Theme.Muted);
+        }
+
+        /// <summary>Steps through the game's optics with two arrows. Null = no scope.</summary>
+        public static string OpticPicker(App a, Ui u, string id, bool allowNone, float right, float cy)
+        {
+            System.Collections.Generic.IList<OpticInfo> all = Optics.For(a.P.Game);
+            int i = -1;
+            for (int k = 0; k < all.Count; k++) if (all[k].Id == id) i = k;
+            int min = allowNone ? -1 : 0;
+            if (i < min) i = min;
+            float w = 270, x = right - w;
+            u.Round(x, cy - 16, w, Theme.Low, Theme.RoundControl, Theme.Raised);
+            if (u.Button("", x, cy - 16, 34, Theme.Low, Kind.Quiet)) i = i <= min ? all.Count - 1 : i - 1;
+            if (u.Button("", right - 34, cy - 16, 34, Theme.Low, Kind.Quiet)) i = i >= all.Count - 1 ? min : i + 1;
+            Arrow(u, x + 14, cy, 6);
+            Arrow(u, right - 14, cy, -6);
+            u.TextMid(u.Fit(i < 0 ? "Off" : all[i].Name, w - 76, Theme.Body), x + w / 2, cy, Theme.Body, i < 0 ? Theme.Muted : Theme.Text, false, 0.5f);
+            return i < 0 ? null : all[i].Id;
+        }
+    }
+}

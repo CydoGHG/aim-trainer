@@ -1,0 +1,385 @@
+// --selftest: a made-up player goes through the real screens and the real play loop, in a temporary folder.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Reflection;
+using AimTrainer.Core;
+using AimTrainer.Platform;
+
+namespace AimTrainer.App
+{
+    public static class SelfTest
+    {
+        static int failed;
+        static App a;
+        static SimPlayer sim;
+        static OffscreenTarget target;
+        static Func<long> allocated;
+        static long playBytes, playFrames;
+
+        static void Check(bool ok, string what)
+        {
+            Console.WriteLine((ok ? "PASS " : "FAIL ") + what);
+            if (!ok) failed++;
+        }
+
+        public static int Run()
+        {
+            string dir = Path.Combine(Path.GetTempPath(), "AimTrainerSelfTest-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(dir);
+            FindCounter();
+            try
+            {
+                using (AppWindow w = new AppWindow("Aim Trainer self test", true))
+                {
+                    a = new App(w, true);
+                    a.PixelW = 1280; a.PixelH = 720;
+                    target = new OffscreenTarget(1280, 720);
+                    sim = new SimPlayer(7);
+                    a.Input = sim;
+                    a.OpenData(dir);
+                    a.Home();
+                    Setup();
+                    Balanced();
+                    PauseAndPrecision();
+                    Scoped();
+                    Warmup();
+                    Leaderboard();
+                    OnlineTest();
+                    RoundsTest();
+                    SensTest();
+                    Reload(dir);
+                    Speed();
+                    DataFolders(dir);
+                    Lazy(dir);
+                    target.Dispose();
+                    a.Work.WaitIdle();
+                    a.Dispose();
+                }
+            }
+            finally
+            {
+                try { Directory.Delete(dir, true); } catch (IOException) { }
+            }
+            Console.WriteLine(failed == 0 ? "All checks passed" : failed + " checks failed");
+            return failed == 0 ? 0 : 1;
+        }
+
+        static void FindCounter()
+        {
+            MethodInfo m = typeof(GC).GetMethod("GetAllocatedBytesForCurrentThread", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                ?? typeof(GC).GetMethod("_GetAllocatedBytesForCurrentThread", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic);
+            if (m != null && m.ReturnType == typeof(long) && m.GetParameters().Length == 0) allocated = (Func<long>)Delegate.CreateDelegate(typeof(Func<long>), m);
+            else
+            {
+                AppDomain.MonitoringIsEnabled = true;
+                allocated = delegate { return AppDomain.CurrentDomain.MonitoringTotalAllocatedMemorySize; };
+            }
+        }
+
+        /// <summary>One frame, with whatever keys were put into the input before.</summary>
+        static void Frame(double dt)
+        {
+            PlayScreen p = a.Current as PlayScreen;
+            bool playing = p != null && p.IsRunning;
+            if (playing) sim.Play(p.Session, dt); else sim.Wait(dt);
+            a.Time += dt;
+            target.Bind();
+            long before = allocated();
+            a.Frame();
+            if (playing && p.IsRunning) { playBytes += allocated() - before; playFrames++; }
+            a.U.In.ClearEdges();
+        }
+
+        static void Press(Action<UiInput> key) { key(a.U.In); Frame(0.01); }
+        static void Enter() { Press(delegate(UiInput i) { i.Enter = true; }); }
+        static void Escape() { Press(delegate(UiInput i) { i.Escape = true; }); }
+
+        /// <summary>Plays and presses Enter on every break until the condition holds.</summary>
+        static bool PlayUntil(Func<bool> done, double maxSeconds)
+        {
+            Screen last = null;
+            for (double t = 0; t < maxSeconds; t += 1 / 125.0)
+            {
+                if (done()) return true;
+                if (a.Current != last) { last = a.Current; if (last is PlayScreen) sim.NewRun(); }
+                if (a.Current is SequenceScreen) { a.Work.WaitIdle(); Enter(); }
+                else Frame(1 / 125.0);
+            }
+            return done();
+        }
+
+        static void Settle() { a.Work.WaitIdle(); Frame(0.01); Frame(0.01); }
+
+        static void Setup()
+        {
+            Check(a.Current is SetupScreen, "first start asks for name and mouse settings");
+            a.U.Focus("name");
+            Press(delegate(UiInput i) { i.Typed.Append("J\u00F6rg \u00DCbel"); });
+            Enter();
+            Check(a.Current is SetupScreen, "nothing is assumed: empty settings do not go on");
+            a.U.Focus("dpi");
+            Press(delegate(UiInput i) { i.Typed.Append("800"); });
+            a.U.Focus("sens");
+            Press(delegate(UiInput i) { i.Typed.Append("0,38"); });
+            Enter();
+            Check(a.Current is HomeScreen && a.P.Name == "J\u00F6rg \u00DCbel" && a.P.Dpi == 800 && a.P.Sens == 0.38, "decimal comma and umlauts are accepted");
+            Check(Math.Abs(a.Cm360 - 42.97) < 0.05, "0.38 at 800 DPI in Valorant is 43 cm/360");
+        }
+
+        static void Balanced()
+        {
+            Enter();
+            Check(a.Current is SequenceScreen, "home starts the balanced test");
+            Check(PlayUntil(delegate { return a.Current is BalancedResultScreen; }, 400), "the balanced test runs to its result");
+            Settle();
+            Check(a.P.BalancedTestDone && a.P.History.Count == 6, "six runs are in the profile");
+            bool good = true;
+            foreach (RunSummary s in a.P.History)
+            {
+                RunRecord r = a.Data.LoadRun(s.RunId);
+                good &= r != null && s.Mode == "balanced" && r.ProfileId == a.P.Id && Math.Abs(r.Duration - 30) < 0.01 && r.Samples.Count > 1000;
+            }
+            Check(good, "every run is saved completely");
+            RunSummary wide = a.P.History[0];
+            Check(wide.OvershootPct > 25 && wide.OvershootPct > 2 * wide.UndershootPct, "the player's overshooting is found (" + Num.F(wide.OvershootPct, 0) + " %, built in: 45 %)");
+            CoachReport c = Coach.Report(a.P);
+            Check(c.HasEnoughData && Scenarios.Get(c.NextScenarioId) != null, "the coach names a next drill");
+        }
+
+        static void PauseAndPrecision()
+        {
+            RunRecord got = null;
+            PlaySpec spec = Flows.Spec("wide_flick", 30, "train", null);
+            spec.AutoStart = true;
+            PlayScreen p = new PlayScreen(spec, delegate(RunRecord r) { got = r; a.Go(new HomeScreen()); }, a.Home);
+            a.Go(p);
+            PlayUntil(delegate { return p.IsRunning && p.Session.Now > 4; }, 20);
+            double yaw = p.Session.Yaw;
+            Escape();
+            Check(p.IsPaused, "Escape pauses");
+            double at = p.Session.Now;
+            for (int i = 0; i < 100; i++) { sim.Play(p.Session, 0.02); Frame(0.02); }
+            Check(p.Session.Now == at && Math.Abs(p.Session.Yaw - yaw) < 30, "time and aim stand still while paused");
+            double k = Games.DegPerCount(a.P.Game, a.P.Sens);
+            Check(Math.Abs(p.Session.Yaw - Math.Round(p.Session.Yaw / k) * k) < 1e-6, "the aim is a whole number of counts, nothing is smoothed");
+            Enter();
+            PlayUntil(delegate { return got != null; }, 60);
+            Check(got != null && Math.Abs(got.Duration - 30) < 0.01, "the paused run still lasts 30 seconds");
+            bool ordered = got != null;
+            for (int i = 1; ordered && i < got.Samples.Count; i++) ordered = got.Samples[i].T >= got.Samples[i - 1].T;
+            Check(ordered, "samples are in time order across the pause");
+        }
+
+        static void Scoped()
+        {
+            RunRecord got = null;
+            PlaySpec spec = Flows.Spec("scope_quick", 30, "train", null);
+            spec.Options.OpticId = "operator_1";
+            spec.AutoStart = true;
+            a.P.ScopeSens[RunSession.ScopeKey(a.P.Game, "operator_1")] = 0.8;
+            PlayScreen p = new PlayScreen(spec, delegate(RunRecord r) { got = r; a.Go(new HomeScreen()); }, a.Home);
+            a.Go(p);
+            PlayUntil(delegate { return got != null; }, 60);
+            Check(got != null && got.Scope.Count > 0 && got.OpticId == "operator_1", "scoping in is recorded");
+            Check(got != null && Math.Abs(got.ScopeSensRatio - Optics.SensRatio(a.P.Game, "operator_1", 0.8)) < 1e-9, "the player's own scope sensitivity is used");
+            int hits = 0;
+            if (got != null) foreach (ClickEvent c in got.Clicks) if (c.Hit) hits++;
+            Check(hits > 0, "scoped shots hit");
+        }
+
+        static void Warmup()
+        {
+            Warmup(Training.WarmupFor(a.P));
+            Warmup(Training.TacticalWarmup);
+        }
+
+        static void Warmup(Routine r)
+        {
+            int before = a.P.History.Count;
+            Flows.Warmup(a, r);
+            Check(PlayUntil(delegate { return a.Current is WarmScreen; }, r.TotalSeconds + 80), "the warm-up " + r.Name + " runs from start to end");
+            Settle();
+            bool unranked = a.P.History.Count == before + r.Steps.Count;
+            for (int i = before; i < a.P.History.Count; i++) unranked &= !a.P.History[i].Ranked;
+            Check(unranked, "warm-up runs are kept but not ranked");
+        }
+
+        static void Leaderboard()
+        {
+            a.RunSeconds = 60;
+            Flows.Drill(a, "speed_grid", null);
+            Enter();
+            Check(PlayUntil(delegate { return a.Current is ResultScreen; }, 80), "a normal run ends on the result screen");
+            Settle();
+            ResultScreen res = (ResultScreen)a.Current;
+            Check(res.Run != null && res.Run.Analysis != null && res.Run.Next.Count >= 1 && res.Run.Next.Count <= 3, "the result suggests one to three drills");
+            Check(a.Best("speed_grid") != null, "a 60 second run is ranked");
+            IList<LeaderboardRow> rows = a.Data.Leaderboard("speed_grid");
+            Check(rows.Count == 1 && rows[0].Name == a.P.Name, "it is on the leaderboard");
+            ScoreCard card;
+            Check(ScoreCode.TryImport(ScoreCode.Export(a.P), out card) && card.Name == a.P.Name, "the score code can be read again");
+            if (card != null)
+            {
+                card.ProfileId = "friend"; card.Name = "Friend";
+                a.Data.SaveImport(card);
+                Check(a.Data.Leaderboard("speed_grid").Count == 2, "a friend's code shows up on the leaderboard");
+            }
+        }
+
+        /// <summary>The address is this PC with nothing behind it, so nothing leaves it; the waiting list shows what would be sent.</summary>
+        static void OnlineTest()
+        {
+            Check(!a.OnlineThere, "without an address there is nothing about online scores");
+            string file = Path.Combine(a.Data.DataDir, "online", a.P.Id, "online", "queue.json");
+            a.SetOnline("http://127.0.0.1:9");
+            Check(a.OnlineThere && !a.OnlineOn, "online scores are off at first");
+            a.RunSeconds = 60;
+            Flows.Drill(a, "speed_grid", null);
+            Enter();
+            PlayUntil(delegate { return a.Current is ResultScreen; }, 80);
+            Settle();
+            a.SetOnline(null);
+            Check(!File.Exists(file) || !File.ReadAllText(file).Contains("speed_grid"), "nothing is kept for sending while they are off");
+            a.SetOnline("http://127.0.0.1:9");
+            a.AnswerOnline(true);
+            Flows.Drill(a, "speed_grid", null);
+            Enter();
+            PlayUntil(delegate { return a.Current is ResultScreen; }, 80);
+            Settle();
+            a.SetOnline(null);
+            string text = File.Exists(file) ? File.ReadAllText(file) : "";
+            Check(text.Contains("speed_grid"), "a ranked run waits for the connection");
+            Check(text.IndexOf("Dpi", StringComparison.OrdinalIgnoreCase) < 0 && text.IndexOf("Sens", StringComparison.OrdinalIgnoreCase) < 0, "no mouse settings are in it");
+            Profile other = a.Data.CreateProfile("Second"), first = a.P;
+            a.Data.SaveProfile(other);
+            a.Profiles.Add(other);
+            a.SetOnline("http://127.0.0.1:9");
+            a.Use(other);
+            Check(!a.OnlineOn, "another player on this PC is asked separately");
+            a.Use(first);
+            Check(a.OnlineOn, "the first player's choice is kept");
+            a.AnswerOnline(false);
+            a.SetOnline(null);
+        }
+
+        static void RoundsTest()
+        {
+            a.Adaptive = true;      // must not matter here
+            foreach (ScenarioInfo info in Scenarios.All)
+            {
+                if (info.Rounds == 0) continue;
+                Flows.Drill(a, info.Id, null);
+                Enter();
+                bool ended = PlayUntil(delegate { return a.Current is ResultScreen; }, 300);
+                Settle();
+                ResultScreen res = a.Current as ResultScreen;
+                bool ok = ended && res != null && res.Run != null && res.Run.Analysis != null && res.Run.Analysis.Rounds != null
+                    && res.Run.Analysis.Rounds.Played == info.Rounds && res.Run.Summary.Ranked;
+                int won = 0, hits = 0;
+                if (ok)
+                {
+                    foreach (Try t in RoundView.Tries(res.Run.Record, res.Run.Analysis)) { if (t.Won) won++; if (t.End == TryEnd.Hit) hits++; }
+                    ok = won == res.Run.Analysis.Rounds.Won && hits == res.Run.Analysis.Rounds.Hit;
+                }
+                if (ok && info.ScoreRule == ScoreRule.Count) ok = RoundView.Hits(res.Run.Summary.Score) == hits;
+                Check(ok, info.Name + " ends after " + info.Rounds + " rounds, is ranked, and the single tries add up (" + won + " won)");
+            }
+            a.Adaptive = false;
+        }
+
+        static void SensTest()
+        {
+            double sens = a.P.Sens;
+            Flows.Sens(a, false);
+            PlayUntil(delegate { SequenceScreen q = a.Current as SequenceScreen; return q != null && q.Index == 3; }, 200);
+            Escape();
+            PlayUntil(delegate { return a.Current is SensScreen; }, 5);
+            Settle();
+            Check(a.P.SensPoints.Count == 3, "stopping early keeps the finished rounds");
+            a.P.SensPoints.Clear();
+            Flows.Sens(a, false);
+            Check(PlayUntil(delegate { return a.Current is SensScreen; }, 400), "the sensitivity test runs to its result");
+            Settle();
+            Check(a.P.SensPoints.Count == 10, "ten rounds are scored");
+            HashSet<string> tested = new HashSet<string>();
+            foreach (SensPoint q in a.P.SensPoints) tested.Add(Num.F(q.Cm360, 2));
+            Check(tested.Count == 5, "five different values were really played");
+            Check(SensFinder.Fit(a.P.SensPoints, a.Cm360, DateTime.UtcNow).HasResult, "the finder has an answer");
+            Check(a.P.Sens == sens, "the sensitivity is never changed by itself");
+        }
+
+        static void Reload(string dir)
+        {
+            a.Work.WaitIdle();
+            Store again = new Store(dir);
+            List<Profile> l = again.LoadProfiles();
+            Profile p = l.Find(delegate(Profile q) { return q.Id == a.P.Id; });
+            Check(l.Count == a.Profiles.Count && p != null && p.Name == a.P.Name && p.History.Count == a.P.History.Count && p.SensPoints.Count == 10
+                && again.LoadWarnings.Count == 0, "everything is on disk and loads again");
+        }
+
+        static void Speed()
+        {
+            Check(playFrames > 1000 && playBytes / (double)playFrames < 1, "no memory is allocated while playing (" + playBytes + " bytes in " + playFrames + " frames)");
+            float[] ms = new float[a.Stats.Frames];
+            Array.Copy(a.Stats.Ms, ms, ms.Length);
+            Array.Sort(ms);
+            Console.WriteLine("INFO processor time per frame at 1280x720: median " + Num.F(ms[ms.Length / 2], 3) + " ms, 99 % below " + Num.F(ms[ms.Length * 99 / 100], 3)
+                + " ms, worst " + Num.F(ms[ms.Length - 1], 2) + " ms, " + ms.Length + " frames");
+            // With the graphics card's work included, at a common monitor size
+            OffscreenTarget small = target;
+            using (OffscreenTarget big = new OffscreenTarget(2560, 1440))
+            {
+                target = big;
+                a.PixelW = 2560; a.PixelH = 1440;
+                PlaySpec spec = Flows.Spec("switch", 30, "train", null);
+                spec.AutoStart = true;
+                PlayScreen p = new PlayScreen(spec, delegate(RunRecord r) { a.Go(new HomeScreen()); }, a.Home);
+                a.Go(p);
+                List<double> full = new List<double>();
+                PlayUntil(delegate { return p.IsRunning; }, 10);
+                sim.NewRun();
+                for (int i = 0; i < 1500; i++)
+                {
+                    long t = Clock.Now;
+                    Frame(1 / 500.0);
+                    Gl.Finish();
+                    full.Add(Clock.Seconds(Clock.Now - t) * 1000);
+                }
+                full.Sort();
+                Console.WriteLine("INFO whole frame with graphics card at 2560x1440: median " + Num.F(full[full.Count / 2], 2) + " ms, 99 % below " + Num.F(full[full.Count * 99 / 100], 2)
+                    + " ms (" + Gl.Renderer + ")");
+                Check(full[full.Count / 2] < 6, "a frame takes less than 6 ms");
+                a.Go(new HomeScreen());
+            }
+            target = small;
+            a.PixelW = 1280; a.PixelH = 720;
+        }
+
+        static void DataFolders(string dir)
+        {
+            string exe = Path.Combine(dir, "copy");
+            Directory.CreateDirectory(exe);
+            Check(Program.DataDir(exe, @"C:\L") == @"C:\L\AimTrainerData", "an installed copy keeps data in the user's folder");
+            File.WriteAllText(Path.Combine(exe, "portable.txt"), "");
+            Check(Program.DataDir(exe, @"C:\L") == Path.Combine(exe, "data"), "a portable copy keeps data beside itself");
+        }
+
+        /// <summary>Every page opens and draws with this profile's data.</summary>
+        static void Lazy(string dir)
+        {
+            Screen[] all = { new HomeScreen(), new LibraryScreen(), new TrainingScreen(), new SensScreen(), new ProgressScreen(null), new LeaderboardScreen(null),
+                new SettingsScreen(), new TargetScreen(a.Home), new ProfilesScreen() };
+            foreach (Screen s in all)
+            {
+                a.Go(s);
+                Frame(0.01);
+                Settle();
+                Escape();
+                a.Work.WaitIdle();
+            }
+            Check(!File.Exists(Path.Combine(dir, "error.log")), "every page opens and closes without an error");
+        }
+    }
+}

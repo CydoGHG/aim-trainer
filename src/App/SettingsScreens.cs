@@ -1,0 +1,305 @@
+// Settings and the target editor.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using AimTrainer.Core;
+using AimTrainer.Platform;
+
+namespace AimTrainer.App
+{
+    /// <summary>A row of colours plus a field for any #RRGGBB value.</summary>
+    public sealed class ColorRow
+    {
+        static readonly string[] choices = { "#E8EAED", "#47CBA8", "#4FC3F7", "#FFD54A", "#FF8A3D", "#FF4D4D", "#FF5EC4", "#B388FF", "#000000" };
+        readonly string id;
+        string text, shown;
+        public ColorRow(string id) { this.id = id; }
+
+        public bool Draw(Ui u, ref string color, float x, float cy)
+        {
+            bool changed = false;
+            for (int i = 0; i < choices.Length; i++)
+            {
+                float cx = x + 11 + i * 27;
+                bool same = string.Equals(choices[i], color, StringComparison.OrdinalIgnoreCase);
+                if (same) u.Ring(cx, cy, 12.5f, 1.8f, Theme.Text);
+                u.Circle(cx, cy, 8.5f, Theme.FromHex(choices[i], 0));
+                if (choices[i] == "#000000") u.Ring(cx, cy, 8.5f, 1, Theme.Faint);
+                if (u.Clicked(cx - 13, cy - 14, 27, 28)) { color = choices[i]; changed = true; }
+            }
+            if (shown != color) { text = shown = color; }
+            if (u.Field(id, ref text, x + 11 + choices.Length * 27, cy - 16, 96, 32, 7, "#RRGGBB", false))
+            {
+                string t = text.StartsWith("#", StringComparison.Ordinal) ? text : "#" + text;
+                if (t.Length == 7 && Theme.FromHex(t, 0) != 0) { color = shown = t.ToUpperInvariant(); changed = true; }
+            }
+            return changed;
+        }
+    }
+
+    public sealed class TargetScreen : Screen
+    {
+        readonly Action back;
+        readonly ColorRow color = new ColorRow("color"), hot = new ColorRow("hot"), line = new ColorRow("line");
+        string name = "";
+        bool dirty;
+        readonly LiveTarget[] demo = new LiveTarget[3];
+        static readonly string[] shapes = { "Ball", "Cube", "Square" };
+
+        public TargetScreen(Action back) { this.back = back; }
+        public override bool FullView { get { return true; } }
+
+        public override void Enter(App a) { name = a.P.Style.Name == "Default" ? "" : a.P.Style.Name; }
+
+        public override void Leave(App a) { if (dirty) a.SaveProfile(); dirty = false; }
+
+        public override void Draw(App a, Ui u)
+        {
+            TargetStyle s = a.P.Style;
+            // The same left margin and header as every other page
+            float w = u.X0 + 420 + 40;
+            // Preview: the real view, shifted so the targets sit in the free part of the window
+            double t = a.Time * s.SpeedScale;
+            float vfov = 50;
+            float hfov = (float)(2 * Math.Atan(Math.Tan(vfov * Math.PI / 360) * u.W / u.H) * 180 / Math.PI);
+            float shift = hfov * (w / u.W) * 0.46f;
+            for (int i = 0; i < 3; i++)
+            {
+                demo[i].Shape = s.Shape;
+                demo[i].RadiusDeg = (float)((i == 1 ? 3.2 : 2.2) * s.SizeScale);
+                demo[i].Yaw = (float)(shift + (i - 1) * 13 + (i == 1 ? 0 : 3 * Math.Sin(t * 1.4 + i)));
+                demo[i].Pitch = (float)(i == 1 ? 1 : (i == 0 ? 6 : -6) + 1.5 * Math.Sin(t * 0.9 + i * 2));
+                demo[i].Hot = i == 2;
+            }
+            a.Scene(demo, 3, null, 0, vfov, 0, 0, new SceneColors(s));
+            u.Rect(0, 0, w, u.H, Theme.Bg);
+            u.Rect(w, 0, 1, u.H, Theme.Line);
+
+            float x = u.X0, r = w - 40, y;
+            if (u.Header("Targets", null)) { back(); return; }
+
+            y = 108;
+            u.TextMid("Shape", x, y, Theme.Body, Theme.Muted);
+            int sh = u.Segments(shapes, (int)s.Shape, x + 110, y - 16, r - x - 110, Theme.Low);
+            if (sh != (int)s.Shape) { s.Shape = (TargetShape)sh; dirty = true; }
+            y += 50;
+            Scale(u, "Size", "size", ref s.SizeScale, x, y, r);
+            y += 44;
+            Scale(u, "Speed", "speed", ref s.SpeedScale, x, y, r);
+            y += 32;
+            u.Text(s.ChangesDifficulty ? "With changed size or speed, runs are not ranked." : "Changed size or speed is not ranked. Looks always are.", x + 110, y, Theme.Tiny, s.ChangesDifficulty ? Theme.Warn : Theme.Faint);
+            y += 50;
+            u.Text("Colour", x, y - 9, Theme.Body, Theme.Muted);
+            y += 32;
+            dirty |= color.Draw(u, ref s.Color, x, y);
+            y += 42;
+            u.Text("Colour while you are on it, in tracking", x, y - 9, Theme.Body, Theme.Muted);
+            y += 32;
+            dirty |= hot.Draw(u, ref s.HotColor, x, y);
+            y += 48;
+            u.TextMid("Outline", x, y, Theme.Body, Theme.Muted);
+            bool o = u.Toggle("outline", s.Outline, r - 44, y - 12);
+            if (o != s.Outline) { s.Outline = o; dirty = true; }
+            y += 40;
+            if (s.Outline) dirty |= line.Draw(u, ref s.OutlineColor, x, y);
+
+            // Presets
+            y = u.H - 158;
+            u.Divider(x, y, r - x);
+            u.Text("Presets", x, y + 14, Theme.Small, Theme.Faint);
+            float px = x, py = y + 38;
+            if (Chip(u, "Default", ref px, py, r)) { a.P.Style = new TargetStyle(); name = ""; dirty = true; return; }
+            for (int i = 0; i < a.P.StylePresets.Count; i++)
+            {
+                TargetStyle p = a.P.StylePresets[i];
+                if (px + 60 > r) break;
+                if (Chip(u, u.Fit(p.Name, 90, 13), ref px, py, r)) { a.P.Style = App.CopyStyle(p, p.Name); name = p.Name; dirty = true; return; }
+            }
+            y = u.H - 64;
+            u.Field("preset", ref name, x, y, 230, Theme.Mid, 20, "Name of this look", false);
+            string n = name.Trim();
+            int at = a.P.StylePresets.FindIndex(delegate(TargetStyle p) { return p.Name == n; });
+            if (u.Button(at >= 0 ? "Update" : "Save", x + 240, y, 86, Theme.Mid, Kind.Normal, n.Length > 0 && n != "Default"))
+            {
+                s.Name = n;
+                if (at >= 0) a.P.StylePresets[at] = App.CopyStyle(s, n);
+                else if (a.P.StylePresets.Count >= 12) { a.Tell("Twelve presets is the limit. Delete one first."); return; }
+                else a.P.StylePresets.Add(App.CopyStyle(s, n));
+                a.SaveProfile();
+                a.Tell("Saved as " + n + ".");
+            }
+            if (at >= 0 && u.Button("Delete", x + 332, y, 80, Theme.Mid, Kind.Quiet)) { a.P.StylePresets.RemoveAt(at); name = ""; a.SaveProfile(); }
+        }
+
+        void Scale(Ui u, string label, string id, ref double v, float x, float y, float r)
+        {
+            u.TextMid(label, x, y, Theme.Body, Theme.Muted);
+            // Middle of the slider = 100 %; it snaps there.
+            double f = v <= 1 ? (v - 0.4) / 0.6 * 0.5 : 0.5 + (v - 1) / 1.5 * 0.5;
+            double g = u.Slider(id, f, 0, 1, x + 110, y - 12, r - x - 180);
+            if (g != f)
+            {
+                if (Math.Abs(g - 0.5) < 0.025) g = 0.5;
+                v = Math.Round((g <= 0.5 ? 0.4 + g / 0.5 * 0.6 : 1 + (g - 0.5) / 0.5 * 1.5) * 20) / 20;
+                dirty = true;
+            }
+            u.TextMid(Num.F(v * 100, 0) + "%", r, y, Theme.Body, Theme.Text, false, 1);
+        }
+
+        static bool Chip(Ui u, string s, ref float x, float y, float right)
+        {
+            float w = u.TextW(s, Theme.Body, false) + 28;
+            if (x + w > right) return false;
+            bool hit = u.Button(s, x, y, w, Theme.Low, Kind.Normal);
+            x += w + 8;
+            return hit;
+        }
+    }
+
+    public sealed class SettingsScreen : Screen
+    {
+        string oldName;
+        bool confirm;               // the question before deleting online scores
+        public void AskDelete() { confirm = true; }
+        readonly MouseForm form = new MouseForm();
+        string name, cap, scopeText, optic;
+        bool dirty, setDirty;
+        readonly ColorRow cross = new ColorRow("cross");
+
+        public override void Enter(App a)
+        {
+            form.Load(a.P);
+            name = oldName = a.P.Name;
+            confirm = false;
+            cap = a.Settings.FrameCap <= 0 ? "" : a.Settings.FrameCap.ToString(Num.Inv);
+            if (Optics.Get(a.P.Game, optic) == null) optic = a.LastOptic != null && Optics.Get(a.P.Game, a.LastOptic) != null ? a.LastOptic : Optics.For(a.P.Game)[0].Id;
+            scopeText = null;
+        }
+
+        public override void Leave(App a)
+        {
+            if (dirty && a.P.Name != oldName) a.SaveNewName(); else if (dirty) a.SaveProfile();
+            if (setDirty) a.SaveSettings();
+            dirty = setDirty = false;
+        }
+
+        public override void Draw(App a, Ui u)
+        {
+            if (u.Header("Settings", null)) { a.Home(); return; }
+            float x = u.X0, y = 92;
+            const float lw = 530;
+            u.Text("Name", x, y, Theme.Small, Theme.Muted);
+            if (u.Field("name", ref name, x, y + 22, lw, Theme.Mid, 24, "", false) && name.Trim().Length > 0) { a.P.Name = name.Trim(); dirty = true; }
+            y += 78;
+            bool changed;
+            y += form.Draw(a, u, x, y, lw, out changed) + 4;
+            if (changed)
+            {
+                double dpi, sens;
+                if (form.Read(out dpi, out sens))
+                {
+                    bool other = a.P.Game != form.Game;
+                    a.P.Game = form.Game; a.P.Dpi = dpi; a.P.Sens = sens;
+                    dirty = true;
+                    if (other) { optic = Optics.For(a.P.Game)[0].Id; scopeText = null; }
+                }
+            }
+            u.Divider(x, y, lw);
+            y += 34;
+            u.TextMid("Scope", x, y, Theme.Body, Theme.Text);
+            string id = PlayScreen.OpticPicker(a, u, optic, false, x + lw, y);
+            if (id != optic) { optic = id; scopeText = null; }
+            OpticInfo o = Optics.Get(a.P.Game, optic);
+            y += 46;
+            u.TextMid(u.Fit(o.SettingLabel, 400, Theme.Body), x, y, Theme.Body, Theme.Muted);
+            if (scopeText == null) scopeText = Num.Short(RunSession.ScopeSetting(a.P, o.Id), 3);
+            if (u.Field("scope", ref scopeText, x + lw - 100, y - 16, 100, Theme.Low, 7, "", true))
+            {
+                double v;
+                if (Num.TryParse(scopeText, out v) && v >= o.SettingMin && v <= o.SettingMax) { a.P.ScopeSens[RunSession.ScopeKey(a.P.Game, o.Id)] = v; dirty = true; }
+            }
+            y += 24;
+            if (o.Approximate) u.Text("Zoom and speed are our best estimate. Change the value until it feels like your game.", x, y, Theme.Tiny, Theme.Faint);
+            y += 40;
+            u.TextMid("Right mouse button", x, y, Theme.Body, Theme.Text);
+            int hold = u.Segments(new string[] { "Hold to scope", "Click to scope" }, a.Settings.ScopeToggle ? 1 : 0, x + lw - 270, y - 16, 270, Theme.Low);
+            if ((hold == 1) != a.Settings.ScopeToggle) { a.Settings.ScopeToggle = hold == 1; setDirty = true; }
+
+            // Right side: picture, sound, data
+            float rx = x + 600, rw = 520, rr = rx + rw;
+            y = 110;
+            AppSettings s = a.Settings;
+            u.TextMid("Full screen", rx, y, Theme.Body, Theme.Text);
+            bool f = u.Toggle("full", s.Fullscreen, rr - 44, y - 12);
+            if (f != s.Fullscreen) { s.Fullscreen = f; setDirty = true; a.ApplyVideo(); }
+            y += 44;
+            u.TextMid("Vsync", rx, y, Theme.Body, Theme.Text);
+            u.TextMid("no tearing, but more delay", rx + 60, y, Theme.Small, Theme.Faint);
+            f = u.Toggle("vsync", s.Vsync, rr - 44, y - 12);
+            if (f != s.Vsync) { s.Vsync = f; setDirty = true; a.ApplyVideo(); }
+            y += 44;
+            u.TextMid("Frame limit", rx, y, Theme.Body, Theme.Text);
+            u.TextMid("empty = as many as possible", rx + 94, y, Theme.Small, Theme.Faint);
+            if (u.Field("cap", ref cap, rr - 100, y - 16, 100, Theme.Low, 4, "none", true))
+            {
+                double v;
+                if (cap.Length == 0) { s.FrameCap = 0; setDirty = true; }
+                else if (Num.TryParse(cap, out v) && v >= 30 && v <= 2000) { s.FrameCap = (int)v; setDirty = true; }
+            }
+            y += 44;
+            u.TextMid("Volume", rx, y, Theme.Body, Theme.Text);
+            double vol = u.Slider("volume", s.Volume, 0, 1, rr - 200, y - 12, 200);
+            if (vol != s.Volume) { s.Volume = vol; setDirty = true; }
+            if (u.In.Released && u.Over(rr - 210, y - 20, 220, 40)) a.Play(SoundId.Hit);
+            y += 34;
+            u.Divider(rx, y, rw);
+            y += 32;
+            u.TextMid("Crosshair", rx, y, Theme.Body, Theme.Text);
+            u.Round(rr - 120, y - 16, 120, 84, Theme.RoundControl, Theme.Raised);
+            a.Crosshair(rr - 60, y + 26, s.CrosshairSize, a.CrosshairArgb);
+            double cs = u.Slider("crosssize", s.CrosshairSize, 2, 16, rx + 120, y - 12, 230);
+            if ((int)Math.Round(cs) != s.CrosshairSize) { s.CrosshairSize = (int)Math.Round(cs); setDirty = true; }
+            y += 48;
+            setDirty |= cross.Draw(u, ref s.CrosshairColor, rx, y);
+            y += 54;
+            u.TextMid("Targets", rx, y, Theme.Body, Theme.Text);
+            u.TextMid(u.Fit(a.StyleText(a.P.Style), 300, Theme.Body), rr - 100, y, Theme.Body, Theme.Muted, false, 1);
+            if (u.Button("Change", rr - 84, y - 16, 84, Theme.Low, Kind.Normal)) { SettingsScreen self = this; a.Go(new TargetScreen(delegate { a.Go(self); })); return; }
+            y += 34;
+            u.Divider(rx, y, rw);
+            y += 32;
+            double hz = a.Input == null ? 0 : a.Input.PollingHz;
+            u.TextMid("Mouse reports", rx, y, Theme.Body, Theme.Text);
+            u.TextMid(hz > 0 ? "about " + Num.F(Math.Round(hz / 5) * 5, 0) + " per second" : "move the mouse to measure", rr, y, Theme.Body, Theme.Muted, false, 1);
+            y += 40;
+            u.TextMid("Your data", rx, y, Theme.Body, Theme.Text);
+            if (u.Button("Open folder", rr - 110, y - 16, 110, Theme.Low, Kind.Normal) && !a.Headless)
+            {
+                try { Process.Start("explorer.exe", "\"" + a.Data.DataDir + "\""); }
+                catch (Exception e) { a.Tell("The folder could not be opened: " + e.Message); }
+            }
+            u.TextMid(u.Fit(a.Headless ? @"%LOCALAPPDATA%\AimTrainerData" : a.Data.DataDir, 300, Theme.Tiny), rr - 126, y, Theme.Tiny, Theme.Faint, false, 1);
+            if (a.OnlineThere)
+            {
+                y += 44;
+                u.TextMid("Online scores", rx, y, Theme.Body, Theme.Text);
+                u.TextMid(a.OnlineOn ? u.Fit("shown as " + a.P.Name, 300, Theme.Small) : "nothing is sent", rx + 110, y, Theme.Small, Theme.Faint);
+                f = u.Toggle("online", a.OnlineOn, rr - 44, y - 12);
+                // Turning it on goes past the page that says what is sent.
+                if (f && !a.OnlineOn) { a.Go(new LeaderboardScreen(null, true)); return; }
+                if (!f && a.OnlineOn) a.AnswerOnline(false);
+                y += 40;
+                if (a.OnlineDeletePending) u.TextMid("Your online scores are deleted as soon as the board can be reached.", rx, y, Theme.Small, Theme.Muted);
+                else if (!confirm) { if (u.Link("Delete my online scores", rx, y - 9, Theme.Small, Theme.Muted)) confirm = true; }
+                else
+                {
+                    u.TextMid("Delete them for good and turn this off?", rx, y, Theme.Small, Theme.Text);
+                    if (u.Button("Delete", rr - 176, y - 16, 84, Theme.Low, Kind.Normal)) { confirm = false; a.DeleteOnline(); }
+                    if (u.Button("Keep", rr - 84, y - 16, 84, Theme.Low, Kind.Quiet)) confirm = false;
+                }
+            }
+            y += 40;
+            u.TextMid("Version " + Program.Version, rx, y, Theme.Small, Theme.Faint);
+        }
+    }
+}

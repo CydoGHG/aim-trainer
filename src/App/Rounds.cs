@@ -1,0 +1,183 @@
+// Drills that end by count and drills with a signal: how their targets look, what their numbers are called, every single try.
+using System;
+using System.Collections.Generic;
+using AimTrainer.Core;
+
+namespace AimTrainer.App
+{
+    public enum TryEnd { Hit, LeftAlone, TooSoon, WrongShot, Missed }
+
+    /// <summary>One round of a drill that ends by count.</summary>
+    public struct Try
+    {
+        public TryEnd End;
+        /// <summary>Only for hits.</summary>
+        public double Ms;
+        public bool Won { get { return End == TryEnd.Hit || End == TryEnd.LeftAlone; } }
+    }
+
+    public static class RoundView
+    {
+        /// <summary>Range test: the score is 100 per hit, and below 100 more for speed, which only decides ties.</summary>
+        public static int Hits(double score) { return (int)Math.Floor(score / 100 + 1e-9); }
+
+        /// <summary>The score in the drill's own words. ms = the median, for the reaction test.</summary>
+        public static string Score(ScenarioInfo info, double score, double ms)
+        {
+            if (info.ScoreRule == ScoreRule.Count) return Hits(score) + " of " + info.Rounds;
+            if (info.ScoreRule == ScoreRule.Reaction) return ms > 0 ? Num.F(ms, 0) + " ms" : "\u2013";
+            return Num.Score(score);
+        }
+        public static string Score(ScenarioInfo info, RunSummary s) { return Score(info, s.Score, s.MedianMs); }
+
+        public static string Length(ScenarioInfo info, double seconds)
+        {
+            return info.Rounds > 0 ? info.Rounds + (info.ScoreRule == ScoreRule.Reaction ? " tries" : " rounds") : Num.F(seconds, 0) + " s";
+        }
+
+        /// <summary>What to do, for the countdown. Null when the drill explains itself.</summary>
+        public static string Hint(ScenarioInfo info)
+        {
+            switch (info.Id)
+            {
+                case "react_simple": return "Click when the target changes from grey to teal.";
+                case "react_gonogo": return "Shoot teal, leave orange. They also have different shapes.";
+                case "react_choice": return "Shoot the one that turns teal.";
+                case "one_tap": return "Only the first shot counts.";
+                case "angle_hold": return "Keep the crosshair at head height beside the edge.";
+            }
+            return info.IsScoped ? "Right mouse button scopes in" : info.IsTracking ? "Stay on the target. No clicking." : null;
+        }
+
+        /// <summary>
+        /// Signals always have the same colours, whatever the player chose for normal targets, so that they cannot become
+        /// alike. The one to leave has another shape as well.
+        /// </summary>
+        public static uint StateColor(TargetState s, uint normal)
+        {
+            switch (s)
+            {
+                case TargetState.Waiting: return Theme.Waiting;
+                case TargetState.Go: return Theme.Accent;
+                case TargetState.Leave: return Theme.Over;
+                default: return normal;
+            }
+        }
+
+        /// <summary>Every finished round, in order, by the same rules as the analysis.</summary>
+        public static List<Try> Tries(RunRecord r, RunAnalysis a)
+        {
+            List<Try> l = new List<Try>();
+            if (a.Rounds == null) return l;
+            Dictionary<int, double> end = new Dictionary<int, double>();
+            foreach (TargetTrack t in r.Targets) end[t.Id] = t.EndT;
+            HashSet<int> shot = new HashSet<int>();     // ended by a wrong or early click
+            foreach (ClickEvent c in r.Clicks)
+            {
+                double e;
+                if (!c.Hit && end.TryGetValue(c.TargetId, out e) && e == c.T) shot.Add(c.TargetId);
+            }
+            foreach (TargetTrack t in r.Targets)
+            {
+                if (l.Count >= a.Rounds.Played) break;
+                if (t.Kind == TargetState.Waiting) continue;
+                Try x = new Try();
+                if (t.Killed) { x.End = TryEnd.Hit; x.Ms = 1000 * (t.EndT - Scoring.Start(t)); }
+                else if (t.Kind == TargetState.Leave) x.End = shot.Contains(t.Id) ? TryEnd.WrongShot : TryEnd.LeftAlone;
+                else x.End = shot.Contains(t.Id) && Scoring.Early(t, t.EndT) ? TryEnd.TooSoon : TryEnd.Missed;
+                l.Add(x);
+            }
+            return l;
+        }
+
+        /// <summary>The numbers beside the score.</summary>
+        public static void Numbers(ScenarioInfo info, RunAnalysis a, out string[] names, out string[] vals)
+        {
+            RoundsResult r = a.Rounds;
+            List<string> n = new List<string>(), v = new List<string>();
+            if (info.ScoreRule == ScoreRule.Reaction)
+            {
+                n.Add("fastest"); v.Add(Ms(r.BestMs));
+                n.Add("average"); v.Add(Ms(r.AverageMs));
+                n.Add("spread"); v.Add(r.Hit < 2 ? "\u2013" : "\u00B1" + Num.F(r.SpreadMs, 0) + " ms");
+                n.Add("too soon"); v.Add(r.FalseStarts.ToString(Num.Inv));
+            }
+            else
+            {
+                if (info.ScoreRule != ScoreRule.Count) { n.Add(r.LeaveShown > 0 ? "right" : "won"); v.Add(r.Won + " of " + r.Played); }
+                n.Add("until the hit"); v.Add(Ms(r.MedianMs));
+                if (r.LeaveShown > 0) { n.Add("wrong shots"); v.Add(r.WrongShots.ToString(Num.Inv)); }
+                else if (info.ScoreRule == ScoreRule.Count) { n.Add("accuracy"); v.Add(Num.F(a.AccuracyPct, 0) + "%"); }
+                n.Add("best streak"); v.Add(r.BestStreak.ToString(Num.Inv));
+                if (a.PlacementCount > 0) { n.Add("from head height"); v.Add(Num.F(a.PlacementHeightDeg, 1) + "\u00B0"); }
+                else { n.Add("too late"); v.Add(r.TooLate.ToString(Num.Inv)); }
+            }
+            names = n.ToArray(); vals = v.ToArray();
+        }
+
+        static string Ms(double v) { return v > 0 ? Num.F(v, 0) + " ms" : "\u2013"; }
+
+        /// <summary>One bar per try, as high as it took long. Lost tries are a cross, targets rightly left alone a dot.</summary>
+        public static void Chart(Ui u, List<Try> l, double median, float x, float y, float w, float h)
+        {
+            double top = 0;
+            bool lost = false, left = false;
+            foreach (Try t in l) { top = Math.Max(top, t.Ms); lost |= !t.Won; left |= t.End == TryEnd.LeftAlone; }
+            top = Math.Max(100, Math.Ceiling(top / 100) * 100);
+            const float axis = 50;
+            float px = x + axis, pw = w - axis, foot = y + h, cell = pw / Math.Max(1, l.Count), bw = Math.Min(36, cell * 0.62f);
+            u.TextMid(Num.F(top, 0) + " ms", px - 8, y, Theme.Tiny, Theme.Faint, false, 1);
+            u.Rect(px, y, pw, 1, Theme.Line);
+            u.Rect(px, foot, pw, 1, Theme.Line);
+            int over = -1;
+            for (int i = 0; i < l.Count; i++)
+            {
+                Try t = l[i];
+                float cx = px + (i + 0.5f) * cell;
+                if (u.Over(px + i * cell, y - 8, cell, h + 28)) over = i;
+                if (t.End == TryEnd.Hit)
+                {
+                    float bh = Math.Max(3, (float)(t.Ms / top) * h);
+                    u.Round(cx - bw / 2, foot - bh, bw, bh, 3, over == i ? Theme.AccentHover : Theme.Accent);
+                    if (cell >= 44 && bh >= 22) u.Text(Num.F(t.Ms, 0), cx, foot - 19, Theme.Tiny, Theme.OnAccent, false, 0.5f);
+                }
+                else if (t.End == TryEnd.LeftAlone) u.Circle(cx, foot - 9, 4, Theme.Clean);
+                else { u.Line(cx - 5, foot - 14, cx + 5, foot - 4, 2, Theme.Over); u.Line(cx - 5, foot - 4, cx + 5, foot - 14, 2, Theme.Over); }
+                if (cell >= 26 || i % 5 == 4 || i == 0) u.Text((i + 1).ToString(Num.Inv), cx, foot + 5, Theme.Tiny, Theme.Faint, false, 0.5f);
+            }
+            if (median > 0)
+            {
+                float my = foot - (float)(median / top) * h;
+                u.Rect(px, my, pw, 1, Theme.Text);
+                u.TextMid("median", px - 8, Math.Max(y + 14, Math.Min(foot - 8, my)), Theme.Tiny, Theme.Text, false, 1);
+            }
+            // What the signs mean, only for those that are there
+            float lx = px, ly = foot + 34;
+            if (left) { u.Circle(lx + 5, ly, 4, Theme.Clean); u.TextMid("rightly left alone", lx + 16, ly, Theme.Tiny, Theme.Muted); lx += 36 + u.TextW("rightly left alone", Theme.Tiny, false); }
+            if (lost) { u.Line(lx, ly - 5, lx + 10, ly + 5, 2, Theme.Over); u.Line(lx, ly + 5, lx + 10, ly - 5, 2, Theme.Over); u.TextMid("lost", lx + 18, ly, Theme.Tiny, Theme.Muted); }
+            if (over >= 0)
+            {
+                Try t = l[over];
+                string s = t.End == TryEnd.Hit ? Num.F(t.Ms, 0) + " ms" : t.End == TryEnd.LeftAlone ? "Rightly left alone" : t.End == TryEnd.TooSoon ? "Clicked too soon"
+                    : t.End == TryEnd.WrongShot ? "Shot the one to leave" : "Not hit in time";
+                u.Tooltip(new string[] { "Round " + (over + 1), s }, px + (over + 0.5f) * cell, y);
+            }
+        }
+
+        /// <summary>A head to scale and the height at which the crosshair waited.</summary>
+        public static void Height(Ui u, RunAnalysis a, float radiusDeg, float x, float y, float w, float h)
+        {
+            u.Round(x, y, w, h, Theme.RoundControl, Theme.Panel);
+            float cy = y + h / 2, cx = x + 52, off = Math.Abs(a.PlacementUpDeg);
+            float scale = (h / 2 - 12) / Math.Max(off, radiusDeg * 1.6f), r = radiusDeg * scale, ay = cy - a.PlacementUpDeg * scale;
+            for (float dx = x + 10; dx < x + 94; dx += 8) u.Rect(dx, cy, 4, 1, Theme.Faint);
+            u.Circle(cx, cy, r, Theme.Hover);
+            u.Ring(cx, cy, r, 1.5f, Theme.Muted);
+            u.Rect(cx - 9, ay - 1, 18, 2, Theme.Accent);
+            u.Rect(cx - 1, ay - 9, 2, 18, Theme.Accent);
+            bool level = off < 0.1f;
+            u.Text("Your crosshair waited", x + 112, cy - 30, Theme.Small, Theme.Muted);
+            u.Text(level ? "at head height" : Num.F(off, 1) + "\u00B0 too " + (a.PlacementUpDeg > 0 ? "high" : "low"), x + 112, cy - 8, Theme.Lead, Theme.Text, true);
+        }
+    }
+}

@@ -1,0 +1,435 @@
+// Shared types. Core, Platform, App and tests all build on these. C# 5 syntax only.
+// Angles: degrees, yaw right positive and unwrapped, pitch up positive. Times: seconds from run start.
+using System;
+using System.Collections.Generic;
+
+namespace AimTrainer.Core
+{
+    public enum GameId { Valorant, CS2, Apex, Overwatch2, Fortnite, R6 }
+    public enum Skill { Flicking, Micro, Switching, Tracking, Speed, Timing, Scoped, Reaction }
+    public enum TargetShape { Ball, Cube, Square }
+    public enum FlickClass { Clean, Overshoot, Undershoot, OffAxis }
+    /// <summary>
+    /// Normal: shoot it. Waiting: visible, but not yet, or not this one. Go: shoot now. Leave: do not shoot; it also has
+    /// another shape than Go, for colour-blind players.
+    /// </summary>
+    public enum TargetState { Normal, Waiting, Go, Leave }
+    /// <summary>
+    /// How a drill is scored. Hits: 100 per hit, 25 off per miss. Tracking: 100 per second on the target. Count: 100 per
+    /// target hit plus up to 99.9 for a short average time, so equal hits are told apart; see Scenarios.HitsFromScore. Points: up to 100 per round, half for the hit and half for speed, 25 off per miss. Reaction: 1000 minus
+    /// the median in ms, 25 off per failed try.
+    /// </summary>
+    public enum ScoreRule { Hits, Tracking, Count, Points, Reaction }
+
+    /// <summary>Aim direction after one mouse report.</summary>
+    public struct AimSample
+    {
+        public double T;
+        public float Yaw;
+        public float Pitch;
+        public AimSample(double t, float yaw, float pitch) { T = t; Yaw = yaw; Pitch = pitch; }
+    }
+
+    public struct ClickEvent
+    {
+        public double T;
+        public float Yaw;
+        public float Pitch;
+        public bool Hit;
+        /// <summary>Target that was hit, or the nearest one on a miss, or -1.</summary>
+        public int TargetId;
+    }
+
+    public struct TargetPoint
+    {
+        public double T;
+        public float Yaw;
+        public float Pitch;
+        public TargetPoint(double t, float yaw, float pitch) { T = t; Yaw = yaw; Pitch = pitch; }
+    }
+
+    /// <summary>How targets look and behave. The player can change all of it and save it as a preset.</summary>
+    public class TargetStyle
+    {
+        public string Name = "Default";
+        public TargetShape Shape = TargetShape.Ball;
+        /// <summary>1 = the drill's own size, 0.4..2.5.</summary>
+        public double SizeScale = 1;
+        /// <summary>1 = the drill's own speed, 0.4..2.5.</summary>
+        public double SpeedScale = 1;
+        /// <summary>#RRGGBB.</summary>
+        public string Color = "#E8EAED";
+        public string HotColor = "#47CBA8";
+        public bool Outline;
+        public string OutlineColor = "#000000";
+        /// <summary>Only runs with the drill's own size and speed count for the leaderboard; look does not matter.</summary>
+        public bool ChangesDifficulty { get { return Math.Abs(SizeScale - 1) > 1e-6 || Math.Abs(SpeedScale - 1) > 1e-6; } }
+    }
+
+    /// <summary>Everything the player can choose for one run.</summary>
+    public class RunOptions
+    {
+        public TargetStyle Style = new TargetStyle();
+        /// <summary>Null = hipfire only, otherwise an optic id of the current game.</summary>
+        public string OpticId;
+        /// <summary>The drill gets harder or easier while playing, to hold about 80 % success.</summary>
+        public bool Adaptive;
+        /// <summary>Starting difficulty of an adaptive run; 1 = the drill's own.</summary>
+        public double StartDifficulty = 1;
+    }
+
+    /// <summary>
+    /// A wall in front of all targets: every direction with yaw and pitch inside these limits, in degrees. The same shape
+    /// that Draw3D.Occluder draws.
+    /// </summary>
+    public struct Occluder
+    {
+        public float YawLeft, YawRight, PitchBottom, PitchTop;
+    }
+
+    public struct ScopeEvent
+    {
+        public double T;
+        public bool On;
+    }
+
+    /// <summary>One target's whole life. A static target has exactly one point.</summary>
+    public class TargetTrack
+    {
+        public int Id;
+        public double SpawnT;
+        /// <summary>First moment any part can be seen. Later than SpawnT only for targets that start behind a wall.</summary>
+        public double VisibleT;
+        /// <summary>When a waiting target asked to be shot; it may have been gone by then. Otherwise equal to SpawnT.</summary>
+        public double GoT;
+        /// <summary>What it is once GoT has passed. Waiting = one of the others in a choice, never lit.</summary>
+        public TargetState Kind;
+        public TargetState StateAt(double t) { return t < GoT ? TargetState.Waiting : Kind; }
+        /// <summary>Kill or despawn time; the run's end if it was still alive.</summary>
+        public double EndT;
+        public bool Killed;
+        /// <summary>Ball: angular radius. Cube and Square: angle from the centre to the middle of an edge, seen head-on.</summary>
+        public float RadiusDeg;
+        public TargetShape Shape;
+        public List<TargetPoint> Points = new List<TargetPoint>();
+
+        /// <summary>Position at time t, linear between points, clamped at both ends.</summary>
+        public void PositionAt(double t, out float yaw, out float pitch)
+        {
+            int n = Points.Count;
+            if (n == 0) { yaw = 0; pitch = 0; return; }
+            if (n == 1 || t <= Points[0].T) { yaw = Points[0].Yaw; pitch = Points[0].Pitch; return; }
+            if (t >= Points[n - 1].T) { yaw = Points[n - 1].Yaw; pitch = Points[n - 1].Pitch; return; }
+            int lo = 0, hi = n - 1;
+            while (hi - lo > 1)
+            {
+                int mid = (lo + hi) / 2;
+                if (Points[mid].T <= t) lo = mid; else hi = mid;
+            }
+            double span = Points[hi].T - Points[lo].T;
+            float f = span <= 0 ? 0f : (float)((t - Points[lo].T) / span);
+            yaw = Points[lo].Yaw + (Points[hi].Yaw - Points[lo].Yaw) * f;
+            pitch = Points[lo].Pitch + (Points[hi].Pitch - Points[lo].Pitch) * f;
+        }
+    }
+
+    /// <summary>Everything recorded in one run. Enough to replay and re-analyse it later.</summary>
+    public class RunRecord
+    {
+        public string Id;
+        public string ProfileId;
+        public string ScenarioId;
+        /// <summary>"train", "balanced", "sens" or "refine".</summary>
+        public string Mode;
+        public DateTime StartedUtc;
+        public double Duration;
+        public int Seed;
+        public GameId Game;
+        public double Dpi;
+        public double Sens;
+        public double Cm360;
+        public double MonitorHz;
+        public double PollingHz;
+        /// <summary>Null when the run was hipfire only.</summary>
+        public string OpticId;
+        /// <summary>Degrees per count while scoped, divided by the hipfire value.</summary>
+        public double ScopeSensRatio = 1;
+        public double SizeScale = 1;
+        public double SpeedScale = 1;
+        public bool Adaptive;
+        /// <summary>Difficulty reached at the end of an adaptive run.</summary>
+        public double EndDifficulty = 1;
+        /// <summary>Finished rounds in drills that end by count (ScenarioInfo.Rounds), otherwise 0.</summary>
+        public int Rounds;
+        public List<ScopeEvent> Scope = new List<ScopeEvent>();
+        /// <summary>Walls. They stand still for the whole run.</summary>
+        public List<Occluder> Occluders = new List<Occluder>();
+        public List<AimSample> Samples = new List<AimSample>();
+        public List<ClickEvent> Clicks = new List<ClickEvent>();
+        public List<TargetTrack> Targets = new List<TargetTrack>();
+    }
+
+    public class FlickResult
+    {
+        public int TargetId;
+        public double StartT;
+        public double MoveStartT;
+        public double PrimaryEndT;
+        public double EndT;
+        public float StartYaw, StartPitch;
+        public float TargetYaw, TargetPitch;
+        public float TargetRadius;
+        public float DistanceDeg;
+        /// <summary>Direction of the target from the start: 0 right, 90 up, 180 left, 270 down.</summary>
+        public float DirectionDeg;
+        public FlickClass Class;
+        /// <summary>Signed error at the end of the primary movement along the axis; positive = too far.</summary>
+        public float AlongErrorDeg;
+        /// <summary>Signed error across the axis; positive = left of the direction of travel.</summary>
+        public float AcrossErrorDeg;
+        public float ReactionMs;
+        public float PrimaryMs;
+        public float CorrectionMs;
+        /// <summary>Time on the target before the shot that hit it.</summary>
+        public float HesitationMs;
+        public float TotalMs;
+        public float PeakSpeedDegS;
+        public int Corrections;
+        /// <summary>Straight distance divided by travelled distance, 0..1.</summary>
+        public float PathEfficiency;
+        public float ClickErrorDeg;
+        public int Misses;
+        public bool Killed;
+    }
+
+    public class TrackingResult
+    {
+        public float OnTargetPct;
+        public float MeanErrorDeg;
+        /// <summary>Positive = the aim follows this many ms late.</summary>
+        public float LagMs;
+        /// <summary>Positive = aim sits ahead of the moving target, in degrees.</summary>
+        public float LeadBiasDeg;
+        public float ShakeDegS;
+        public float TurnReactionMs;
+    }
+
+    /// <summary>
+    /// Result of a drill that ends by count. All times are from the moment the target could be shot until the hit, and
+    /// include the delay of monitor and mouse. 0 without a hit.
+    /// </summary>
+    public class RoundsResult
+    {
+        /// <summary>Finished rounds, and how many of them were won: hit, or rightly left alone.</summary>
+        public int Played, Won;
+        /// <summary>Targets that were hit.</summary>
+        public int Hit;
+        public float MedianMs, BestMs, AverageMs;
+        /// <summary>Standard deviation; 0 with fewer than two hits.</summary>
+        public float SpreadMs;
+        /// <summary>Rounds lost by clicking before the signal, or so soon after it that it was a guess.</summary>
+        public int FalseStarts;
+        /// <summary>Targets to leave alone: how many there were, and how many were shot.</summary>
+        public int LeaveShown, WrongShots;
+        /// <summary>Targets that were gone, or in a duel shot first, before the hit.</summary>
+        public int TooLate;
+        public int BestStreak;
+    }
+
+    /// <summary>One mistake or strength, in words the player reads.</summary>
+    public class Finding
+    {
+        /// <summary>Stable key such as "overshoot", "undershoot", "slow_reaction", "shaky_tracking".</summary>
+        public string Id;
+        /// <summary>0 = fine, 1 = the biggest possible problem. Findings are sorted by this, highest first.</summary>
+        public float Severity;
+        public string Title;
+        public string Detail;
+        public string TrainScenarioId;
+        public bool IsStrength;
+    }
+
+    public class RunAnalysis
+    {
+        public string RunId;
+        public string ScenarioId;
+        /// <summary>Leaderboard score of the scenario, higher is better.</summary>
+        public double Score;
+        /// <summary>0..100, comparable between scenarios.</summary>
+        public double SkillScore;
+        public int Kills;
+        public int Shots;
+        public int Hits;
+        public float AccuracyPct;
+        public float OvershootPct, UndershootPct, CleanPct, OffAxisPct;
+        public float MeanAlongErrorDeg;
+        public float MedianReactionMs, MedianTotalMs, MedianPeakSpeed, MeanCorrections;
+        /// <summary>Null in drills that end by time.</summary>
+        public RoundsResult Rounds;
+        /// <summary>
+        /// Crosshair placement, in drills where all targets are at head height: medians of the distance from the aim to the
+        /// middle of the target when it appeared, of its up/down part, and of the same with a sign (positive = too high).
+        /// </summary>
+        public float PlacementDeg, PlacementHeightDeg, PlacementUpDeg;
+        /// <summary>Targets behind the three numbers above; 0 = not measured.</summary>
+        public int PlacementCount;
+        /// <summary>Null in scenarios without tracking.</summary>
+        public TrackingResult Tracking;
+        public List<FlickResult> Flicks = new List<FlickResult>();
+        public List<Finding> Findings = new List<Finding>();
+    }
+
+    /// <summary>The small summary kept for every run, used for graphs and the leaderboard.</summary>
+    public class RunSummary
+    {
+        public string RunId;
+        public string ScenarioId;
+        public string Mode;
+        public DateTime StartedUtc;
+        public double Duration;
+        public double Cm360;
+        public bool Ranked;
+        public string OpticId;
+        public double EndDifficulty = 1;
+        public double Score;
+        public double SkillScore;
+        public float AccuracyPct;
+        public float OvershootPct, UndershootPct, CleanPct, OffAxisPct;
+        public float MedianReactionMs, MedianTotalMs, MedianPeakSpeed;
+        public float OnTargetPct, LagMs, ShakeDegS;
+        /// <summary>From RoundsResult; all 0 in drills that end by time.</summary>
+        public int Rounds, Won, FalseStarts, WrongShots;
+        public float MedianMs, BestMs, AverageMs, SpreadMs;
+        /// <summary>From RunAnalysis; 0 when PlacementCount is 0.</summary>
+        public float PlacementDeg, PlacementHeightDeg, PlacementUpDeg;
+        public int PlacementCount;
+    }
+
+    /// <summary>One scored round of the sensitivity finder.</summary>
+    public class SensPoint
+    {
+        public DateTime WhenUtc;
+        public double Cm360;
+        /// <summary>0..100.</summary>
+        public double Score;
+        public float OvershootPct;
+        public float UndershootPct;
+    }
+
+    public class SensResult
+    {
+        public bool HasResult;
+        public double BestCm360;
+        public double LowCm360;
+        public double HighCm360;
+        /// <summary>0..1.</summary>
+        public double Confidence;
+        /// <summary>True when the differences were too small to matter, so the current value is kept.</summary>
+        public bool Flat;
+        public string Explanation;
+    }
+
+    public class Profile
+    {
+        public string Id;
+        public string Name;
+        public DateTime CreatedUtc;
+        public GameId Game = GameId.Valorant;
+        public double Dpi = 800;
+        public double Sens = 0.4;
+        /// <summary>Set only once the player has entered their own values.</summary>
+        public bool SettingsConfirmed;
+        public bool BalancedTestDone;
+        public List<RunSummary> History = new List<RunSummary>();
+        public List<SensPoint> SensPoints = new List<SensPoint>();
+        public TargetStyle Style = new TargetStyle();
+        public List<TargetStyle> StylePresets = new List<TargetStyle>();
+        /// <summary>The game's own scoped / ADS sensitivity setting, by optic id.</summary>
+        public Dictionary<string, double> ScopeSens = new Dictionary<string, double>();
+        /// <summary>Training programme the player picked, or null.</summary>
+        public string ProgramId;
+        /// <summary>Only runs after this moment count for the programme.</summary>
+        public DateTime ProgramStartedUtc;
+    }
+
+    public class LeaderboardRow
+    {
+        public string ProfileId;
+        public string Name;
+        public double Score;
+        public float AccuracyPct;
+        public DateTime WhenUtc;
+        /// <summary>Came in through a score code, not from a profile on this PC.</summary>
+        public bool Imported;
+    }
+
+    /// <summary>A live target as the renderer needs it.</summary>
+    public struct LiveTarget
+    {
+        public int Id;
+        public float Yaw;
+        public float Pitch;
+        public float RadiusDeg;
+        /// <summary>Tracking only: the aim is on it now.</summary>
+        public bool Hot;
+        public TargetShape Shape;
+        public TargetState State;
+    }
+
+    public class ScenarioInfo
+    {
+        public string Id;
+        public string Name;
+        public string Blurb;
+        public Skill Skill;
+        /// <summary>Ranked length. With Rounds above 0 only the usual length, for plans; the run ends by count.</summary>
+        public double DefaultSeconds;
+        /// <summary>
+        /// 0 = the drill ends by time. Otherwise it ends after this many rounds, whatever length was asked for, and is ranked
+        /// when all of them were played. RunRecord.Duration is then the time it took and is not compared.
+        /// </summary>
+        public int Rounds;
+        /// <summary>Heading for lists: the skill's name, "Tactical", or "Warm-up".</summary>
+        public string Group;
+        public ScoreRule ScoreRule;
+        /// <summary>No honest ranked score is higher. Imports and the online leaderboard use it.</summary>
+        public double MaxScore;
+        public bool IsTracking;
+        /// <summary>Right mouse button scopes in; needs an optic.</summary>
+        public bool IsScoped;
+        /// <summary>Gentle drill for warming up; never ranked.</summary>
+        public bool IsWarmup;
+    }
+
+    /// <summary>
+    /// A running scenario. Same seed and same input give the same record.
+    /// Order per frame: OnMouse / OnClick for each report in time order, then Advance(now).
+    /// </summary>
+    public interface IScenarioRun
+    {
+        ScenarioInfo Info { get; }
+        /// <summary>Drills that end by count: the longest it can take. Show RoundsDone of Info.Rounds instead.</summary>
+        double Duration { get; }
+        /// <summary>Always 0 in drills that end by time.</summary>
+        int RoundsDone { get; }
+        bool Finished { get; }
+        /// <summary>Live score for the corner of the screen.</summary>
+        double LiveScore { get; }
+        /// <summary>Fills the buffer and returns how many targets are alive. Allocates nothing.</summary>
+        int GetTargets(LiveTarget[] buffer);
+        /// <summary>
+        /// Fills the buffer with the walls and returns how many there are, 0 in most drills. Allocates nothing. Draw them after
+        /// the targets: GetTargets also returns targets that are still hidden.
+        /// </summary>
+        int GetOccluders(Occluder[] buffer);
+        void OnMouse(double t, float yaw, float pitch);
+        /// <summary>Returns true on a hit.</summary>
+        bool OnClick(double t, float yaw, float pitch);
+        void OnScope(double t, bool on);
+        /// <summary>Current difficulty; stays 1 unless the run is adaptive.</summary>
+        double Difficulty { get; }
+        void Advance(double t);
+        /// <summary>The record so far; the caller fills in profile, game and hardware fields.</summary>
+        RunRecord Finish();
+    }
+}
