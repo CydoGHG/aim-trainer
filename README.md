@@ -5,6 +5,8 @@
   A small, fast aim trainer for Windows, with a sensitivity finder for six games.
 </p>
 
+<p align="center"><a href="https://github.com/CydoGHG/aim-trainer/releases/latest"><b>Download for Windows</b></a></p>
+
 <p align="center"><img src="docs/readme/home.png" alt="Home screen: what to work on, eight skills as bars, warm-ups and today's plan" width="900"></p>
 
 | | |
@@ -96,7 +98,7 @@ See how you improve in each drill, and in which direction and at which distance 
 
 ## Start
 
-Run `AimTrainerSetup.exe`, or start `dist\AimTrainer.exe` directly. It needs Windows 10 or 11 (64 bit) and nothing else.
+Download `AimTrainerSetup.exe` from the [latest release](https://github.com/CydoGHG/aim-trainer/releases/latest) and run it. It needs Windows 10 or 11 (64 bit) and nothing else.
 Type in your game, mouse DPI and in-game sensitivity once. Esc pauses a run and goes back everywhere else, F11
 switches full screen, the right mouse button scopes in.
 

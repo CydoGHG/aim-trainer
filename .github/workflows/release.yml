@@ -1,0 +1,35 @@
+# Builds the installer and publishes it when a version tag such as v0.1.0 is pushed. Every other push only runs the tests.
+name: Build
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        run: python toolbox\test.py
+      - name: Program
+        run: python toolbox\build.py
+      - name: Installer
+        run: python toolbox\package.py --app dist\AimTrainer.exe
+      - name: The tag must match VERSION
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        run: test "$GITHUB_REF_NAME" = "v$(tr -d '[:space:]' < VERSION)"
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist/AimTrainerSetup.exe dist/AimTrainerSetup.exe.sha256
+          --title "Aim Trainer ${GITHUB_REF_NAME#v}"
+          --notes "Download AimTrainerSetup.exe and start it. It needs Windows 10 or 11 (64 bit). It is not signed, so Windows may show a warning the first time."

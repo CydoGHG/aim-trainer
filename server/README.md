@@ -12,7 +12,7 @@ You need a GitHub account and about ten minutes. This folder must already be on 
    entries later. Never put it on GitHub.
 3. Open this address in the browser, with your own GitHub name and repository name in place of `OWNER` and `REPO`:
 
-   `https://deploy.workers.cloudflare.com/?url=https://github.com/OWNER/REPO/tree/main/server`
+   `https://deploy.workers.cloudflare.com/?url=https://github.com/CydoGHG/aim-trainer/tree/main/server`
 4. Sign in to Cloudflare and let it connect to GitHub when it asks. It makes **its own copy** of this folder as a new
    repository in your GitHub account.
 5. Keep the suggested names. At `ADMIN_SECRET` enter your admin password. The deploy command must read
@@ -33,7 +33,7 @@ If step 8 shows `{"error":"unavailable"}`, the tables are missing: in Cloudflare
 
 For a button in the main README:
 
-    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/OWNER/REPO/tree/main/server)
+    [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CydoGHG/aim-trainer/tree/main/server)
 
 ## Remove an entry or block a player
 
