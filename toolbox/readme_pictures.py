@@ -22,6 +22,7 @@ PICTURES = {
     "home": "10_home", "drills": "11_library", "result": "40_result_flicks", "replay": "50_replay_flick",
     "progress": "60_progress", "sens-result": "70_sens_result", "sens-details": "70_sens_details",
     "targets": "81_targets_custom", "corners": "29_play_corners", "reaction": "45_result_reaction",
+    "peek-reaction": "34_peek_out", "peek-result": "45_result_peek",
     "range": "46_result_range", "scope": "25_play_scope", "leaderboard": "69_online",
 }
 PLAYERS = [("overshooter", "Flies past a lot"), ("shaky tracker", "Shaky when tracking"),

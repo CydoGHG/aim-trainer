@@ -30,6 +30,12 @@ namespace AimTrainer.App
         string sentence;
         readonly float[] pts = new float[1200];
 
+        // peeks: the same view as for flicks, told in other words
+        readonly bool peeks;
+        readonly List<FlickResult> items;
+        const double Before = 0.35;     // seconds shown before the enemy can be seen
+        readonly float[] body = new float[14];
+
         // tracking
         const int E = 560;
         float[] err;
@@ -39,16 +45,52 @@ namespace AimTrainer.App
         {
             rec = r; an = a; this.back = back;
             tracking = Scenarios.Get(r.ScenarioId).IsTracking;
+            peeks = a.Peeks.Count > 0;
+            items = peeks ? PeekItems(r, a) : a.Flicks;
             if (tracking) { PrepareTracking(); return; }
             // Start with a flick worth looking at.
             int first = -1;
             float worst = 0;
+            if (peeks) { Select(0); return; }
             for (int i = 0; i < a.Flicks.Count; i++)
             {
                 float e = Math.Abs(a.Flicks[i].AlongErrorDeg) + Math.Abs(a.Flicks[i].AcrossErrorDeg);
                 if (a.Flicks[i].Class != FlickClass.Clean && e > worst) { worst = e; first = i; }
             }
             Select(first >= 0 ? first : a.Flicks.Count > 0 ? 0 : -1);
+        }
+
+        public static bool Has(RunRecord r, RunAnalysis a) { return Scenarios.Get(r.ScenarioId).IsTracking || a.Flicks.Count > 0 || a.Peeks.Count > 0; }
+
+        /// <summary>
+        /// Every peek as a flick: from shortly before the enemy shows to the end. Its first part ends with the reaction, or with
+        /// the end when there was none.
+        /// </summary>
+        static List<FlickResult> PeekItems(RunRecord r, RunAnalysis a)
+        {
+            Dictionary<int, TargetTrack> byId = new Dictionary<int, TargetTrack>();
+            foreach (TargetTrack k in r.Targets) byId[k.Id] = k;
+            List<FlickResult> l = new List<FlickResult>();
+            foreach (PeekResult p in a.Peeks)
+            {
+                TargetTrack k = byId[p.TargetId];
+                FlickResult f = new FlickResult();
+                f.TargetId = p.TargetId;
+                f.StartT = Math.Max(k.SpawnT, Math.Min(k.VisibleT, k.EndT) - Before);
+                f.EndT = k.EndT;
+                f.PrimaryEndT = p.ReactionMs > 0 ? k.VisibleT + p.ReactionMs / 1000 : k.EndT;
+                k.PositionAt(k.EndT, out f.TargetYaw, out f.TargetPitch);
+                f.TargetRadius = k.RadiusDeg;
+                f.Class = p.End == TryEnd.Hit ? FlickClass.Clean : p.End == TryEnd.TooSoon ? FlickClass.Overshoot : p.End == TryEnd.TooLate ? FlickClass.Undershoot : FlickClass.OffAxis;
+                l.Add(f);
+            }
+            return l;
+        }
+
+        string NameOf(FlickClass c)
+        {
+            if (!peeks) return Ui.ClassName(c);
+            return c == FlickClass.Clean ? "Hit" : c == FlickClass.Overshoot ? "Too soon" : c == FlickClass.Undershoot ? "Too late" : "Missed";
         }
 
         public int Selected { get { return selected; } }
@@ -100,7 +142,7 @@ namespace AimTrainer.App
             selected = i;
             playing = false;
             if (i < 0) return;
-            FlickResult f = an.Flicks[i];
+            FlickResult f = items[i];
             t0 = f.StartT;
             t1 = Math.Max(f.EndT, f.StartT + 0.05) + 0.05;
             t = t1;
@@ -118,6 +160,12 @@ namespace AimTrainer.App
             }
             float r = f.TargetRadius * 1.3f;
             float minX = f.TargetYaw - r, maxX = f.TargetYaw + r, minY = f.TargetPitch - r, maxY = f.TargetPitch + r;
+            if (peeks)
+            {
+                // Head, chest and both sides of the edge
+                float hidden = Track(f.TargetId).Points[0].Yaw;
+                minX = Math.Min(minX, hidden - r); maxX = Math.Max(maxX, hidden + r); minY = f.TargetPitch - 5 * f.TargetRadius;
+            }
             for (int k = 0; k < N; k++)
             {
                 minX = Math.Min(minX, ax[k]); maxX = Math.Max(maxX, ax[k]);
@@ -125,7 +173,32 @@ namespace AimTrainer.App
             }
             cx = (minX + maxX) / 2; cy = (minY + maxY) / 2;
             span = Math.Max(Math.Max(maxX - minX, (maxY - minY) * 2.1f), f.TargetRadius * 5);
-            sentence = Explain(f);
+            sentence = peeks ? Explain(an.Peeks[i], Aim(i)) : Explain(f);
+        }
+
+        /// <summary>Crosshair above (+) or below (-) the head at the moment the enemy shows.</summary>
+        float Aim(int i)
+        {
+            TargetTrack k = Track(an.Peeks[i].TargetId);
+            float x, y, ax, ay;
+            k.PositionAt(k.VisibleT, out x, out y);
+            AimAt(k.VisibleT, out ax, out ay);
+            return ay - y;
+        }
+
+        static string Explain(PeekResult p, float up)
+        {
+            string s;
+            switch (p.End)
+            {
+                case TryEnd.Hit: s = "You hit the " + (p.Head ? "head " : "body ") + Num.F(p.HitMs, 0) + " ms after the first part came out."; break;
+                case TryEnd.TooSoon: return "You shot before you could have seen anyone. The wait is random, so let them come.";
+                case TryEnd.TooLate: s = "The enemy was gone again before you shot."; break;
+                default: s = "Your shot missed, and the enemy got away."; break;
+            }
+            if (p.ReactionMs > 0) s += " Your hand answered after " + Num.F(p.ReactionMs, 0) + " ms.";
+            if (Math.Abs(up) > 1.5f) s += " Your crosshair waited " + Num.F(Math.Abs(up), 1) + "\u00B0 too " + (up > 0 ? "high" : "low") + ".";
+            return s;
         }
 
         public static string Explain(FlickResult f)
@@ -186,7 +259,7 @@ namespace AimTrainer.App
 
         public override void Draw(App a, Ui u)
         {
-            if (u.Header(Scenarios.Get(rec.ScenarioId).Name + (tracking ? ", replay" : ", every flick"), null)) { back(); return; }
+            if (u.Header(Scenarios.Get(rec.ScenarioId).Name + (tracking ? ", replay" : peeks ? ", every peek" : ", every flick"), null)) { back(); return; }
             double dt = lastTime < 0 ? 0 : Math.Min(0.1, a.Time - lastTime);
             lastTime = a.Time;
             if (playing)
@@ -215,7 +288,7 @@ namespace AimTrainer.App
             if (scrubbing) t = Math.Max(t0, Math.Min(t1, from + (to - from) * Math.Max(0, Math.Min(1, (u.In.MouseX - x) / w))));
         }
 
-        bool Shown(int i) { return filter == 0 || an.Flicks[i].Class == kinds[filter - 1]; }
+        bool Shown(int i) { return filter == 0 || items[i].Class == kinds[filter - 1]; }
 
         void DrawFlicks(App a, Ui u)
         {
@@ -231,8 +304,8 @@ namespace AimTrainer.App
             for (int i = 0; i <= 4; i++)
             {
                 int n = 0;
-                foreach (FlickResult k in an.Flicks) if (i == 0 || k.Class == kinds[i - 1]) n++;
-                string s = (i == 0 ? "All" : Ui.ClassName(kinds[i - 1])) + "  " + n;
+                foreach (FlickResult k in items) if (i == 0 || k.Class == kinds[i - 1]) n++;
+                string s = (i == 0 ? "All" : NameOf(kinds[i - 1])) + "  " + n;
                 float w = u.TextW(s, Theme.Body, false) + (i == 0 ? 28 : 46);
                 bool over = n > 0 && u.Over(fx, 84, w, Theme.Low);
                 if (filter == i || over) u.Round(fx, 84, w, Theme.Low, Theme.RoundControl, filter == i ? Theme.Hover : Theme.Raised);
@@ -241,45 +314,46 @@ namespace AimTrainer.App
                 if (over && u.In.Pressed)
                 {
                     filter = i;
-                    if (!Shown(selected)) for (int k = 0; k < an.Flicks.Count; k++) if (Shown(k)) { Select(k); break; }
+                    if (!Shown(selected)) for (int k = 0; k < items.Count; k++) if (Shown(k)) { Select(k); break; }
                 }
                 fx += w + 6;
             }
             // Strip: in the order they were played
             float cell = 22, sy = 128;
-            int per = (int)(Ui.ContentW / cell), rows = (an.Flicks.Count + per - 1) / per;
-            while (rows > 3) { cell -= 1; per = (int)(Ui.ContentW / cell); rows = (an.Flicks.Count + per - 1) / per; if (cell <= 8) break; }
-            for (int i = 0; i < an.Flicks.Count; i++)
+            int per = (int)(Ui.ContentW / cell), rows = (items.Count + per - 1) / per;
+            while (rows > 3) { cell -= 1; per = (int)(Ui.ContentW / cell); rows = (items.Count + per - 1) / per; if (cell <= 8) break; }
+            for (int i = 0; i < items.Count; i++)
             {
                 float mx = x + (i % per) * cell + cell / 2, my = sy + (i / per) * 22 + 11;
                 bool on = Shown(i);
-                uint c = Ui.ClassColor(an.Flicks[i].Class);
+                uint c = Ui.ClassColor(items[i].Class);
                 if (i == selected) u.Round(mx - cell / 2 + 1, my - 10, cell - 2, 20, 5, Theme.Hover);
-                u.Marker(an.Flicks[i].Class, mx, my, Math.Min(5.5f, cell * 0.36f), on ? c : Theme.Alpha(c, 0.18f));
+                u.Marker(items[i].Class, mx, my, Math.Min(5.5f, cell * 0.36f), on ? c : Theme.Alpha(c, 0.18f));
                 if (on && u.Clicked(mx - cell / 2, my - 11, cell, 22)) Select(i);
             }
             int step = u.In.Right ? 1 : u.In.Left ? -1 : 0;
-            if (step != 0) for (int k = selected + step; k >= 0 && k < an.Flicks.Count; k += step) if (Shown(k)) { Select(k); break; }
+            if (step != 0) for (int k = selected + step; k >= 0 && k < items.Count; k += step) if (Shown(k)) { Select(k); break; }
 
             float top = sy + rows * 22 + 14;
-            FlickResult f = an.Flicks[selected];
+            FlickResult f = items[selected];
             float ph = u.H - top - 188;
             PathView(a, u, f, x, top, 690, ph);
             SpeedView(u, f, x, top + ph + 12, 690, 100);
             Controls(u, x, u.H - 58);
-            u.TextMid("Left and right arrow: other flicks", x + 690, u.H - 38, Theme.Small, Theme.Faint, false, 1);
+            u.TextMid("Left and right arrow: other " + (peeks ? "peeks" : "flicks"), x + 690, u.H - 38, Theme.Small, Theme.Faint, false, 1);
 
             // In words and numbers
             float rx = x + 730, y = top + 2, rw = 390;
             u.Marker(f.Class, rx + 7, y + 11, 6.5f, Ui.ClassColor(f.Class));
-            u.Text(Ui.ClassName(f.Class), rx + 24, y, Theme.Lead, Theme.Text, true);
-            u.Text("Flick " + (selected + 1) + " of " + an.Flicks.Count, rx + rw, y + 3, Theme.Small, Theme.Faint, false, 1);
+            u.Text(NameOf(f.Class), rx + 24, y, Theme.Lead, Theme.Text, true);
+            u.Text((peeks ? "Peek " : "Flick ") + (selected + 1) + " of " + items.Count, rx + rw, y + 3, Theme.Small, Theme.Faint, false, 1);
             y += 36;
             y += u.Para(sentence, rx, y, rw, Theme.Lead, Theme.Text) + 18;
             string[] names = { "Distance", "Reaction", "First movement", "Corrections", "On target before the shot", "Whole time", "Top speed", "Straightness" };
             string[] vals = { Num.F(f.DistanceDeg, 1) + "\u00B0 " + Direction(f.DirectionDeg), Num.F(f.ReactionMs, 0) + " ms", Num.F(f.PrimaryMs, 0) + " ms",
                 f.Corrections + (f.Corrections > 0 ? ", " + Num.F(f.CorrectionMs, 0) + " ms" : ""), Num.F(f.HesitationMs, 0) + " ms", Num.F(f.TotalMs, 0) + " ms",
                 Num.F(f.PeakSpeedDegS, 0) + "\u00B0/s", Num.F(f.PathEfficiency * 100, 0) + "%" };
+            if (peeks) PeekNumbers(f, out names, out vals);
             for (int i = 0; i < names.Length && y + 32 < u.H - 24; i++)
             {
                 u.Divider(rx, y, rw);
@@ -287,6 +361,18 @@ namespace AimTrainer.App
                 u.TextMid(vals[i], rx + rw, y + 16, Theme.Body, Theme.Text, false, 1);
                 y += 32;
             }
+        }
+
+        void PeekNumbers(FlickResult f, out string[] names, out string[] vals)
+        {
+            PeekResult p = an.Peeks[selected];
+            TargetTrack k = Track(p.TargetId);
+            float up = Aim(selected);
+            bool seen = p.End != TryEnd.TooSoon;
+            names = new string[] { "Came from", "Wait before it", "Reaction", "Time to hit", "Hit on", "Crosshair when it showed", "Top speed" };
+            vals = new string[] { p.FromLeft ? "the left" : "the right", Num.F(Math.Min(k.VisibleT, k.EndT) - k.SpawnT, 1) + " s", p.ReactionMs > 0 ? Num.F(p.ReactionMs, 0) + " ms" : "\u2013",
+                p.HitMs > 0 ? Num.F(p.HitMs, 0) + " ms" : "\u2013", p.End != TryEnd.Hit ? "\u2013" : p.Head ? "the head" : "the body",
+                !seen ? "\u2013" : Math.Abs(up) < 0.1f ? "at head height" : Num.F(Math.Abs(up), 1) + "\u00B0 " + (Math.Abs(up) < f.TargetRadius ? (up > 0 ? "above" : "below") + " the middle" : "too " + (up > 0 ? "high" : "low")), Num.F(vMax, 0) + "\u00B0/s" };
         }
 
         static string Direction(float deg)
@@ -299,12 +385,23 @@ namespace AimTrainer.App
         {
             u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
             float k = Math.Min((w - 60) / span, (h - 84) * 2.1f / span), ox = x + w / 2, oy = y + (h - 32) / 2;
-            u.Clip(x, y, w, h);
+            u.Clip(x, y, w, peeks ? h - 34 : h);     // body and walls end above the legend
             // Target at its true size, where it was at this moment
             float ty = f.TargetYaw, tp = f.TargetPitch;
             TargetTrack tr = Track(f.TargetId);
             if (tr != null && tr.Points.Count > 1) tr.PositionAt(t, out ty, out tp);
             float tx = ox + (ty - cx) * k, tyy = oy - (tp - cy) * k, r = f.TargetRadius * k;
+            if (tr != null && tr.Body)
+            {
+                double[] bx = { Hit.BodyNeck, Hit.BodyHalf, Hit.BodyFootHalf }, by = { Hit.BodyTop, Hit.BodyShoulder, Hit.BodyFoot(tp, f.TargetRadius) };
+                for (int i = 0; i < 7; i++)
+                {
+                    int q = i % 6, c = q < 3 ? q : 5 - q;       // down the right side, up the left one
+                    body[2 * i] = tx + (float)bx[c] * (q < 3 ? r : -r); body[2 * i + 1] = tyy - (float)by[c] * r;
+                }
+                u.Fill(body, 6, Theme.Tint);
+                u.Lines(body, 7, 1.5f, Theme.Muted);
+            }
             if (tr != null && tr.Shape != TargetShape.Ball)
             {
                 u.Rect(tx - r, tyy - r, 2 * r, 2 * r, Theme.Tint);
@@ -350,11 +447,12 @@ namespace AimTrainer.App
 
             // Legend
             float lx = x + 16, ly = y + h - 16;
-            lx = Key(u, lx, ly, Theme.Text, "first movement");
-            lx = Key(u, lx, ly, Theme.Accent, "corrections");
+            lx = Key(u, lx, ly, Theme.Text, peeks ? "before the reaction" : "first movement");
+            lx = Key(u, lx, ly, Theme.Accent, peeks ? "after it" : "corrections");
+            string mark = peeks ? "reaction" : "first movement ended";
             u.Marker(f.Class, lx + 6, ly, 5, Ui.ClassColor(f.Class));
-            u.TextMid("first movement ended", lx + 17, ly, Theme.Tiny, Theme.Muted);
-            lx += 28 + u.TextW("first movement ended", Theme.Tiny, false);
+            u.TextMid(mark, lx + 17, ly, Theme.Tiny, Theme.Muted);
+            lx += 28 + u.TextW(mark, Theme.Tiny, false);
             u.Ring(lx + 6, ly, 6, 1.5f, Theme.Accent);
             u.TextMid("hit", lx + 17, ly, Theme.Tiny, Theme.Muted);
             lx += 46;
@@ -394,6 +492,16 @@ namespace AimTrainer.App
             u.Rect(left, bottom, right - left, 1, Theme.Line);
             u.Rect(px, top - 4, 1, bottom - top + 4, Ui.ClassColor(f.Class));
             u.Marker(f.Class, px, top - 6, 4, Ui.ClassColor(f.Class));
+            if (peeks)
+            {
+                double seen = Track(f.TargetId).VisibleT;
+                if (seen < f.EndT)
+                {
+                    float vx = left + (right - left) * (float)((seen - t0) / len);
+                    u.Rect(vx, top - 4, 1, bottom - top + 4, Theme.Muted);
+                    u.Text("in view", vx + 5, top - 4, Theme.Tiny, Theme.Muted);
+                }
+            }
             float hx = left + (right - left) * (float)((t - t0) / len);
             u.Rect(hx - 0.5f, y + 4, 2, h - 8, Theme.Accent);
             Scrub(u, left, y, right - left, h, t0, t1);

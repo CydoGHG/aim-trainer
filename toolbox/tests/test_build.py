@@ -1,6 +1,7 @@
 """python -m unittest discover -s toolbox/tests -p test_build.py"""
 import contextlib
 import io
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -48,6 +49,23 @@ class BuildTest(unittest.TestCase):
         self.write("VERSION", "three")
         with self.assertRaises(build.BuildError):
             self.run_build()
+
+    def test_builds_while_a_copy_is_running(self):
+        self.write("src/App/P.cs", "class P { static int Main() { System.Threading.Thread.Sleep(20000); return 0; } }")
+        self.assertEqual(self.run_build()[0], 0)
+        exes = [self.root / d / "AimTrainer.exe" for d in ("build", "dist")]
+        running = [subprocess.Popen([str(e)]) for e in exes]
+        try:
+            self.write("src/App/P.cs", MAIN)
+            self.assertEqual(self.run_build()[0], 0)
+            self.assertEqual([p.poll() for p in running], [None, None])
+            self.assertEqual(subprocess.run([str(exes[1])], timeout=10).returncode, 0)
+        finally:
+            for p in running:
+                p.kill()
+                p.wait()
+        self.assertEqual(self.run_build()[0], 0)
+        self.assertEqual(list(self.root.rglob("*.old-*")), [])
 
     def test_no_main_is_said_clearly(self):
         self.write("src/A.cs", "// static void Main()\nclass A { string s = \"static int Main(\"; public string S { get { return s; } } }")

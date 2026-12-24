@@ -1,6 +1,7 @@
 // The online leaderboard, seen from the app. Everything that can wait (network, files, encryption) happens on one
 // background thread; the public members only take a short lock. Off until Enabled is set.
-// Sent per ranked run: drill, score, accuracy, time and display name, with a random player id and its secret. Nothing else.
+// Sent per ranked run: drill, score, accuracy, time and display name, the course (the score at each second) when the app
+// hands it over, and the day for the daily challenge, with a random player id and its secret. Nothing else.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
@@ -29,12 +30,29 @@ namespace AimTrainer.Online
         public bool MyRankIsAtLeast;
         /// <summary>Words for the player, or null. Rows from an earlier load stay.</summary>
         public string Error;
+        internal HashSet<string> Courses = new HashSet<string>();
+
+        /// <summary>True when this row's run can be raced against: RefreshCourse will find something.</summary>
+        public bool HasCourse(LeaderboardRow row) { return row != null && row.ProfileId != null && Courses.Contains(row.ProfileId); }
+    }
+
+    /// <summary>The course of one entry on a board. Never changed after it was handed out.</summary>
+    public class CourseState
+    {
+        public bool Loading;
+        /// <summary>The score at second 0, 1, 2 and so on, at most 121 numbers. Null = not loaded. Do not change it.</summary>
+        public int[] Points;
+        /// <summary>Final score of that run.</summary>
+        public double Score;
+        /// <summary>Words for the player, or null.</summary>
+        public string Error;
     }
 
     public class OnlineBoard : IDisposable
     {
         const int MaxReply = 128 * 1024, MaxRows = 100, MaxQueue = 1000, MaxFile = 4 * 1024 * 1024;
         const double MaxScore = 1000000;        // far above every drill; the server knows the exact limits
+        const int MaxPoints = 121, MaxCourses = 50, NotYetSeconds = 600;
         static readonly DateTime Epoch = new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc);
 
         // The tests make these shorter.
@@ -45,10 +63,17 @@ namespace AimTrainer.Online
         public class QueuedScore
         {
             public string Profile, Name, Drill;
+            /// <summary>Board of the daily challenge, such as day-2026-12-24, or null.</summary>
+            public string Day;
+            public int[] Course;
             public double Score, Accuracy;
             public long Achieved;
-            /// <summary>Not before this time (seconds since 1970): the server did not know the drill yet.</summary>
+            /// <summary>Not before this time (seconds since 1970): the server did not know the drill or the day yet.</summary>
             public long Later;
+
+            internal string Board { get { return Day ?? Drill; } }
+            /// <summary>For changes: the thread may be sending the old one.</summary>
+            internal QueuedScore Copy() { return (QueuedScore)MemberwiseClone(); }
         }
 
         public class QueuedName { public string Profile, Name; }
@@ -76,6 +101,7 @@ namespace AimTrainer.Online
         }
 
         static readonly BoardState Nothing = new BoardState();
+        static readonly CourseState NoCourse = new CourseState();
 
         readonly string baseUrl, dir;
         readonly object gate = new object();
@@ -87,6 +113,8 @@ namespace AimTrainer.Online
         readonly List<string> eraseWanted = new List<string>();
         readonly List<string> fetchWanted = new List<string>();
         readonly Dictionary<string, BoardState> boards = new Dictionary<string, BoardState>();
+        readonly List<string> coursesWanted = new List<string>();       // keys of courses
+        readonly Dictionary<string, CourseState> courses = new Dictionary<string, CourseState>();     // "board id"
         string player;              // profile whose rank is asked for
         bool enabled, dirty, stop;
         string lastError, deleteProblem;
@@ -164,6 +192,8 @@ namespace AimTrainer.Online
                         if (runningNeedsEnabled) abort = running;
                         foreach (string s in fetchWanted) SetLoaded(s, null);
                         fetchWanted.Clear();
+                        foreach (string s in coursesWanted) SetCourse(s, null);
+                        coursesWanted.Clear();
                     }
                 }
                 AbortLater(abort);
@@ -199,9 +229,31 @@ namespace AimTrainer.Online
         }
 
         /// <summary>Sends a ranked run now or, without a connection, later. Anything not ranked is ignored.</summary>
-        public void Submit(Profile p, RunSummary run)
+        public void Submit(Profile p, RunSummary run) { Submit(p, run, null); }
+
+        /// <summary>
+        /// course: the score at second 0, 1, 2 and so on, the last one being the final score, so that others can race against
+        /// it. Null, or one that is longer than 121 or does not fit, is left out; the score is sent all the same.
+        /// </summary>
+        public void Submit(Profile p, RunSummary run, int[] course)
         {
-            if (!Configured || p == null || run == null || !Store.ValidId(p.Id) || !run.Ranked) return;
+            if (run != null && run.Ranked) Queue(p, run, course, null);
+        }
+
+        /// <summary>
+        /// A ranked run of the daily challenge, for that day's board only; Submit sends it to the drill's own board. seed is
+        /// the one it was played with. Ignored unless drill and seed are those of the day on which it was started. The day
+        /// closes five minutes after midnight UTC, also for scores that waited for a connection.
+        /// </summary>
+        public void SubmitDaily(Profile p, RunSummary run, int seed, int[] course)
+        {
+            if (run != null && run.Ranked && run.ScenarioId == Daily.DrillId(run.StartedUtc) && seed == Daily.Seed(run.StartedUtc))
+                Queue(p, run, course, Daily.BoardId(run.StartedUtc));
+        }
+
+        void Queue(Profile p, RunSummary run, int[] course, string day)
+        {
+            if (!Configured || p == null || !Store.ValidId(p.Id)) return;
             ScenarioInfo info = Scenarios.Get(run.ScenarioId);
             if (info == null || info.IsWarmup || run.ScenarioId == Drills.MixId) return;
             if (!(run.Score > 0) || run.Score > MaxScore || !(run.AccuracyPct >= 0) || run.AccuracyPct > 100) return;
@@ -209,8 +261,10 @@ namespace AimTrainer.Online
             q.Profile = p.Id;
             q.Name = CleanName(p.Name);
             q.Drill = run.ScenarioId;
+            q.Day = day;
             q.Score = Math.Round(run.Score, 1);
             q.Accuracy = Math.Round((double)run.AccuracyPct, 1);
+            if (GoodCourse(course, q.Score)) q.Course = (int[])course.Clone();
             q.Achieved = Math.Max(1577836800, (long)((run.StartedUtc.Kind == DateTimeKind.Local ? run.StartedUtc.ToUniversalTime() : run.StartedUtc) - Epoch).TotalSeconds);
             lock (gate)
             {
@@ -222,13 +276,21 @@ namespace AimTrainer.Online
             wake.Set();
         }
 
-        /// <summary>Only the best score of each profile and drill waits.</summary>
+        /// <summary>How much a score may fall within a second depends on the drill; the server checks that.</summary>
+        static bool GoodCourse(int[] c, double score)
+        {
+            if (c == null || c.Length == 0 || c.Length > MaxPoints || !(Math.Abs(c[c.Length - 1] - score) < 1)) return false;
+            foreach (int v in c) if (v < 0 || v > MaxScore) return false;
+            return true;
+        }
+
+        /// <summary>Only the best score of each profile and drill, or day, waits.</summary>
         static bool Enqueue(QueueFile f, QueuedScore q)
         {
             for (int i = 0; i < f.Scores.Count; i++)
             {
                 QueuedScore o = f.Scores[i];
-                if (o.Profile != q.Profile || o.Drill != q.Drill) continue;
+                if (o.Profile != q.Profile || o.Board != q.Board) continue;
                 if (o.Score >= q.Score) return false;
                 f.Scores[i] = q;
                 return true;
@@ -248,9 +310,8 @@ namespace AimTrainer.Online
                 foreach (QueuedScore q in queue.Scores.ToArray())
                     if (q.Profile == p.Id)
                     {
-                        // A new object: the thread may be sending the old one.
-                        QueuedScore c = new QueuedScore();
-                        c.Profile = q.Profile; c.Name = name; c.Drill = q.Drill; c.Score = q.Score; c.Accuracy = q.Accuracy; c.Achieved = q.Achieved; c.Later = q.Later;
+                        QueuedScore c = q.Copy();
+                        c.Name = name;
                         queue.Scores[queue.Scores.IndexOf(q)] = c;
                     }
                 queue.Names.RemoveAll(delegate(QueuedName o) { return o.Profile == p.Id; });
@@ -280,9 +341,11 @@ namespace AimTrainer.Online
                 {
                     BoardState b = Copy(boards[s]);
                     b.Rows.RemoveAll(delegate(LeaderboardRow r) { return r.ProfileId == p.Id; });
+                    b.Courses.Remove(p.Id);
                     if (player == p.Id) { b.MyRank = 0; b.MyRankIsAtLeast = false; }
                     boards[s] = b;
                 }
+                foreach (string s in new List<string>(courses.Keys)) if (s.EndsWith(" " + p.Id, StringComparison.Ordinal)) courses.Remove(s);
                 dirty = true;
             }
             wake.Set();
@@ -304,11 +367,13 @@ namespace AimTrainer.Online
             }
         }
 
-        /// <summary>Loads a board in the background; Loading is true from now until it is done.</summary>
+        /// <summary>
+        /// Loads a board in the background; Loading is true from now until it is done. The name is a drill's id, or
+        /// Daily.BoardId(day) for the daily challenge of today or one of the 30 days before.
+        /// </summary>
         public void Refresh(string scenarioId)
         {
-            ScenarioInfo info = Scenarios.Get(scenarioId);
-            if (!Configured || info == null || info.IsWarmup || scenarioId == Drills.MixId) return;
+            if (!Configured || !IsBoard(scenarioId)) return;
             lock (gate)
             {
                 if (!enabled || fetchWanted.Contains(scenarioId)) return;
@@ -318,6 +383,54 @@ namespace AimTrainer.Online
                 boards[scenarioId] = b;
             }
             wake.Set();
+        }
+
+        static bool IsBoard(string id)
+        {
+            DateTime day;
+            if (Daily.TryDay(id, out day)) return true;
+            ScenarioInfo info = Scenarios.Get(id);
+            return info != null && !info.IsWarmup && id != Drills.MixId;
+        }
+
+        /// <summary>
+        /// What is known of the run behind a row of a board, never null. Loads nothing. The row's ProfileId is enough to
+        /// name it, so the player's own online best works too.
+        /// </summary>
+        public CourseState GetCourse(string boardId, string profileId)
+        {
+            lock (gate)
+            {
+                CourseState c;
+                return courses.TryGetValue(boardId + " " + profileId, out c) ? c : NoCourse;
+            }
+        }
+
+        /// <summary>Loads the course of one row in the background. Do it before the run starts.</summary>
+        public void RefreshCourse(string boardId, string profileId)
+        {
+            if (!Configured || !IsBoard(boardId) || !Store.ValidId(profileId)) return;
+            string key = boardId + " " + profileId;
+            lock (gate)
+            {
+                if (!enabled || coursesWanted.Contains(key)) return;
+                if (courses.Count >= MaxCourses && !courses.ContainsKey(key))
+                    foreach (string s in new List<string>(courses.Keys)) if (!coursesWanted.Contains(s)) courses.Remove(s);
+                CourseState old = GetCourse(boardId, profileId), c = new CourseState();
+                c.Loading = true; c.Points = old.Points; c.Score = old.Score;
+                courses[key] = c;
+                coursesWanted.Add(key);
+            }
+            wake.Set();
+        }
+
+        /// <summary>Inside the lock: loading failed or was stopped. What was there stays.</summary>
+        void SetCourse(string key, string error)
+        {
+            CourseState old, c = new CourseState();
+            if (courses.TryGetValue(key, out old)) { c.Points = old.Points; c.Score = old.Score; }
+            c.Error = error;
+            courses[key] = c;
         }
 
         /// <summary>Saves what is waiting and stops. Returns after about 1.5 seconds at the latest.</summary>
@@ -342,6 +455,7 @@ namespace AimTrainer.Online
             BoardState c = new BoardState();
             c.Loading = b.Loading; c.FetchedUtc = b.FetchedUtc; c.Rows = new List<LeaderboardRow>(b.Rows);
             c.MyRank = b.MyRank; c.MyRankIsAtLeast = b.MyRankIsAtLeast; c.Error = b.Error;
+            c.Courses = new HashSet<string>(b.Courses);
             return c;
         }
 
@@ -390,9 +504,15 @@ namespace AimTrainer.Online
                 }
                 if (more) continue;
                 long wait = nextTry - clock.ElapsedMilliseconds;
-                bool waiting, later;
-                lock (gate) { waiting = dirty || HasWork(); later = enabled && queue.Scores.Count > 0; }
-                wake.WaitOne(waiting ? (int)Math.Max(20, Math.Min(wait, 60000)) : later ? Math.Min(3600, UnknownDrillSeconds) * 1000 : Timeout.Infinite);
+                bool waiting;
+                long later = long.MaxValue;     // seconds until the first score that has to wait
+                lock (gate)
+                {
+                    waiting = dirty || HasWork();
+                    if (enabled) foreach (QueuedScore s in queue.Scores) later = Math.Min(later, s.Later - Now());
+                }
+                wake.WaitOne(waiting ? (int)Math.Max(20, Math.Min(wait, 60000))
+                    : later < long.MaxValue ? (int)Math.Max(1, Math.Min(later, 3600)) * 1000 : Timeout.Infinite);
             }
         }
 
@@ -419,18 +539,23 @@ namespace AimTrainer.Online
             QueuedDelete del = null;
             QueuedName name = null;
             QueuedScore score = null;
-            string fetch = null;
+            string fetch = null, course = null;
             lock (gate)
             {
                 if (ready && queue.Deletes.Count > 0) del = queue.Deletes[0];
                 else if (ready && enabled && queue.Names.Count > 0) name = queue.Names[0];
                 else if (ready && enabled) score = NextScore();
-                if (del == null && name == null && score == null && enabled && fetchWanted.Count > 0) fetch = fetchWanted[0];
+                if (del == null && name == null && score == null && enabled)
+                {
+                    if (fetchWanted.Count > 0) fetch = fetchWanted[0];
+                    else if (coursesWanted.Count > 0) course = coursesWanted[0];
+                }
             }
             if (del != null) return SendDelete(del);
             if (name != null) return SendName(name);
             if (score != null) return SendScore(score);
             if (fetch != null) return Fetch(fetch);
+            if (course != null) return FetchCourse(course);
             return false;
         }
 
@@ -484,17 +609,27 @@ namespace AimTrainer.Online
             body["accuracy"] = s.Accuracy;
             body["achieved"] = s.Achieved;
             body["name"] = s.Name;
+            if (s.Day != null) body["day"] = s.Day.Substring(4);
+            if (s.Course != null) body["course"] = s.Course;
             Reply r = Call("POST", "/v1/scores", k, body, true);
             if (r.Status != 200 && !Refused(r)) return Failed(r);
-            if (r.Code == "unknown_drill")
+            // The server is older than this app: its owner may update it, so ask again tomorrow. Or this PC's clock is ahead
+            // and the day has not begun for the server. Or it does not like the course: then the score goes without it.
+            bool noCourse = r.Code == "bad_course" && s.Course != null;
+            if (r.Code == "unknown_drill" || r.Code == "day_not_yet" || noCourse)
             {
-                // The server is older than this app. Its owner may update it, so ask again tomorrow.
                 lock (gate)
                 {
                     int i = queue.Scores.IndexOf(s);
-                    if (i >= 0) s.Later = Now() + UnknownDrillSeconds;      // otherwise a better score or a deletion replaced it
+                    if (i >= 0)             // otherwise a better score or a deletion replaced it
+                    {
+                        QueuedScore c = s.Copy();
+                        if (noCourse) c.Course = null;
+                        else c.Later = Now() + (r.Code == "day_not_yet" ? Math.Min(NotYetSeconds, UnknownDrillSeconds) : UnknownDrillSeconds);
+                        queue.Scores[i] = c;
+                    }
                     dirty = true;
-                    lastError = Words(r.Code);
+                    if (!noCourse) lastError = Words(r.Code);
                 }
                 Worked();
                 return true;
@@ -507,7 +642,7 @@ namespace AimTrainer.Online
                 lastError = r.Status == 200 ? null : Words(r.Code);
                 object best;
                 bool changed = r.Status == 200 && r.Json.TryGetValue("best", out best) && true.Equals(best);
-                if (changed && enabled && boards.ContainsKey(s.Drill) && !fetchWanted.Contains(s.Drill)) fetchWanted.Add(s.Drill);
+                if (changed && enabled && boards.ContainsKey(s.Board) && !fetchWanted.Contains(s.Board)) fetchWanted.Add(s.Board);
             }
             Worked();
             return true;
@@ -530,6 +665,33 @@ namespace AimTrainer.Online
                     boards[drill] = b;
                 }
             }
+            return true;
+        }
+
+        bool FetchCourse(string key)
+        {
+            string board = key.Substring(0, key.IndexOf(' ')), id = key.Substring(board.Length + 1);
+            string who;
+            lock (gate) who = player;
+            // The player's own rows carry the id of the local profile
+            Key k = id == who ? LoadKey(who, false) : null;
+            if (k != null) id = k.Id;
+            // Ids of profiles on this PC are nobody else's business.
+            Reply r = IsOnlineId(id) ? Call("GET", "/v1/courses/" + board + "/" + id, null, null, true) : new Reply { Code = "no_course" };
+            CourseState c = r.Status == 200 ? ReadCourse(r.Json, board, id) : null;
+            lock (gate)
+            {
+                coursesWanted.Remove(key);
+                if (c != null) courses[key] = c;
+                else SetCourse(key, enabled ? Words(r.Code).Replace(" Trying again later.", "") : null);
+            }
+            return true;
+        }
+
+        static bool IsOnlineId(string id)
+        {
+            if (id.Length != 32) return false;
+            foreach (char c in id) if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
             return true;
         }
 
@@ -568,6 +730,11 @@ namespace AimTrainer.Online
                 case "blocked": return "The owner of the online board has blocked this player.";
                 case "bad_name": return "The online board does not accept this name. Please choose another one.";
                 case "too_many": case "busy": return "The online board is busy. Trying again later.";
+                case "day_over": return "The day of this challenge was already over, so the score is only on this PC.";
+                case "day_not_yet": return "The new day has not begun for the online board. The score is sent soon. Is the clock of this PC right?";
+                case "unknown_day": return "The online board has nothing for this day. Is the clock of this PC right?";
+                case "wrong_drill": return "The online board has another drill for this day. An update of this program may help.";
+                case "no_course": return "There is nothing to race against for this run.";
                 case "bad_score": case "bad_time": return "The online board did not accept a score.";
                 case "unknown_drill": return "The online board does not know this drill yet. The score is kept and tried again tomorrow.";
                 case null: return "The online board cannot be reached. Trying again later.";
@@ -689,9 +856,9 @@ namespace AimTrainer.Online
                 if (b.Rows.Count >= MaxRows) break;
                 Dictionary<string, object> d = o as Dictionary<string, object>;
                 if (d == null) continue;
-                object id, name, score, acc, when;
+                object id, name, score, acc, when, course;
                 d.TryGetValue("id", out id); d.TryGetValue("name", out name); d.TryGetValue("score", out score);
-                d.TryGetValue("accuracy", out acc); d.TryGetValue("achieved", out when);
+                d.TryGetValue("accuracy", out acc); d.TryGetValue("achieved", out when); d.TryGetValue("course", out course);
                 double s = Number(score), c = Number(acc), t = Number(when);
                 if (!Store.ValidId(id as string) || !(name is string) || !(s >= 0) || s > MaxScore || !(c >= 0) || c > 100) continue;
                 LeaderboardRow r = new LeaderboardRow();
@@ -701,6 +868,7 @@ namespace AimTrainer.Online
                 r.AccuracyPct = (float)c;
                 r.WhenUtc = t >= 0 && t < 32503680000.0 ? Epoch.AddSeconds(t) : Epoch;
                 b.Rows.Add(r);
+                if (true.Equals(course)) b.Courses.Add(r.ProfileId);
             }
             json.TryGetValue("rank", out rank);
             json.TryGetValue("rank_limit", out limit);
@@ -711,6 +879,22 @@ namespace AimTrainer.Online
                 b.MyRankIsAtLeast = n >= Number(limit);
             }
             return b;
+        }
+
+        /// <summary>Null when it is not a course that could belong to this entry.</summary>
+        static CourseState ReadCourse(Dictionary<string, object> json, string board, string id)
+        {
+            object v, points, score;
+            if (!json.TryGetValue("drill", out v) || v as string != board || !json.TryGetValue("id", out v) || v as string != id) return null;
+            json.TryGetValue("course", out points);
+            json.TryGetValue("score", out score);
+            object[] l = points as object[];
+            if (l == null || l.Length > MaxPoints) return null;
+            CourseState c = new CourseState();
+            c.Score = Number(score);
+            c.Points = new int[l.Length];
+            for (int i = 0; i < l.Length; i++) { if (!(l[i] is int)) return null; c.Points[i] = (int)l[i]; }
+            return GoodCourse(c.Points, c.Score) ? c : null;
         }
 
         static double Number(object o)
@@ -904,7 +1088,13 @@ namespace AimTrainer.Online
                     if (n != null && Store.ValidId(n.Profile)) { n.Name = CleanName(n.Name); queue.Names.Add(n); }
                 foreach (QueuedScore s in f.Scores ?? new List<QueuedScore>())
                     if (s != null && Store.ValidId(s.Profile) && Store.ValidId(s.Drill) && s.Score > 0 && s.Score <= MaxScore && s.Accuracy >= 0 && s.Accuracy <= 100)
-                    { s.Name = CleanName(s.Name); Enqueue(queue, s); }
+                    {
+                        DateTime day;
+                        if (s.Day != null && !Daily.TryDay(s.Day, out day)) continue;
+                        if (!GoodCourse(s.Course, s.Score)) s.Course = null;
+                        s.Name = CleanName(s.Name);
+                        Enqueue(queue, s);
+                    }
                 foreach (string p in eraseWanted) Forget(queue, p);
                 foreach (QueuedName n in now.Names) { queue.Names.RemoveAll(delegate(QueuedName o) { return o.Profile == n.Profile; }); queue.Names.Add(n); }
                 foreach (QueuedScore s in now.Scores) Enqueue(queue, s);

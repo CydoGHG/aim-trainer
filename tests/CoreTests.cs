@@ -22,6 +22,7 @@ public static partial class CoreTests
         CollectMore(all);
         CollectCover(all);
         CollectModes(all);
+        CollectPeeks(all);
         CollectReview(all);
         if (args.Length == 1 && args[0] == "--sens-study")
         {
@@ -533,7 +534,7 @@ public static partial class CoreTests
         {
             TargetTrack x = a.Targets[i], y = b.Targets[i];
             True(x.Id == y.Id && x.VisibleT == y.VisibleT && x.SpawnT == y.SpawnT && x.EndT == y.EndT && x.Killed == y.Killed && x.GoT == y.GoT && x.Kind == y.Kind && x.RadiusDeg == y.RadiusDeg
-                && x.Shape == y.Shape && x.Points.Count == y.Points.Count, "{0}: target {1}", what, i);
+                && x.Shape == y.Shape && x.Body == y.Body && x.Points.Count == y.Points.Count, "{0}: target {1}", what, i);
             for (int k = 0; k < x.Points.Count; k++) True(x.Points[k].Equals(y.Points[k]), "{0}: target {1} point {2}", what, i, k);
         }
     }

@@ -69,6 +69,7 @@ namespace AimTrainer.Core
                 int next = 0;
                 foreach (TargetTrack t in click)
                 {
+                    if (t.Body) continue;       // Peeks looks at those
                     // With several targets up, only a kill shows which one the player went for.
                     if (!t.Killed && !single) continue;
                     // Before the signal there is nothing to move to, and the reaction test needs no movement.
@@ -87,8 +88,8 @@ namespace AimTrainer.Core
                 if (click.Count == 0) a.AccuracyPct = a.Tracking.OnTargetPct;
             }
 
-            Tally tally = drill != null && drill.Info.Rounds > 0 ? Count(run, drill) : null;
-            a.Score = tally != null ? tally.Score(a.Shots - a.Hits) : Scoring.Score(a.Kills, a.Shots - a.Hits, hot);
+            Tally tally = drill != null && drill.Info.Rounds > 0 ? Count(run, drill, a.Peeks) : null;
+            a.Score = tally != null ? tally.Score(a.Shots - a.Hits, false) : Scoring.Score(a.Kills, a.Shots - a.Hits, hot);
             double mid = drill != null ? drill.Mid : 55;
             bool isFollow = drill != null && drill.Info.IsTracking;
             double flickSkill = Scoring.FlickSkill(isFollow ? 55 : mid, a.Kills, a.Shots, run.Duration - followSecs);
@@ -101,29 +102,37 @@ namespace AimTrainer.Core
             Totals(a);
             if (tally != null) a.Rounds = Result(tally, drill);
             if (drill != null && drill.AnyClick) a.MedianReactionMs = a.MedianTotalMs = a.Rounds.MedianMs;
+            if (drill != null && drill.Figure) Peeks(run, path, a);
             if (drill != null && drill.Level) Placement(run, click, a);
             FindingWriter.Write(a, extra);
             return a;
         }
 
         /// <summary>Goes through the finished rounds again. A round that was cut off by leaving the run does not count.</summary>
-        static Tally Count(RunRecord run, Drill drill)
+        static Tally Count(RunRecord run, Drill drill, List<PeekResult> peeks)
         {
             Tally r = new Tally(drill);
             HashSet<int> shot = new HashSet<int>();     // targets that a wrong or early click ended
+            HashSet<int> fired = new HashSet<int>(), head = new HashSet<int>();
             Dictionary<int, double> end = new Dictionary<int, double>();
             foreach (TargetTrack t in run.Targets) end[t.Id] = t.EndT;
             foreach (ClickEvent c in run.Clicks)
             {
                 double e;
                 if (!c.Hit && end.TryGetValue(c.TargetId, out e) && e == c.T) shot.Add(c.TargetId);
+                if (!c.Hit) fired.Add(c.TargetId); else if (c.Head) head.Add(c.TargetId);
             }
             int rounds = Math.Min(run.Rounds, drill.Info.Rounds);
             foreach (TargetTrack t in run.Targets)
             {
                 if (r.Rounds >= rounds) break;
                 if (t.Kind == TargetState.Waiting) continue;
-                if (t.Killed) r.Hit(t.EndT - Scoring.Start(t)); else r.Over(t, shot.Contains(t.Id));
+                if (t.Killed) r.Hit(t.EndT - Scoring.Start(t)); else r.Over(t, shot.Contains(t.Id), fired.Contains(t.Id));
+                if (!drill.Figure || t.Points.Count == 0) continue;
+                PeekResult k = new PeekResult();
+                k.TargetId = t.Id; k.End = r.End; k.FromLeft = t.Points[0].Yaw < 0; k.Head = t.Killed && head.Contains(t.Id);
+                k.HitMs = (float)(1000 * r.Last);
+                peeks.Add(k);
             }
             return r;
         }
@@ -135,8 +144,95 @@ namespace AimTrainer.Core
             r.MedianMs = (float)(t.Median * 1000); r.BestMs = (float)(t.Best * 1000);
             r.AverageMs = (float)(t.Average * 1000); r.SpreadMs = (float)(t.Spread * 1000);
             r.FalseStarts = t.Early; r.WrongShots = t.Wrong; r.LeaveShown = t.Left + t.Wrong; r.TooLate = t.Late;
-            r.BestStreak = t.BestStreak;
+            r.BestStreak = t.BestStreak; r.Missed = t.Missed;
             return r;
+        }
+
+        const int MinReactions = 5, MinSide = 4;
+
+        static void Peeks(RunRecord run, Path path, RunAnalysis a)
+        {
+            Dictionary<int, TargetTrack> byId = new Dictionary<int, TargetTrack>();
+            foreach (TargetTrack t in run.Targets) byId[t.Id] = t;
+            List<double> reaction = new List<double>(), left = new List<double>(), right = new List<double>();
+            foreach (PeekResult k in a.Peeks)
+            {
+                if (k.End == TryEnd.TooSoon) continue;
+                if (k.Head) a.Rounds.Heads++;
+                if (k.End == TryEnd.Hit) (k.FromLeft ? left : right).Add(k.HitMs);
+                k.ReactionMs = (float)Answer(run, path, byId[k.TargetId]);
+                if (k.ReactionMs > 0) reaction.Add(k.ReactionMs);
+            }
+            if (reaction.Count >= MinReactions) { a.Rounds.ReactionCount = reaction.Count; a.Rounds.ReactionMs = (float)Median(reaction); }
+            a.MedianReactionMs = a.Rounds.ReactionMs;
+            a.MedianTotalMs = a.Rounds.MedianMs;
+            if (left.Count < MinSide || right.Count < MinSide) return;
+            // Clear = the averages are further apart than chance puts them about once in a hundred runs, and it matters.
+            double va, vb, ma = Mean(left, out va), mb = Mean(right, out vb);
+            double l = Median(left), r = Median(right);
+            if (Math.Abs(l - r) < 60 || Math.Abs(ma - mb) < 3 * Math.Sqrt(va / left.Count + vb / right.Count) || (l > r) != (ma > mb)) return;
+            a.Rounds.LeftMs = (float)l; a.Rounds.RightMs = (float)r;
+        }
+
+        static double Mean(List<double> v, out double variance)
+        {
+            double m = 0;
+            variance = 0;
+            foreach (double x in v) m += x / v.Count;
+            foreach (double x in v) variance += (x - m) * (x - m) / (v.Count - 1);
+            return m;
+        }
+
+        /// <summary>
+        /// Milliseconds from the first visible part to the first movement or click that can be an answer to it, 0 if there is
+        /// none. A movement that was already under way, or that began sooner than anybody can react, is no answer: only what
+        /// starts after it has died down counts. The direction does not matter: moving along with the enemy is an answer too.
+        /// </summary>
+        static double Answer(RunRecord run, Path p, TargetTrack t)
+        {
+            const double Move = 8;          // degrees per second; a resting hand drifts slower
+            const int Lasts = 15;
+            int soonest = (int)(Scoring.TooSoon / Ms);
+            double seen = Scoring.Start(t), click = 0;
+            foreach (ClickEvent c in run.Clicks)
+                if (c.TargetId == t.Id && c.T >= seen + Scoring.TooSoon && c.T <= t.EndT) { click = (c.T - seen) / Ms; break; }
+            if (p == null) return click;
+            int i0 = (int)Math.Round(seen / Ms), i1 = Math.Min(p.N - 2, (int)Math.Floor(t.EndT / Ms));
+            int stop = click > 0 ? Math.Min(i1, i0 + (int)click) : i1;
+            bool busy = false;              // still in a movement that is no answer
+            double high = 0, dip = 0;
+            int low = i0;
+            for (int i = Math.Max(1, i0); i <= stop; i++)
+            {
+                double v = AimSpeed(p, i);
+                if (busy)
+                {
+                    if (v <= Move) { busy = false; continue; }
+                    // Two movements can run into each other: then the second begins at the dip between them.
+                    if (v > high && dip == 0) { high = v; continue; }
+                    if (dip == 0 || v < dip) { dip = v; low = i; continue; }
+                    if (dip >= 0.6 * high || v <= 1.6 * dip) continue;
+                }
+                else
+                {
+                    if (v <= Move) continue;
+                    bool real = true;
+                    for (int k = 1; k < Lasts && real; k++) real = i + k < p.N - 1 && AimSpeed(p, i + k) > Move;
+                    if (!real) continue;
+                    low = i;
+                    for (int k = 0; k < 40 && low > i0 && AimSpeed(p, low) > 2 && AimSpeed(p, low - 1) < AimSpeed(p, low); k++) low--;
+                }
+                if (low - i0 >= soonest) return low - i0;
+                busy = true; high = v; dip = 0;
+            }
+            return busy ? 0 : click;
+        }
+
+        /// <summary>Degrees per second at a whole millisecond.</summary>
+        static double AimSpeed(Path p, int i)
+        {
+            double x = (p.Sx[i + 1] - p.Sx[i - 1]) * Geo.Cos(p.Sy[i]), y = p.Sy[i + 1] - p.Sy[i - 1];
+            return Math.Sqrt(x * x + y * y) / (2 * Ms);
         }
 
         /// <summary>Where the aim was at the moment each target appeared.</summary>
@@ -176,6 +272,7 @@ namespace AimTrainer.Core
             s.MedianReactionMs = a.MedianReactionMs; s.MedianTotalMs = a.MedianTotalMs; s.MedianPeakSpeed = a.MedianPeakSpeed;
             if (a.Rounds != null)
             {
+                s.Heads = a.Rounds.Heads;
                 s.Rounds = a.Rounds.Played; s.Won = a.Rounds.Won; s.FalseStarts = a.Rounds.FalseStarts; s.WrongShots = a.Rounds.WrongShots;
                 s.MedianMs = a.Rounds.MedianMs; s.BestMs = a.Rounds.BestMs; s.AverageMs = a.Rounds.AverageMs; s.SpreadMs = a.Rounds.SpreadMs;
             }
@@ -220,7 +317,7 @@ namespace AimTrainer.Core
                 extra.Shown++;
                 if (!t.Killed && t.EndT < run.Duration - 1e-6) extra.Expired++;
             }
-            if (extra.Drill == Drills.Mix || (extra.Drill != null && extra.Drill.OneShot)) extra.Expired = 0;       // there a target only leaves because the part is over
+            if (extra.Drill == Drills.Mix || (extra.Drill != null && (extra.Drill.OneShot || extra.Drill.Figure))) extra.Expired = 0;       // there a target only leaves because the part is over
             foreach (ClickEvent c in run.Clicks)
             {
                 TargetTrack t;

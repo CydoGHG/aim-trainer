@@ -264,7 +264,7 @@ public static partial class CoreTests
     {
         string[] ids = { "overshoot", "undershoot", "off_axis", "slow_reaction", "hesitation", "many_corrections", "curved_path", "low_accuracy",
             "vanished", "early_click", "late_click", "low_tracking", "tracking_lag", "tracking_ahead", "shaky_tracking", "slow_turns",
-            "false_start", "wrong_target", "uneven_reaction", "crosshair_height" };
+            "false_start", "wrong_target", "uneven_reaction", "crosshair_height", "peek_missed", "peek_late", "one_side" };
         foreach (string id in ids)
         {
             Lesson l = Lessons.Get(id);

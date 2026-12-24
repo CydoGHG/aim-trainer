@@ -83,6 +83,7 @@ namespace AimTrainer.Core
         {
             RoundsResult r = a.Rounds;
             if (r.Played < 8) return;
+            if (x.Drill.Figure) { Peeks(a, r); return; }
             if (r.FalseStarts >= 2 && r.FalseStarts >= 0.15 * r.Played)
                 Add(a, "false_start", 0.2 + 1.5 * r.FalseStarts / r.Played, "Clicking before the signal",
                     F("In {0} of {1} tries you clicked before the target changed. Wait until you really see it.", r.FalseStarts, r.Played));
@@ -100,6 +101,36 @@ namespace AimTrainer.Core
                     F("Your tries differ by about {0:0} ms from their average. Around 30 ms is steady.", r.SpreadMs));
             else if (r.Hit >= 8 && r.SpreadMs <= 30)
                 Good(a, "even_reaction", "Steady reaction", F("Your tries differ by only about {0:0} ms from their average.", r.SpreadMs));
+        }
+
+        /// <summary>Enemies with head and body behind walls.</summary>
+        static void Peeks(RunAnalysis a, RoundsResult r)
+        {
+            int late = r.TooLate - r.Missed;
+            if (r.FalseStarts >= 2 && r.FalseStarts >= 0.13 * r.Played)
+                Add(a, "false_start", 0.2 + 1.5 * r.FalseStarts / r.Played, "Shooting too soon",
+                    F("In {0} of {1} peeks you shot before you could have seen anyone. Every wait is random, so let them come.", r.FalseStarts, r.Played));
+            if (r.Missed >= 3 && r.Missed >= 0.2 * r.Played)
+                Add(a, "peek_missed", 0.1 + 1.2 * r.Missed / r.Played, "First shot beside them",
+                    F("{0} of {1} enemies got away after you had shot at them. One sure shot beats three quick ones.", r.Missed, r.Played));
+            if (late >= 3 && late >= 0.2 * r.Played)
+                Add(a, "peek_late", 0.1 + 1.2 * late / r.Played, "Gone before your shot",
+                    F("{0} of {1} enemies were back behind the wall before you shot.", late, r.Played));
+            if (r.ReactionCount >= 8 && r.ReactionMs > SlowMs)
+                Add(a, "slow_reaction", (r.ReactionMs - NormalMs) / 250, "Slow reaction",
+                    F("It takes you {0:0} ms from the first glimpse until your hand answers. About 200 to 300 ms is common.", r.ReactionMs) + Delay);
+            else if (r.ReactionCount >= 8 && r.ReactionMs <= 215)
+                Good(a, "fast_reaction", "Quick reaction", F("Your hand answers {0:0} ms after the first glimpse.", r.ReactionMs) + Delay);
+            if (r.LeftMs > 0)
+            {
+                bool left = r.LeftMs > r.RightMs;
+                Add(a, "one_side", Math.Abs(r.LeftMs - r.RightMs) / 400, left ? "Slower on the left" : "Slower on the right",
+                    F("Enemies from the {0} take you {1:0} ms to hit, from the {2} only {3:0} ms.", left ? "left" : "right", Math.Max(r.LeftMs, r.RightMs),
+                        left ? "right" : "left", Math.Min(r.LeftMs, r.RightMs)));
+            }
+            if (r.Hit >= 8 && r.Heads >= 0.5 * r.Hit)
+                Good(a, "heads", "Good head shots", F("{0} of your {1} hits were on the head.", r.Heads, r.Hit));
+            if (r.Hit >= 0.93 * r.Played) Good(a, "none_away", "Hardly anyone got away", F("You hit {0} of {1} enemies.", r.Hit, r.Played));
         }
 
         static void Height(RunAnalysis a, RunExtras x)
@@ -324,13 +355,17 @@ namespace AimTrainer.Core
                     return scoped ? List("scope_flick", "scope_quick", "flick_long")
                         : small ? List("micro", "peek", "wide_flick") : List("flick_long", "wide_flick", "speed_grid");
                 case "off_axis": return List("flick_vertical", "wide_flick", "switch_wide");
-                case "slow_reaction": return List("reflex", "react_simple", "peek");
+                case "slow_reaction": if (d != null && d.Figure) return List("react_simple", "reflex", "react_peek");
+                    return List("reflex", "react_simple", "peek");
                 case "hesitation": return List("speed_single", "speed_grid", "reflex");
                 case "many_corrections": return List("micro", "micro_tiny", "wide_flick");
                 case "curved_path": return List("wide_flick", "flick_vertical", "flick_long");
                 case "low_accuracy": return scoped ? List("scope_flick", "micro", "micro_tiny") : List("micro", "micro_tiny", "timing_strafe");
                 case "false_start": return List("react_simple", "react_choice", "react_gonogo");
                 case "wrong_target": return List("react_gonogo", "react_choice", "react_simple");
+                case "peek_missed": return List("one_tap", "micro", "range_easy");
+                case "peek_late": return List("react_simple", "speed_single", "reflex");
+                case "one_side": return List("peek", "wide_flick", "react_peek");
                 case "uneven_reaction": return List("react_simple", "reflex", "react_choice");
                 case "crosshair_height": return List("angle_hold", "peek", "range_easy");
                 case "vanished": return d != null && d.Info.Group == "Tactical" && d.Info.Id != "range_easy" ? List("range_easy", "reflex", "speed_single")

@@ -21,7 +21,9 @@ namespace AimTrainer.App
             for (int i = 0; i < count; i++)
             {
                 LiveTarget t = targets[i];
-                D3.Target(t.Shape, t.Yaw, t.Pitch, t.RadiusDeg, t.State != TargetState.Normal ? RoundView.StateColor(t.State, c.Color) : t.Hot ? c.Hot : c.Color, c.Outline, c.OutlineColor);
+                uint color = t.State != TargetState.Normal ? RoundView.StateColor(t.State, c.Color) : t.Hot ? c.Hot : c.Color;
+                if (t.Body) D3.Body(t.Yaw, t.Pitch, t.RadiusDeg, color, c.Outline, c.OutlineColor);
+                D3.Target(t.Shape, t.Yaw, t.Pitch, t.RadiusDeg, color, c.Outline, c.OutlineColor);
             }
             for (int i = 0; i < coverCount; i++) D3.Occluder(covers[i].YawLeft, covers[i].YawRight, covers[i].PitchBottom, covers[i].PitchTop, Theme.Cover);
             End3D();
@@ -76,7 +78,6 @@ namespace AimTrainer.App
         readonly Action<RunRecord> onDone;
         readonly Action onQuit;
         RunSession run;
-        TryEnd lastTry;
         State state;
         long countFrom;
         int lastTick;
@@ -180,10 +181,8 @@ namespace AimTrainer.App
                 // The clock is read first: a report that comes in meanwhile must never be older than the run's time.
                 long now = a.Input.Now;
                 InputEvent e;
-                int done = run.Run.RoundsDone;
                 while (a.Input.TryRead(out e)) run.Process(ref e);
                 run.Advance(now);
-                if (run.Run.RoundsDone != done) lastTry = run.Run.LastMs > 0 ? TryEnd.Hit : run.MissNow ? TryEnd.TooSoon : TryEnd.Missed;
                 if (run.HitNow) { a.Play(SoundId.Hit); run.HitNow = false; }
                 if (run.MissNow) { a.Play(SoundId.Miss); run.MissNow = false; }
                 double dt = Clock.Seconds(now - lastFrame);
@@ -267,8 +266,9 @@ namespace AimTrainer.App
             n = Append(run.Run.Info.ScoreRule == ScoreRule.Count ? RoundView.Hits(score) : (int)Math.Round(score), 1, 0);
             a.D2.Text(digits, n, cx + 16, 18, Theme.Lead, Theme.Accent, TextAlign.Left, FontWeight.Semibold);
             if (run.Run.Info.ScoreRule != ScoreRule.Reaction || run.Run.RoundsDone == 0) return;
-            // Stays until the next click: anything else that changes on the screen could be taken for the signal.
-            if (lastTry != TryEnd.Hit) { u.Text(lastTry == TryEnd.TooSoon ? "Too soon" : "Too late", cx, u.H * 0.68f, Theme.Title, Theme.Over, true, 0.5f); return; }
+            // Stays until the next round is over: anything else that changes on the screen could be taken for the signal.
+            TryEnd last = run.Run.LastEnd;
+            if (last != TryEnd.Hit) { u.Text(last == TryEnd.TooSoon ? "Too soon" : last == TryEnd.Missed ? "Missed" : "Too late", cx, u.H * 0.68f, Theme.Title, Theme.Over, true, 0.5f); return; }
             n = Append((int)Math.Round(run.Run.LastMs), 1, 0);
             digits[n++] = ' '; digits[n++] = 'm'; digits[n++] = 's';
             a.D2.Text(digits, n, cx, u.H * 0.68f, Theme.Title, Theme.Text, TextAlign.Center, FontWeight.Semibold);
@@ -320,7 +320,7 @@ namespace AimTrainer.App
             const float w = 560, pad = 36;
             bool byCount = info.Rounds > 0;
             float blurb = u.ParaH(info.Blurb, w - 2 * pad, Theme.Body);
-            float h = 398 + blurb + (optic != null ? 58 : 0) - (byCount ? 48 : 0);
+            float h = 398 + blurb + (optic != null ? 58 : 0) - (info.CanAdapt ? 0 : 48);
             float x = (u.W - w) / 2, y = (u.H - h) / 2, r = x + w - pad;
             u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
             x += pad;
@@ -338,7 +338,9 @@ namespace AimTrainer.App
                 int li = spec.Seconds <= 30 ? 0 : spec.Seconds <= 60 ? 1 : 2;
                 int ln = u.Segments(new string[] { "30 s", "60 s", "2 min" }, li, r - 220, ry - 16, 220, Theme.Low);
                 if (ln != li) { spec.Seconds = ln == 0 ? 30 : ln == 1 ? 60 : 120; a.RunSeconds = spec.Seconds; changed = true; }
-
+            }
+            if (info.CanAdapt)
+            {
                 ry += 48;
                 u.TextMid("Adaptive", x, ry, Theme.Body, Theme.Text);
                 u.TextMid("gets harder or easier as you play", x + 76, ry, Theme.Small, Theme.Faint);

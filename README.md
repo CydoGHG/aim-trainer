@@ -9,7 +9,7 @@
 
 | | |
 |---|---|
-| **34 drills** in nine groups | flicking, micro adjusting, switching, tracking, speed, click timing, scoped aim, reaction, tactical |
+| **35 drills** in nine groups | flicking, micro adjusting, switching, tracking, speed, click timing, scoped aim, reaction, tactical |
 | **Sensitivity finder** | about five minutes, blind, and it tells you why |
 | **Every flick measured** | too far, too short, off to the side, late or shaky, with a slow-motion replay |
 | **Six games** | Valorant, CS2, Apex Legends, Overwatch 2, Fortnite, Rainbow Six Siege |
@@ -67,6 +67,8 @@ The averages are over the tests that gave an answer.
 | Tactical: corners, angles, duels, one tap | Reaction in milliseconds, every try |
 |---|---|
 | ![Corner clearing: a target behind one of four walls](docs/readme/corners.png) | ![Reaction test with a bar for every try](docs/readme/reaction.png) |
+| **Peek reaction: enemies swing out from behind a wall** | **Time to hit, reaction and heads for every peek** |
+| ![Peek reaction: a figure steps out from behind the left wall](docs/readme/peek-reaction.png) | ![Result of 15 peeks with a bar for each](docs/readme/peek-result.png) |
 | **Head range with 30 heads, three difficulties** | **Scoped aim with your game's scopes** |
 | ![Head range: 23 of 30 heads](docs/readme/range.png) | ![Aiming through a scope](docs/readme/scope.png) |
 

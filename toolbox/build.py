@@ -100,6 +100,24 @@ def version_source(root):
     return out
 
 
+def move_aside(exe):
+    """Windows cannot overwrite a running program, but it can rename it. So nobody has to stop playing for a build."""
+    for old in exe.parent.glob(exe.name + ".old-*"):
+        try:
+            old.unlink()
+        except OSError:
+            pass  # that one is still running
+    try:
+        exe.unlink()
+    except FileNotFoundError:
+        pass
+    except PermissionError:
+        n = 1
+        while exe.with_name("%s.old-%d" % (exe.name, n)).exists():
+            n += 1
+        exe.rename(exe.with_name("%s.old-%d" % (exe.name, n)))
+
+
 def build_app(root=ROOT):
     root = Path(root)
     sources = find_sources(root / "src")
@@ -116,13 +134,12 @@ def build_app(root=ROOT):
         sources.append(version)
     icon = root / "assets" / "icon.ico"
     built = build / "AimTrainer.exe"
+    move_aside(built)
     compile_cs(sources, built, "winexe", build, icon if icon.is_file() else None)
     final = root / "dist" / "AimTrainer.exe"
     final.parent.mkdir(exist_ok=True)
-    try:
-        shutil.copyfile(built, final)
-    except PermissionError:
-        raise BuildError("Cannot replace %s. The aim trainer is probably still running: close it and build again." % final)
+    move_aside(final)
+    shutil.copyfile(built, final)
     print("Built %s (%d KB)" % (final, final.stat().st_size // 1024))
     return 0
 

@@ -147,6 +147,12 @@ static class OnlineTests
         Test("delete without a usable key says so", DeleteWithoutKey);
         Test("a drill the server does not know yet", UnknownDrill);
         Test("names", Names);
+        Test("the drill of the day", DailyRule);
+        Test("daily runs", DailyRuns);
+        Test("daily scores that come too late or too early", DailyClosed);
+        Test("the course of a run is sent", CourseSent);
+        Test("a course is loaded", CourseLoaded);
+        Test("bad courses from the server", CourseUntrusted);
         if (real != null) Test("with the real server code", RealServer);
         Console.WriteLine(passed + " passed, " + failed + " failed");
         return failed == 0 ? 0 : 1;
@@ -815,6 +821,244 @@ static class OnlineTests
         for (int i = 0; i < n.Length; i += 2) Same(n[i + 1], OnlineBoard.CleanName(n[i]), "name " + i / 2);
     }
 
+    static DateTime Day(string s) { return DateTime.ParseExact(s, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal); }
+
+    static RunSummary DailyRun(DateTime at, double score)
+    {
+        RunSummary r = Run(Daily.DrillId(at), score);
+        r.StartedUtc = at;
+        r.AccuracyPct = 100;
+        return r;
+    }
+
+    static void DailyRule()
+    {
+        string file = Path.Combine(Path.GetDirectoryName(typeof(OnlineTests).Assembly.Location), "..\\..\\tests\\online\\daily.json");
+        object[] all = (object[])new JavaScriptSerializer().DeserializeObject(File.ReadAllText(file));
+        Check(all.Length > 5, "values");
+        foreach (Dictionary<string, object> d in all)
+        {
+            DateTime t = Day((string)d["day"]), day;
+            foreach (DateTime at in new DateTime[] { t, t.AddDays(1).AddTicks(-1), t.AddHours(12).ToLocalTime(), DateTime.SpecifyKind(t.AddHours(1), DateTimeKind.Unspecified) })
+            {
+                Same(d["drill"], Daily.DrillId(at), "drill of " + d["day"]);
+                Same(d["seed"], Daily.Seed(at), "seed of " + d["day"]);
+                Same("day-" + d["day"], Daily.BoardId(at), "board");
+            }
+            Check(Daily.TryDay("day-" + d["day"], out day) && day == t && day.Kind == DateTimeKind.Utc, "back");
+        }
+        foreach (string s in new string[] { null, "", "day-", "micro", "day-2026-02-30", "day-2026-1-1", "2026-12-24", "day-2026-12-24 " })
+        { DateTime x; Check(!Daily.TryDay(s, out x), "not a day: " + s); }
+        // Every drill can be played with the seed, ranked, and comes up equally often.
+        HashSet<string> seen = new HashSet<string>();
+        for (int i = 0; i < Daily.DrillIds.Count; i++)
+        {
+            DateTime at = Day("2026-12-24").AddDays(i);
+            string id = Daily.DrillId(at);
+            ScenarioInfo info = Scenarios.Get(id);
+            Check(seen.Add(id) && info != null && !info.IsWarmup && !info.IsScoped && Daily.Seed(at) >= 0 && Daily.Seed(at) != Daily.Seed(at.AddDays(1)), id);
+        }
+        Check(Daily.DrillId(new DateTime(1960, 1, 1)) != null, "before 1970");
+    }
+
+    static void DailyRuns()
+    {
+        DateTime now = DateTime.UtcNow, noon = now.Date.AddHours(12);
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, Folder()))
+        {
+            int seed = Daily.Seed(noon);
+            RunSummary r = DailyRun(noon, 500);
+            b.SubmitDaily(Player("p1"), r, seed + 1, null);
+            b.SubmitDaily(Player("p1"), null, seed, null);
+            r.Ranked = false;
+            b.SubmitDaily(Player("p1"), r, seed, null);
+            r = DailyRun(noon, 500);
+            r.ScenarioId = Daily.DrillId(noon.AddDays(1));
+            b.SubmitDaily(Player("p1"), r, seed, null);
+            Thread.Sleep(200);
+            Same(0, s.Requests.Length, "not this day's run");
+
+            b.SubmitDaily(Player("p1"), DailyRun(noon, 500), seed, new int[] { 0, 500 });
+            Until(delegate { return Scores(s) == 1; }, "score");
+            Same(Daily.BoardId(noon), "day-" + s.Requests[0].Json["day"], "day");
+            Same(Daily.DrillId(noon), s.Requests[0].Json["drill"], "drill");
+            Check(((object[])s.Requests[0].Json["course"]).Length == 2, "course");
+            string board = Daily.BoardId(noon);
+            b.Refresh(board);
+            Until(delegate { return !b.Get(board).Loading; }, "board");
+            Same("/v1/boards/" + board, s.Requests[1].Path, "address");
+            Check(b.Get(board).Error == null, "loaded");
+            b.SubmitDaily(Player("p1"), DailyRun(noon, 600), seed, null);
+            Until(delegate { return s.Requests.Length == 4; }, "a new best loads the day's board again");
+            Same("/v1/boards/" + board, s.Requests[3].Path, "address");
+        }
+        // Offline: the best of the day and the best of the drill wait side by side
+        string d = Folder();
+        int port = FreePort();
+        using (OnlineBoard b = Board("http://127.0.0.1:" + port, d))
+        {
+            foreach (double v in new double[] { 300, 500, 400 })
+            {
+                b.SubmitDaily(Player("p1"), DailyRun(noon, v), Daily.Seed(noon), new int[] { (int)v });
+                b.Submit(Player("p1"), DailyRun(noon, v + 1), new int[] { (int)v + 1 });
+            }
+            b.Rename(Player("p1"));
+        }
+        using (FakeServer s = new FakeServer(port))
+        using (OnlineBoard b = Board("http://127.0.0.1:" + port, d))
+        {
+            Until(delegate { return Scores(s) == 2; }, "scores");
+            List<string> got = new List<string>();
+            foreach (FakeServer.Request q in s.Requests) if (q.Path == "/v1/scores") got.Add(q.Json["score"] + " " + q.Json.ContainsKey("day") + " " + ((object[])q.Json["course"])[0]);
+            got.Sort(StringComparer.Ordinal);
+            Same("500 True 500,501 False 501", string.Join(",", got.ToArray()), "sent");
+        }
+    }
+
+    static void DailyClosed()
+    {
+        DateTime noon = DateTime.UtcNow.Date.AddHours(12);
+        foreach (string code in new string[] { "day_over", "wrong_drill", "unknown_day" })
+            using (FakeServer s = new FakeServer())
+            using (OnlineBoard b = Board(s.Url, Folder()))
+            {
+                s.OnRequest = delegate(FakeServer.Request q, Stream st)
+                {
+                    if (q.Body.Contains("\"day\"")) FakeServer.Send(st, 400, "{\"error\":\"" + code + "\"}", ""); else FakeServer.Ok(q, st);
+                };
+                b.SubmitDaily(Player("p1"), DailyRun(noon, 500), Daily.Seed(noon), null);
+                Until(delegate { return b.LastError != null; }, code);
+                Check(!b.LastError.Contains("_") && !b.LastError.Contains("Trying again"), b.LastError);
+                Thread.Sleep(200);
+                Same(1, Scores(s), "not again");
+                b.Submit(Player("p1"), Run("micro", 5));
+                Until(delegate { return Scores(s) == 2 && b.LastError == null; }, "the others go on");
+            }
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, Folder()))
+        {
+            b.UnknownDrillSeconds = 1;
+            s.OnRequest = delegate(FakeServer.Request q, Stream st)
+            {
+                if (s.Requests.Length < 2) FakeServer.Send(st, 400, "{\"error\":\"day_not_yet\"}", ""); else FakeServer.Ok(q, st);
+            };
+            b.SubmitDaily(Player("p1"), DailyRun(noon, 500), Daily.Seed(noon), null);
+            Until(delegate { return Scores(s) == 2 && b.LastError == null; }, "sent when the day has begun");
+        }
+    }
+
+    static void CourseSent()
+    {
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, Folder()))
+        {
+            int[] mine = { 0, 100, 75, 1000 };
+            b.Submit(Player("p1"), Run("micro", 1000.4), mine);
+            mine[0] = 999;          // the app may use its array again
+            Until(delegate { return Scores(s) == 1; }, "score");
+            Same("{\"drill\":\"micro\",\"score\":1000.4,\"accuracy\":87.5,\"achieved\":1796126400,\"name\":\"Ada\",\"course\":[0,100,75,1000]}", s.Requests[0].Body, "body");
+            int n = 1;
+            foreach (int[] bad in new int[][] { null, new int[0], new int[] { 1 }, new int[] { -1, 1000 }, new int[] { 2000000, 1000 }, new int[122] })
+            {
+                if (bad != null && bad.Length == 122) bad[121] = 1000;
+                b.Submit(Player("p1"), Run("micro", 1000), bad);
+                Until(delegate { return Scores(s) == n + 1; }, "score " + n);
+                Check(!s.Requests[n].Json.ContainsKey("course"), "sent without a course");
+                n++;
+            }
+            // The server does not like it: the score still counts.
+            s.OnRequest = delegate(FakeServer.Request q, Stream st)
+            {
+                if (q.Body.Contains("course")) FakeServer.Send(st, 400, "{\"error\":\"bad_course\"}", ""); else FakeServer.Ok(q, st);
+            };
+            b.Submit(Player("p1"), Run("micro", 1000), new int[] { 900, 1000 });
+            Until(delegate { return Scores(s) == n + 2; }, "again without");
+            Thread.Sleep(150);
+            Check(Scores(s) == n + 2 && b.LastError == null, "done");
+        }
+    }
+
+    static CourseState Load(OnlineBoard b, string board, string id)
+    {
+        b.RefreshCourse(board, id);
+        Until(delegate { return !b.GetCourse(board, id).Loading; }, "course");
+        return b.GetCourse(board, id);
+    }
+
+    static void CourseLoaded()
+    {
+        string friend = new string('a', 32);
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, Folder()))
+        {
+            Check(b.GetCourse("micro", friend).Points == null && !b.GetCourse("micro", null).Loading && b.GetCourse(null, null) != null, "nothing yet");
+            b.Submit(Player("p1"), Run("micro", 100));
+            Until(delegate { return Scores(s) == 1; }, "score");
+            string me = s.Requests[0].Headers["X-Player"];
+            s.OnRequest = delegate(FakeServer.Request q, Stream st)
+            {
+                string[] p = q.Path.Split('/');
+                FakeServer.Send(st, 200, "{\"drill\":\"" + p[3] + "\",\"id\":\"" + p[4] + "\",\"score\":120.5,\"course\":[0,50,120]}", "");
+            };
+            CourseState c = Load(b, "micro", friend);
+            Check(c.Error == null && c.Points.Length == 3 && c.Points[2] == 120 && c.Score == 120.5, "course");
+            FakeServer.Request r = s.Requests[1];
+            Check(r.Path == "/v1/courses/micro/" + friend && !r.Headers.ContainsKey("X-Player") && !r.Headers.ContainsKey("X-Player-Secret"), "request");
+            Check(Load(b, "micro", "p1").Points != null && s.Requests[2].Path.EndsWith(me, StringComparison.Ordinal), "the own row");
+            // a profile that is only on this PC is not told to anybody
+            int n = s.Requests.Length;
+            c = Load(b, "micro", "p2");
+            Check(c.Points == null && c.Error != null && s.Requests.Length == n, "local id");
+            b.RefreshCourse("nope", friend); b.RefreshCourse("micro", "../me"); b.RefreshCourse(null, null);
+            Check(!b.GetCourse("nope", friend).Loading, "nonsense");
+            // what was loaded stays when it fails later
+            s.OnRequest = FakeServer.Fixed(503, "{\"error\":\"unavailable\"}");
+            c = Load(b, "micro", friend);
+            Check(c.Error != null && c.Points != null, "old one stays");
+            s.OnRequest = FakeServer.Fixed(404, "{\"error\":\"no_course\"}");
+            Check(Load(b, "switch", friend).Error.Contains("nothing to race"), "words");
+            for (int i = 0; i < 130; i++) b.RefreshCourse("micro", i.ToString("x32"));
+            Until(delegate { return !b.GetCourse("micro", 129.ToString("x32")).Loading; }, "many");
+            s.OnRequest = delegate { Thread.Sleep(3000); };
+            b.RefreshCourse("micro", friend);
+            b.Enabled = false;
+            Check(!b.GetCourse("micro", friend).Loading, "turned off");
+        }
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, Folder()))
+        {
+            s.OnRequest = FakeServer.Fixed(200, "{\"drill\":\"micro\",\"rank\":null,\"rank_limit\":1000,\"rows\":[{\"id\":\"" + friend
+                + "\",\"name\":\"a\",\"score\":9,\"accuracy\":1,\"achieved\":1,\"course\":true},{\"id\":\"bb\",\"name\":\"a\",\"score\":8,\"accuracy\":1,\"achieved\":1,\"course\":\"yes\"}]}");
+            b.Refresh("micro");
+            Until(delegate { return b.Get("micro").Rows.Count == 2; }, "rows");
+            BoardState t = b.Get("micro");
+            Check(t.HasCourse(t.Rows[0]) && !t.HasCourse(t.Rows[1]) && !t.HasCourse(null), "marks");
+        }
+    }
+
+    static void CourseUntrusted()
+    {
+        string id = new string('a', 32), head = "{\"drill\":\"micro\",\"id\":\"" + id + "\",\"score\":100,\"course\":";
+        StringBuilder many = new StringBuilder("0");
+        for (int i = 0; i < 120; i++) many.Append(",0");
+        string[] bad = { "", "null", "{}", head + "null}", head + "[]}", head + "5}", head + "[\"100\"]}", head + "[1.5,100]}", head + "[-1,100]}", head + "[null,100]}",
+                         head + "[1e9,100]}", head + "[99999999999,100]}", head + "[100,5]}", head + "[" + many + ",100]}", head.Replace("micro", "switch") + "[100]}",
+                         head.Replace(id, new string('b', 32)) + "[100]}", head.Replace("100", "\"x\"") + "[100]}", head.Replace("100", "1e300") + "[100]}" };
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, Folder()))
+        {
+            foreach (string t in bad)
+            {
+                s.OnRequest = FakeServer.Fixed(200, t);
+                CourseState c = Load(b, "micro", id);
+                Check(c.Points == null && c.Error != null, t);
+            }
+            s.OnRequest = FakeServer.Fixed(200, head + "[100]}");
+            Check(Load(b, "micro", id).Points.Length == 1, "a good one");
+        }
+    }
+
     static string ReadShared(string file)
     {
         try
@@ -849,6 +1093,16 @@ static class OnlineTests
             a.Rename(ada);
             Until(delegate { b.Refresh("micro"); Thread.Sleep(50); BoardState t = b.Get("micro"); return t.Rows.Count == 2 && t.Rows[0].Name == "Ada L." && t.MyRank == 2; }, "new name");
 
+            // The daily challenge and the course of a run
+            DateTime now = DateTime.UtcNow;
+            string day = Daily.BoardId(now);
+            a.SubmitDaily(ada, DailyRun(now, 300.4), Daily.Seed(now), new int[] { 0, 100, 75, 300 });
+            Until(delegate { b.Refresh(day); Thread.Sleep(50); return b.Get(day).Rows.Count == 1; }, "daily: " + a.LastError + b.LastError);
+            LeaderboardRow row = b.Get(day).Rows[0];
+            Check(b.Get(day).HasCourse(row) && row.Score == 300.4, "daily row");
+            CourseState run = Load(b, day, row.ProfileId);
+            Check(run.Points != null && run.Points.Length == 4 && run.Points[2] == 75 && run.Score == 300.4, "course: " + run.Error);
+
             // Every name the client lets through is fine for the server, or scores would be lost.
             Random dice = new Random(5);
             for (int i = 0; i < 150; i++)
@@ -862,6 +1116,7 @@ static class OnlineTests
             }
             a.DeleteMine(ada);
             Until(delegate { b.Refresh("micro"); Thread.Sleep(50); return !a.DeletePending && b.Get("micro").Rows.Count == 1; }, "deleted");
+            Check(Load(b, "day-" + day.Substring(4), row.ProfileId).Error != null, "the course is deleted too");
             Check(a.LastError == null && b.LastError == null, "errors: " + a.LastError + b.LastError);
         }
     }

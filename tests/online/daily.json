@@ -1,0 +1,11 @@
+[
+	{"day": "2020-01-01", "drill": "react_choice", "seed": 90755665},
+	{"day": "2026-12-24", "drill": "speed_grid", "seed": 768068102},
+	{"day": "2026-12-25", "drill": "timing_cross", "seed": 978997435},
+	{"day": "2026-12-31", "drill": "range_medium", "seed": 897724116},
+	{"day": "2027-01-01", "drill": "speed_cluster", "seed": 296694207},
+	{"day": "2027-03-28", "drill": "track_smooth", "seed": 668139121},
+	{"day": "2028-02-29", "drill": "speed_grid", "seed": 1903334459},
+	{"day": "2031-07-04", "drill": "wide_flick", "seed": 295023843},
+	{"day": "2099-12-31", "drill": "track_air", "seed": 1724293744}
+]

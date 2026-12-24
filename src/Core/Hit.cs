@@ -35,6 +35,40 @@ namespace AimTrainer.Core
                 cp * Math.Sin(aimYaw * Geo.Rad), Math.Sin(aimPitch * Geo.Rad), cp * Math.Cos(aimYaw * Geo.Rad));
         }
 
+        /// <summary>
+        /// The body below a head of the given radius: an upright board that faces the player, seen at the head's distance. All
+        /// numbers are in half edges of a square head: half width of the shoulders, height of their top and of their outer
+        /// corners, half width of the feet. Draw3D.Body draws exactly this.
+        /// </summary>
+        public const double BodyHalf = 1.9, BodyNeck = 1.1, BodyTop = -0.85, BodyShoulder = -1.65, BodyFootHalf = 1.15;
+        /// <summary>The floor under the figure, as a share of its distance: it stands 8 m away, with the eye 1.7 m above the floor.</summary>
+        const double Floor = 1.7 / 8;
+
+        /// <summary>Height of the feet in half edges of the head, below 0. They are on the floor whatever size the head is.</summary>
+        public static double BodyFoot(double headPitch, double radiusDeg)
+        {
+            double p = headPitch * Geo.Rad;
+            return Math.Min(BodyShoulder - 1, -(Floor * Math.Cos(p) + Math.Sin(p)) / Math.Tan(radiusDeg * Geo.Rad));
+        }
+
+        public static bool OnBody(double headYaw, double headPitch, double radiusDeg, double aimYaw, double aimPitch)
+        {
+            double half = Math.Tan(radiusDeg * Geo.Rad), turn = (aimYaw - headYaw) * Geo.Rad, depth = Math.Cos(turn);
+            if (depth <= 1e-9 || Math.Abs(aimPitch) > 89.9) return false;
+            double far = Math.Cos(headPitch * Geo.Rad);     // to the board, along the floor
+            double x = Math.Abs(far * Math.Tan(turn)) / half, y = (far * Math.Tan(aimPitch * Geo.Rad) / depth - Math.Sin(headPitch * Geo.Rad)) / half;
+            double foot = BodyFoot(headPitch, radiusDeg);
+            if (y > BodyTop || y < foot) return false;
+            return y > BodyShoulder ? x <= BodyNeck + (BodyHalf - BodyNeck) * (BodyTop - y) / (BodyTop - BodyShoulder)
+                : x <= BodyHalf + (BodyFootHalf - BodyHalf) * (BodyShoulder - y) / (BodyShoulder - foot);
+        }
+
+        /// <summary>How far the shoulders reach to each side of the middle, in degrees of yaw. The board is upright, so this is exact.</summary>
+        public static double BodyReach(double headPitch, double radiusDeg)
+        {
+            return Math.Atan(BodyHalf * Math.Tan(radiusDeg * Geo.Rad) / Math.Cos(headPitch * Geo.Rad)) / Geo.Rad;
+        }
+
         /// <summary>True when a wall is in the way of this aim direction.</summary>
         public static bool Covered(List<Occluder> walls, double aimYaw, double aimPitch)
         {

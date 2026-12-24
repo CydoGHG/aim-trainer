@@ -33,6 +33,8 @@ public class SimPlayer
     public double MinReaction = 0.12;
     public double FalseStart, WrongShot;                   // chance per try to click before the signal, per wrong target to shoot it
     public double HeightError;                             // how far too high the crosshair waits beside an edge
+    public double BodyShare;                               // enemies with a body: share aimed at the chest instead of the head
+    public double SlowLeftMs;                              // hesitates this much longer when the target is to the left
     public List<double> Answers = new List<double>();      // reaction test: ms from the first moment it showed to the click
     public List<double[]> Script;                          // optional: every input as {kind, t, yaw, pitch}
 
@@ -50,18 +52,19 @@ public class SimPlayer
         long cx = 0, cy = 0;                                // counts sent
         int plan = -1, seen = -1;
         Occluder[] walls = new Occluder[run.GetOccluders(new Occluder[8])];
-        bool fresh = run.Info.Rounds > 0 || run.Info.Id == "one_tap", holds = run.Info.Id == "angle_hold", presses = run.Info.Id == "react_simple";
+        bool fresh = run.Info.Rounds > 0 || run.Info.Id == "one_tap", holds = run.Info.Id == "angle_hold" || run.Info.IsPeek, presses = run.Info.Id == "react_simple";
         Dictionary<int, bool> fooled = new Dictionary<int, bool>();
         int waiting = -1;
         double press = -1, answer = -1, restAt = -1;
-        double edge = holds ? (walls[0].YawRight < 30 ? walls[0].YawRight + 1 : walls[0].YawLeft - 1) : 0;
+        double edge = holds && walls.Length == 1 ? (walls[0].YawRight < 30 ? walls[0].YawRight + 1 : walls[0].YawLeft - 1) : 0;
         // What is left of the last movement when it was shot on the way: the hand cannot stop dead.
         double kx = 0, ky = 0, k0 = 0, k1 = 1;
         int avoid = -1;
         bool giving = false, moveShot = false, after = false;
         double t0 = 0, t1 = 0, t2 = 0, t3 = 0, shot = 0, early = 0;
         double ax = 0, ay = 0, bx = 0, by = 0, ex = 0, ey = 0;
-        bool started = false, scoped = false;
+        bool started = false, scoped = false, low = false;
+        double slower = 0;
         double scopeAt = -1;
         List<double> ht = new List<double>(), hx = new List<double>(), hy = new List<double>();
         int follow = -1, tail = 0;
@@ -73,14 +76,14 @@ public class SimPlayer
             double t = (k + JitterShare * (dice.NextDouble() - 0.5)) / PollHz;
             run.Advance(t);
             int n = run.GetTargets(live);
-            // A target behind a wall is not there for the player until some part of it shows.
-            if (run.GetOccluders(walls) > 0 && n > 0 && live[0].Id != seen) { if (Shows(live[0], walls)) seen = live[0].Id; else n = 0; }
             if (n > 0 && live[0].State == TargetState.Waiting && live[0].Id != waiting && press < 0)
             {
                 bool all = true;
                 for (int i = 0; i < n; i++) all &= live[i].State == TargetState.Waiting;
                 if (all) { waiting = live[0].Id; if (dice.NextDouble() < FalseStart) press = t + R(0.2, 0.7); }
             }
+            // A target behind a wall is not there for the player until some part of it shows.
+            if (run.GetOccluders(walls) > 0 && n > 0 && live[0].Id != seen) { if (Shows(live[0], walls)) seen = live[0].Id; else n = 0; }
             // Only what may be shot is worth moving to, or what fools the player.
             int keep = 0;
             for (int i = 0; i < n; i++)
@@ -143,6 +146,8 @@ public class SimPlayer
                     at = n > 1 && live[0].Id == avoid ? 1 : 0;
                     for (int i = 0; i < n; i++) if (live[i].Id != avoid && Far(live[i], yaw, pitch) < Far(live[at], yaw, pitch)) at = i;
                     plan = live[at].Id;
+                    low = live[at].Body && BodyShare > 0 && dice.NextDouble() < BodyShare;
+                    slower = live[at].Yaw < yaw ? SlowLeftMs / 1000 : 0;
                     t0 = t + Math.Max(MinReaction, (ReactionMs + ReactionSpread * Normal()) / 1000);
                     started = false;
                     if (run.Info.IsScoped)
@@ -161,6 +166,7 @@ public class SimPlayer
                 if (n > 0 && t >= t0)
                 {
                     LiveTarget g = live[at];
+                    if (low) g.Pitch -= 3 * g.RadiusDeg;
                     double cos = Math.Cos(g.Pitch * Math.PI / 180);
                     if (!started)
                     {
@@ -198,7 +204,7 @@ public class SimPlayer
                         t2 = t1 + more + R(PauseMin, PauseMax) / 1000;
                         t3 = t2 + R(0.09, 0.14) * Slow;
                         if (s.Class == FlickClass.Clean || giving) { t3 = t2; ex = bx; ey = by; }
-                        shot = t3 + R(0.6, 1.4) * DwellMs / 1000;
+                        shot = t3 + slower + R(0.6, 1.4) * DwellMs / 1000;
                         early = s.Class != FlickClass.Clean && dice.NextDouble() < EarlyClick ? t1 : -1;
                     }
                     double j1 = Jerk((t - t0) / (t1 - t0)), j2 = t3 > t2 ? Jerk((t - t2) / (t3 - t2)) : 0;
@@ -257,8 +263,20 @@ public class SimPlayer
     /// <summary>Looks at a grid of points over the target and asks for each whether it is on it and not behind a wall.</summary>
     public static bool Shows(LiveTarget g, Occluder[] walls)
     {
+        // All of it inside one wall: nothing to look for
+        double wide = 2.2 * g.RadiusDeg;
+        foreach (Occluder w in walls)
+            if (g.Yaw - wide > w.YawLeft && g.Yaw + wide < w.YawRight && g.Pitch + wide < w.PitchTop && (g.Body ? -12.1 : g.Pitch - wide) > w.PitchBottom) return false;
         const int n = 40;
-        double size = 1.8 * g.RadiusDeg;
+        double size = (g.Body ? 2 : 1.8) * g.RadiusDeg;
+        if (g.Body)
+            for (int i = -n; i <= n; i++)
+            {
+                double x = g.Yaw + size * i / n, y = g.Pitch - 1.65 * g.RadiusDeg;     // the widest place
+                bool behind = false;
+                foreach (Occluder w in walls) if (x >= w.YawLeft && x <= w.YawRight && y >= w.PitchBottom && y <= w.PitchTop) behind = true;
+                if (!behind && Hit.OnBody(g.Yaw, g.Pitch, g.RadiusDeg, x, y)) return true;
+            }
         for (int i = -n; i <= n; i++)
             for (int j = -n; j <= n; j += 4)
             {

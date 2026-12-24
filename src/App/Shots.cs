@@ -108,7 +108,7 @@ namespace AimTrainer.App
                     Add(Record("track_smooth", 60, "train", now.AddDays(-33 + i * 3), p, 2000 + i, null));
                 }
             }
-            string[] rest = { "react_simple", "range_medium", "angle_hold", "micro", "switch", "track_react", "speed_grid", "timing_strafe", "scope_flick", "peek" };
+            string[] rest = { "react_simple", "range_medium", "angle_hold", "micro", "switch", "track_react", "speed_grid", "timing_strafe", "scope_flick", "peek", "react_peek" };
             for (int i = 0; i < rest.Length; i++)
             {
                 SimPlayer p = new SimPlayer(300 + i);
@@ -268,6 +268,14 @@ namespace AimTrainer.App
             Playing("29_play_leave", "react_gonogo", null, 1, false, TargetState.Leave);
             Playing("29_play_react", "react_simple", null, 0.5, false, TargetState.Go);
             Playing("29_play_react_ms", "react_simple", null, 5, false, delegate(RunSession r) { return r.Run.LastMs > 0 && Has(r, TargetState.Waiting); });
+            Playing("34_peek_wait", "react_peek", null, 0.6, false, TargetState.Waiting);
+            Playing("34_peek_half", "react_peek", null, 1, false, delegate(RunSession r) { double o = Out(r); return o > -0.4 && o < 0.4; });
+            Playing("34_peek_out", "react_peek", null, 1, false, delegate(RunSession r) { return Out(r) > 2.2; });
+            Playing("34_peek_ms", "react_peek", null, 6, false, delegate(RunSession r) { return r.Run.LastMs > 0 && Has(r, TargetState.Waiting); });
+            Playing("34_peek_cube", "react_peek", cubes, 1, false, delegate(RunSession r) { return Out(r) > 2.2; });
+            Count("34_peek_hint", "react_peek");
+            Flows.Drill(a, "react_peek", null);
+            Shot("34_peek_ready");
             Playing("29_play_range", "range_easy", null, 3, false);
             Playing("29_play_hold", "angle_hold", null, 2, false);
             Playing("29_play_corners", "site_clear", null, 3, false);
@@ -307,6 +315,18 @@ namespace AimTrainer.App
             SimPlayer quick = new SimPlayer(54);
             quick.Reaction = 0.18;
             Result("45_result_reaction_best", Record("react_simple", 60, "train", now, quick, 54, null));
+            SimPlayer jumpy = new SimPlayer(56);
+            jumpy.Hasty = 0.2; jumpy.Reaction = 0.25;
+            RunRecord peeking = Record("react_peek", 60, "train", now, jumpy, 56, null);
+            Result("45_result_peek", peeking);
+            SimPlayer below = new SimPlayer(57);
+            below.Low = 3;
+            Result("45_result_peek_low", Record("react_peek", 60, "train", now, below, 57, null));
+            ReplayScreen each = new ReplayScreen(peeking, Analyzer.Analyze(peeking), a.Home);
+            Show("55_replay_peek_enemy", each);
+            each.Seek(0.6);
+            Shot("55_replay_peek_enemy_half");
+            Show("61_progress_peek", new ProgressScreen("react_peek"));
             a.Go(new ResultScreen(Flows.Spec("react_simple", 60, "train", null), Record("react_simple", 60, "other", now, soon, 55, null)));
             Shot("45_result_reaction_hover", null, a.U.X0 + 200, 250);
             a.P.History.RemoveAt(a.P.History.Count - 1);
@@ -456,11 +476,21 @@ namespace AimTrainer.App
             return s.TargetCount > 0 && !s.Targets[0].Hot && Math.Abs(s.Targets[0].Yaw - s.Yaw) + Math.Abs(s.Targets[0].Pitch - s.Pitch) < s.Targets[0].RadiusDeg * 0.6;
         }
 
+        /// <summary>How far the middle of a peeking enemy is out of its wall, in head radii.</summary>
+        static double Out(RunSession s)
+        {
+            if (!Has(s, TargetState.Normal) || s.Targets[0].State != TargetState.Normal) return -99;
+            LiveTarget t = s.Targets[0];
+            return (t.Yaw < 0 ? t.Yaw - s.Covers[0].YawRight : s.Covers[1].YawLeft - t.Yaw) / t.RadiusDeg;
+        }
+
         static void Playing(string name, string id, RunOptions o, double seconds, bool pause, Predicate<RunSession> when)
         {
             PlayScreen p = Start(id, o);
-            while (!p.IsRunning || p.Session.Now < seconds || p.Session.AllHidden || !when(p.Session))
+            int frames = 0;     // a run takes about 7500
+            while (!p.IsRunning || p.Session.Now < seconds || (p.Session.AllHidden && !Has(p.Session, TargetState.Waiting)) || !when(p.Session))
             {
+                if (++frames > 20000) throw new InvalidOperationException("Picture " + name + ": the moment it waits for never came in " + id + ".");
                 if (p.IsRunning) sim.Play(p.Session, 0.008); else sim.Wait(0.05);
                 targets[0].Bind();
                 a.Frame();

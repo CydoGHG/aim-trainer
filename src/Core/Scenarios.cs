@@ -74,7 +74,8 @@ namespace AimTrainer.Core
         double speed;
         int streak;
         public double Last;             // seconds of the last round, 0 when it was lost
-        public int Rounds, Hits, Left, Wrong, Early, Late, BestStreak;
+        public TryEnd End;
+        public int Rounds, Hits, Left, Wrong, Early, Late, Missed, BestStreak;
 
         public Tally(Drill drill) { d = drill; times = new double[drill.Info.Rounds]; }
 
@@ -94,18 +95,27 @@ namespace AimTrainer.Core
             for (; i > 0 && times[i - 1] > seconds; i--) times[i] = times[i - 1];
             times[i] = Last = seconds;
             if (d.SlowAt > 0) speed += Math.Max(0, 1 - seconds / d.SlowAt);
+            End = TryEnd.Hit;
             Round(true);
         }
 
-        /// <summary>A round that ended without a hit.</summary>
-        public void Over(TargetTrack t, bool shot)
+        /// <summary>How a round without a hit ended. shot: by a click. fired: at least one shot at the target missed.</summary>
+        public static TryEnd EndOf(TargetTrack t, bool shot, bool fired)
         {
-            bool leave = t.Kind == TargetState.Leave;
-            if (leave) { if (shot) Wrong++; else Left++; }
-            else if (shot && Scoring.Early(t, t.EndT)) Early++;
-            else Late++;
+            if (t.Kind == TargetState.Leave) return shot ? TryEnd.WrongShot : TryEnd.LeftAlone;
+            return shot && Scoring.Early(t, t.EndT) ? TryEnd.TooSoon : fired ? TryEnd.Missed : TryEnd.TooLate;
+        }
+
+        /// <summary>A round that ended without a hit.</summary>
+        public void Over(TargetTrack t, bool shot, bool fired)
+        {
+            End = EndOf(t, shot, fired);
+            if (End == TryEnd.WrongShot) Wrong++;
+            else if (End == TryEnd.LeftAlone) Left++;
+            else if (End == TryEnd.TooSoon) Early++;
+            else { Late++; if (End == TryEnd.Missed) Missed++; }
             Last = 0;
-            Round(leave && !shot);
+            Round(End == TryEnd.LeftAlone);
         }
 
         public double Median { get { return Hits == 0 ? 0 : (times[(Hits - 1) / 2] + times[Hits / 2]) / 2; } }
@@ -121,13 +131,14 @@ namespace AimTrainer.Core
             }
         }
 
-        public double Score(int misses)
+        /// <summary>live: the run still goes on, so the first hits count although they are too few for a result.</summary>
+        public double Score(int misses, bool live)
         {
             double v;
             switch (d.Info.ScoreRule)
             {
                 case ScoreRule.Count: v = Hits == 0 ? 0 : 100 * Hits + 99.9 * speed / Hits; break;
-                case ScoreRule.Reaction: v = Hits < MinTries ? 0 : 1000 - 1000 * Median - 25 * (Rounds - Hits); break;
+                case ScoreRule.Reaction: v = Hits < (live ? 1 : MinTries) ? 0 : 1000 - 1000 * Median - 25 * (Rounds - Hits); break;
                 // Shooting the wrong kind loses the 50 for leaving it, 25 as a miss and 25 more: guessing never pays.
                 default: v = 50 * Hits + 50 * speed + 50 * Left - 25 * Wrong - 25 * misses; break;
             }
@@ -174,7 +185,8 @@ namespace AimTrainer.Core
         }
 
         /// <summary>
-        /// Drills that end by count ignore seconds, and they are never adaptive, so every run of one is the same test.
+        /// Drills that end by count ignore seconds, and unless ScenarioInfo.CanAdapt they are never adaptive, so every run of
+        /// one is the same test.
         /// options may be null. A scoped drill without an optic gets the game's first one. The record's ScopeSensRatio is
         /// set for the game's default setting; overwrite it when the player has their own.
         /// </summary>
@@ -206,7 +218,9 @@ namespace AimTrainer.Core
         const double FarLife = 1.1;             // the furthest targets stay this much longer, the nearest as much shorter
         const double PeekMargin = 0.3;          // degrees behind the edge, so that no outline shows
         const double MaxPeek = 1.75;            // the walls hide nothing bigger
+        const double ShoulderLife = 0.65;       // a shoulder peek is this much shorter than a full one
         const double UpStep = 0.05;             // four ups per down hold 80 % success
+        const double EasyEnd = 0.2;             // difficulty never goes below this
 
         sealed class Slot
         {
@@ -241,7 +255,8 @@ namespace AimTrainer.Core
         int peekEdge = -1;
         int holdSide, corner = -1;
         readonly Tally tally;                   // null in drills that end by time
-        readonly int[] mix;                     // per round: which size and life
+        readonly int[] mix;                     // per round: which size and life, or which side and kind of peek
+        readonly bool swap;                     // peeks: swaps the sides of the mix
         readonly bool[] leave;                  // per round: show the kind to leave alone
         bool over;
 
@@ -267,26 +282,28 @@ namespace AimTrainer.Core
             sizeScale = Limit(style.SizeScale);
             speedScale = Limit(style.SpeedScale);
             int rounds = drill.Info.Rounds;
+            adaptive = o.Adaptive && drill.Info.CanAdapt;
+            double slowest = speedScale * (adaptive ? Math.Pow(EasyEnd, 0.4) : 1);
             if (rounds > 0)
             {
                 tally = new Tally(drill);
-                double longest = drill.GapMax + drill.SignalMax + (FarLife * drill.Life + drill.Duel + 2 * Mover.PeekSlide) / speedScale;
+                double longest = drill.GapMax + drill.SignalMax + (FarLife * drill.Life + drill.Duel + 2 * Mover.PeekSlide) / slowest;
                 seconds = Math.Ceiling(rounds * longest) + 1;
             }
             duration = Quant(seconds);
-            if (drill.LifeMin > 0)
+            if (drill.LifeMin > 0 || drill.Figure)
             {
                 mix = new int[rounds];
                 for (int i = 0; i < rounds; i++) mix[i] = i;
                 for (int i = rounds - 1; i > 0; i--) { int k = rng.Int(i + 1), x = mix[i]; mix[i] = mix[k]; mix[k] = x; }
             }
+            if (drill.Figure) swap = rng.Next() < 0.5;
             if (drill.Leaves > 0)
             {
                 leave = new bool[rounds];
                 for (int i = 0; i < drill.Leaves; i++) leave[i] = true;
                 for (int i = rounds - 1; i > 0; i--) { int k = rng.Int(i + 1); bool x = leave[i]; leave[i] = leave[k]; leave[k] = x; }
             }
-            adaptive = o.Adaptive && drill != Drills.Mix && rounds == 0;
             if (adaptive) difficulty = Clamp(o.StartDifficulty);
 
             rec.ScenarioId = drill.Info.Id;
@@ -332,7 +349,7 @@ namespace AimTrainer.Core
             else
             {
                 count = rounds > 0 ? rounds * Math.Max(1, drill.Choices) + 4 : (int)Math.Min(20000, 10 * seconds) + 8;
-                points = drill.Moves ? 320 : 1;
+                points = drill.Figure ? (int)(FarLife * drill.Life / slowest / Scoring.Step) + 8 : drill.Moves ? 320 : 1;
             }
             pool = new TargetTrack[count];
             for (int i = 0; i < count; i++) pool[i] = NewTrack(points);
@@ -346,7 +363,7 @@ namespace AimTrainer.Core
         /// <summary>All stored times are whole 0.1 microseconds, so saving a run and loading it changes nothing.</summary>
         static double Quant(double t) { return Math.Round(t * 1e7) / 1e7; }
         static double Limit(double v) { return double.IsNaN(v) ? 1 : Math.Max(0.4, Math.Min(2.5, v)); }
-        static double Clamp(double v) { return double.IsNaN(v) ? 1 : Math.Max(0.2, Math.Min(10, v)); }
+        static double Clamp(double v) { return double.IsNaN(v) ? 1 : Math.Max(EasyEnd, Math.Min(10, v)); }
 
         static TargetTrack NewTrack(int points)
         {
@@ -366,6 +383,19 @@ namespace AimTrainer.Core
         void BuildWalls()
         {
             if (main.Walls == 1) holdSide = rng.Next() < 0.5 ? -1 : 1;
+            if (main.Figure)
+            {
+                // A wide gap between two walls: both edges are equally far from the middle, where the crosshair waits.
+                for (int side = -1; side <= 1; side += 2)
+                {
+                    double edge = side * rng.Range(5.6, 6.4), end = edge + side * rng.Range(14, 17);
+                    Occluder g = new Occluder();
+                    g.YawLeft = (float)Math.Min(edge, end); g.YawRight = (float)Math.Max(edge, end);
+                    g.PitchBottom = -25; g.PitchTop = 8;
+                    rec.Occluders.Add(g);
+                }
+                return;
+            }
             for (int i = 1 - main.Walls; i < main.Walls; i += 2)
             {
                 double middle = i * 13 + rng.Range(-3, 3), half = rng.Range(3.8, 4.5);
@@ -396,6 +426,29 @@ namespace AimTrainer.Core
             if (holdSide != 0 && rng.Next() < 0.5) { way = side * (gap + rng.Range(5, 8)); slide = 2 * Mover.PeekSlide; }     // a wide swing
         }
 
+        /// <summary>
+        /// The next peek of the mix. total: seconds until it is back where it started. shows: seconds until the first part is
+        /// past the edge. The shoulders reach further than any head, and at a steady speed, so that moment is exact.
+        /// </summary>
+        void PickSwing(double radius, out double yaw, out double pitch, out double way, out double slide, out double total, out double shows)
+        {
+            int k = mix[tally.Rounds], kind = k < 6 ? 0 : k < 12 ? 1 : 2;
+            int side = (k % 2 == 0) == swap ? 1 : -1;               // the way it steps: right from the left wall
+            double edge = side > 0 ? rec.Occluders[0].YawRight : rec.Occluders[1].YawLeft;
+            double other = side > 0 ? rec.Occluders[1].YawLeft : rec.Occluders[0].YawRight;
+            pitch = rng.Range(-cur.Pitch, cur.Pitch);
+            double reach = Hit.BodyReach(pitch, radius), gap = reach + PeekMargin, far = rng.Range(4.5, 7);
+            total = cur.Life;
+            way = 2 * gap;
+            double speed = 17;
+            if (kind == 1) { way = Math.Max(way, Math.Min(gap + far, Math.Abs(other - edge) + PeekMargin)); speed = 22; }
+            if (kind == 2) { way = gap + 0.3 * reach; speed = 7; total = ShoulderLife * cur.Life; }
+            yaw = edge - side * gap;
+            slide = Math.Min(way / speed, 0.45 * total);
+            shows = PeekMargin / way * slide;
+            way *= side;
+        }
+
         TargetTrack Place(double t, double yaw, double pitch, double radius)
         {
             TargetTrack n;
@@ -416,12 +469,13 @@ namespace AimTrainer.Core
         void Spawn(Slot s, double t)
         {
             double yaw = 0, pitch = 0, radius = cur.Radius * SizeNow;
-            double way = 0, slide = 0, far = 0.5;
+            double way = 0, slide = 0, far = 0.5, total = 0, shows = 0;
             if (cur.RadiusFar > 0) { far = Part(mix[tally.Rounds] * 7 % mix.Length); radius /= 1 - far + far * cur.Radius / cur.RadiusFar; }
             if (cur.Layout == Layout.Peek)
             {
                 radius = Math.Min(radius, MaxPeek);
-                PickPeek(radius, out yaw, out pitch, out way, out slide);
+                if (cur.Figure) PickSwing(radius, out yaw, out pitch, out way, out slide, out total, out shows);
+                else PickPeek(radius, out yaw, out pitch, out way, out slide);
             }
             else if (cur.Layout == Layout.Here) { yaw = aimYaw; pitch = aimPitch; }
             else if (cur.Layout == Layout.Level) PickLevel(radius, out yaw, out pitch);
@@ -430,7 +484,7 @@ namespace AimTrainer.Core
             else if (cur.Motion != Motion.Cross && cur.Motion != Motion.Arc) PickSpot(t, radius, out yaw, out pitch);
             s.Speed = SpeedNow;
             double life = cur.Life;
-            if (mix != null) life = cur.LifeMin * Math.Pow(cur.Life / cur.LifeMin, Part(mix[tally.Rounds])) * (1 + (FarLife - 1) * (2 * far - 1));
+            if (cur.LifeMin > 0) life = cur.LifeMin * Math.Pow(cur.Life / cur.LifeMin, Part(mix[tally.Rounds])) * (1 + (FarLife - 1) * (2 * far - 1));
             if (cur.Moves)
             {
                 s.M.Start(cur, rng.Int(int.MaxValue), yaw, pitch);
@@ -442,6 +496,18 @@ namespace AimTrainer.Core
             s.T = Place(t, yaw, pitch, radius);
             if (way != 0) s.T.VisibleT = Quant(t + PeekMargin / Math.Abs(way) * slide / s.Speed);
             if (cur.SignalMax > 0) { s.T.Kind = TargetState.Go; s.T.GoT = Quant(t + rng.Range(cur.SignalMin, cur.SignalMax)); }
+            if (cur.Figure)
+            {
+                // Nothing moves during the wait, so the path starts with the first step.
+                double go = s.T.GoT;
+                s.Speed *= rng.Range(0.88, 1.12);
+                s.M.StepOut(way, slide, total);
+                s.T.Points[0] = new TargetPoint(go, (float)yaw, (float)pitch);
+                s.T.Body = true;
+                s.T.Kind = TargetState.Normal;
+                s.T.VisibleT = s.T.GoT = Quant(go + shows / s.Speed);
+                life = total - 2 * shows;       // out of sight again
+            }
             if (leave != null)
             {
                 s.T.Kind = leave[tally.Rounds] ? TargetState.Leave : TargetState.Go;
@@ -559,7 +625,7 @@ namespace AimTrainer.Core
         {
             TargetTrack k = s.T;
             Remove(s, t, false);
-            if (tally != null) tally.Over(k, shot);
+            if (tally != null) tally.Over(k, shot, missesHere > 0);
             Next(s, t);
         }
 
@@ -577,7 +643,7 @@ namespace AimTrainer.Core
             while (p[p.Count - 1].T < t)
             {
                 s.M.Step(Scoring.Step * s.Speed);
-                p.Add(new TargetPoint(Quant(s.T.SpawnT + p.Count * Scoring.Step), (float)s.M.X, (float)s.M.Y));
+                p.Add(new TargetPoint(Quant(p[0].T + p.Count * Scoring.Step), (float)s.M.X, (float)s.M.Y));
             }
         }
 
@@ -695,9 +761,10 @@ namespace AimTrainer.Core
         public ScenarioInfo Info { get { return main.Info; } }
         public double Duration { get { return duration; } }
         public int RoundsDone { get { return tally == null ? 0 : tally.Rounds; } }
+        public TryEnd LastEnd { get { return tally == null ? TryEnd.Hit : tally.End; } }
         public double LastMs { get { return tally == null ? 0 : 1000 * tally.Last; } }
         public bool Finished { get { return finished || over || now >= duration; } }
-        public double LiveScore { get { return tally != null ? tally.Score(misses) : Scoring.Score(kills, misses, hotSteps); } }
+        public double LiveScore { get { return tally != null ? tally.Score(misses, !Finished) : Scoring.Score(kills, misses, hotSteps); } }
         public double Difficulty { get { return difficulty; } }
 
         public int GetTargets(LiveTarget[] buffer)
@@ -729,6 +796,7 @@ namespace AimTrainer.Core
             v.Id = t.Id;
             v.RadiusDeg = t.RadiusDeg;
             v.Shape = t.Shape;
+            v.Body = t.Body;
             v.State = t.StateAt(now);
             v.Hot = false;
         }
@@ -773,7 +841,7 @@ namespace AimTrainer.Core
             MoveTo(t);
             if (track != null || over) return false;    // tracking needs no clicks
             Slot best = null;
-            bool bestIn = false;
+            bool bestIn = false, onHead = false;
             double bestDist = double.MaxValue;
             for (int i = 0; i < slotCount; i++)
             {
@@ -782,9 +850,10 @@ namespace AimTrainer.Core
                 float ky, kp;
                 k.PositionAt(t, out ky, out kp);
                 double d = Geo.Dist(yaw, pitch, ky, kp);
-                bool inside = Hit.Contains(k.Shape, ky, kp, k.RadiusDeg, yaw, pitch);
+                bool head = Hit.Contains(k.Shape, ky, kp, k.RadiusDeg, yaw, pitch);
+                bool inside = head || (k.Body && Hit.OnBody(ky, kp, k.RadiusDeg, yaw, pitch));
                 if (best != null && (bestIn == inside ? d >= bestDist : bestIn)) continue;
-                best = slots[i]; bestIn = inside; bestDist = d;
+                best = slots[i]; bestIn = inside; bestDist = d; onHead = head && k.Body;
             }
             // In a round with a signal, a click before it answers nothing, whatever it was aimed at.
             Slot lead = slots[0];
@@ -797,6 +866,7 @@ namespace AimTrainer.Core
             c.T = t; c.Yaw = yaw; c.Pitch = pitch;
             c.TargetId = best != null ? best.T.Id : -1;
             c.Hit = bestIn && armed && right && !Hit.Covered(rec.Occluders, yaw, pitch);
+            c.Head = c.Hit && onHead;
             rec.Clicks.Add(c);
             if (!c.Hit)
             {

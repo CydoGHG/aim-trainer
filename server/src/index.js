@@ -1,6 +1,8 @@
 // Online leaderboard of the aim trainer. See ../README.md.
 // Nothing here logs, and answers never say more than a short error code.
-import { Refuse, checkDrill, checkId, checkName, checkScore, readBody } from "./check.js";
+import { Refuse, checkBoard, checkId, checkName, checkScore, readBody } from "./check.js";
+import { packCourse, unpackCourse } from "./course.js";
+import { DAY, KEEP_DAYS, dailyDrill, dailySeed, dayBoard } from "./daily.js";
 
 const TOP = 100;
 const RANK_LIMIT = 1000; // places are told up to here
@@ -31,11 +33,13 @@ export default {
 async function route(request, env) {
 	const path = new URL(request.url).pathname;
 	const method = request.method;
-	const board = /^\/v1\/boards\/([a-z0-9_]{1,64})$/.exec(path);
-	if (board) {
+	const read = /^\/v1\/(?:(boards)\/([a-z0-9_-]{1,64})|(courses)\/([a-z0-9_-]{1,64})\/([0-9a-f]{32})|(daily))$/.exec(path);
+	if (read) {
 		if (method !== "GET") throw new Refuse(405, "bad_method");
 		await limit(env.READS, request);
-		return getBoard(request, env, board[1]);
+		if (read[1]) return getBoard(request, env, read[2]);
+		if (read[3]) return getCourse(env, read[4], read[5]);
+		return getDaily();
 	}
 	const action = {
 		"POST /v1/scores": submit,
@@ -58,7 +62,7 @@ async function route(request, env) {
 
 async function submit(request, env) {
 	const { id, hash } = await credentials(request);
-	const body = await readBody(request, ["drill", "score", "accuracy", "achieved", "name"]);
+	const body = await readBody(request, ["drill", "score", "accuracy", "achieved", "name"], ["course", "day"]);
 	const now = Math.floor(Date.now() / 1000);
 	const s = checkScore(body, now);
 	const name = checkName(body.name);
@@ -68,7 +72,7 @@ async function submit(request, env) {
 		"SELECT p.hash, p.blocked, p.day, p.changes, s.score FROM players p " +
 			"LEFT JOIN scores s ON s.player = p.id AND s.drill = ?2 WHERE p.id = ?1",
 	)
-		.bind(id, s.drill)
+		.bind(id, s.board)
 		.first();
 
 	const work = [];
@@ -94,15 +98,15 @@ async function submit(request, env) {
 	// Owner and best score are checked again here: two requests can arrive at the same moment.
 	work.push(
 		env.DB.prepare(
-			"INSERT INTO scores (player, drill, score, accuracy, achieved) " +
-				"SELECT id, ?3, ?4, ?5, ?6 FROM players WHERE id = ?1 AND hash = ?2 AND blocked = 0 " +
+			"INSERT INTO scores (player, drill, score, accuracy, achieved, course) " +
+				"SELECT id, ?3, ?4, ?5, ?6, ?7 FROM players WHERE id = ?1 AND hash = ?2 AND blocked = 0 " +
 				"ON CONFLICT (player, drill) DO UPDATE SET score = excluded.score, accuracy = excluded.accuracy, " +
-				"achieved = excluded.achieved WHERE excluded.score > scores.score",
-		).bind(id, hash, s.drill, s.score, s.accuracy, s.achieved),
+				"achieved = excluded.achieved, course = excluded.course WHERE excluded.score > scores.score",
+		).bind(id, hash, s.board, s.score, s.accuracy, s.achieved, s.course && packCourse(s.course)),
 	);
 	const done = await env.DB.batch(work);
 	if (!old && !done[1].meta.changes && !done[3].meta.changes) throw new Refuse(429, "too_many", 3600);
-	cache.delete("board " + s.drill);
+	cache.delete("board " + s.board);
 	return answer(200, { best: true });
 }
 
@@ -119,7 +123,7 @@ async function admitNew(request, env, day) {
 			),
 			find,
 		]);
-		today = done[3].results[0];
+		today = done.at(-1).results[0];
 	}
 	if (today.players >= NEW_PLAYERS_PER_DAY) throw new Refuse(503, "busy");
 	// The admin secret is part of the key, so the database alone is not enough to find an address by trying them all.
@@ -133,7 +137,11 @@ async function admitNew(request, env, day) {
 }
 
 function forgetDaysBefore(env, day) {
-	return ["DELETE FROM networks WHERE day < ?1", "DELETE FROM days WHERE day < ?1"].map((q) => env.DB.prepare(q).bind(day));
+	return [
+		env.DB.prepare("DELETE FROM networks WHERE day < ?1").bind(day),
+		env.DB.prepare("DELETE FROM days WHERE day < ?1").bind(day),
+		env.DB.prepare("DELETE FROM scores WHERE drill >= 'day-' AND drill < ?1").bind(dayBoard(day - KEEP_DAYS)),
+	];
 }
 
 async function rename(request, env) {
@@ -187,18 +195,20 @@ function checkChanges(row, day) {
 
 // ---- boards ----
 
+/** drill is the id of a drill, or a day such as "day-2026-12-24". */
 async function getBoard(request, env, drill) {
-	checkDrill(drill);
+	checkBoard(drill, Date.now() / 1000);
 	const me = request.headers.get("X-Player");
 	if (me !== null) checkId(me);
 	const rows = await cached("board " + drill, BOARD_MS, async () => {
 		const r = await env.DB.prepare(
-			"SELECT s.player AS id, p.name, s.score, s.accuracy, s.achieved FROM scores s JOIN players p ON p.id = s.player " +
+			"SELECT s.player AS id, p.name, s.score, s.accuracy, s.achieved, s.course IS NOT NULL AS course " +
+				"FROM scores s JOIN players p ON p.id = s.player " +
 				"WHERE s.drill = ?1 ORDER BY s.score DESC, s.achieved, s.player LIMIT ?2",
 		)
 			.bind(drill, TOP)
 			.all();
-		return r.results.map((x) => ({ ...x, score: x.score / 10, accuracy: x.accuracy / 10 }));
+		return r.results.map((x) => ({ ...x, score: x.score / 10, accuracy: x.accuracy / 10, course: x.course === 1 }));
 	});
 	let rank = null;
 	if (me !== null) {
@@ -207,6 +217,20 @@ async function getBoard(request, env, drill) {
 		else if (rows.length >= TOP) rank = await findRank(env, drill, me);
 	}
 	return answer(200, { drill, rows, rank, rank_limit: RANK_LIMIT });
+}
+
+/** The score at each second of one entry. */
+async function getCourse(env, board, id) {
+	checkBoard(board, Date.now() / 1000);
+	const s = await env.DB.prepare("SELECT score, course FROM scores WHERE player = ?1 AND drill = ?2").bind(id, board).first();
+	if (!s || s.course === null) throw new Refuse(404, "no_course");
+	return answer(200, { drill: board, id, score: s.score / 10, course: unpackCourse(s.course) });
+}
+
+/** What the app works out by itself. Here to compare. */
+function getDaily() {
+	const n = Math.floor(Date.now() / 1000 / DAY);
+	return answer(200, { board: dayBoard(n), drill: dailyDrill(n), seed: dailySeed(n) });
 }
 
 /**
@@ -234,7 +258,7 @@ function isAhead(a, b) {
 	return a.achieved !== b.achieved ? a.achieved < b.achieved : a.player < b.player;
 }
 
-/** At most two entries per known drill, so it stays small. */
+/** At most two entries per known drill and day, so it stays small. */
 async function cached(key, ms, load) {
 	const now = Date.now();
 	const hit = cache.get(key);

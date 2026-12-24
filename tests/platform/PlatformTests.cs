@@ -47,6 +47,7 @@ static class PlatformTests
             {
                 Run("direction", delegate { DirectionSigns(d3); });
                 Run("shapes", delegate { Shapes(d3); });
+                Run("bodies", delegate { Bodies(d3); });
                 Run("outline", delegate { Outlines(d3); });
                 Run("occluder", delegate { Occluders(d3); });
                 Run("2D shapes", delegate { Flat(d2); });
@@ -434,6 +435,63 @@ static class PlatformTests
                 }
         Check("Core's hit test agrees with the reference", coreRays > 100000 && coreHits > 10000 && coreWrong == 0,
             F("{0} rays, {1} hits, {2} different", coreRays, coreHits, coreWrong));
+    }
+
+    /// <summary>
+    /// Reference for the body: where the ray meets the upright board through the head's centre, in half edges of a square head,
+    /// and whether that point is on the inner side of every edge of the outline.
+    /// </summary>
+    static bool HitsBody(double yaw, double pitch, double radius, double[] ray)
+    {
+        double cp = Math.Cos(pitch * Deg), nx = Math.Sin(yaw * Deg), nz = -Math.Cos(yaw * Deg);
+        double facing = ray[0] * nx + ray[2] * nz;
+        if (facing <= 0) return false;
+        double k = cp / facing, h = Math.Tan(radius * Deg);
+        double x = ((ray[0] * k - cp * nx) * -nz + (ray[2] * k - cp * nz) * nx) / h, y = (ray[1] * k - Math.Sin(pitch * Deg)) / h;
+        double foot = -(1.7 / 8 * cp + Math.Sin(pitch * Deg)) / h;       // on the floor, 8 m away
+        double[] c = { 1.1, -0.85, -1.1, -0.85, -1.9, -1.65, -1.15, foot, 1.15, foot, 1.9, -1.65 };
+        for (int i = 0; i < 6; i++)
+        {
+            int j = (i + 1) % 6;
+            if ((c[2 * j] - c[2 * i]) * (y - c[2 * i + 1]) - (c[2 * j + 1] - c[2 * i + 1]) * (x - c[2 * i]) < 0) return false;
+        }
+        return true;
+    }
+
+    static void Bodies(Draw3D d)
+    {
+        const int W = 1280, H = 720;
+        // fov, camera yaw, camera pitch, head yaw, head pitch, head radius
+        double[][] cases =
+        {
+            new double[] { 70, 0, 0, 0, 0, 1.5 },
+            new double[] { 70, 0, 0, 30, 0.4, 0.7 },
+            new double[] { 70, 360, -20, 340, 3, 1.8 },
+            new double[] { 60, 95, 10, 80, 25, 1.4 },
+            new double[] { 8, -6, -1, -7, 0.3, 0.3 },
+        };
+        int rays = 0, hits = 0, wrong = 0;
+        using (OffscreenTarget t = new OffscreenTarget(W, H))
+            foreach (double[] c in cases)
+            {
+                t.Bind();
+                Gl.Clear(White);
+                d.Begin(W, H, (float)c[0], (float)c[1], (float)c[2]);
+                d.Body((float)c[3], (float)c[4], (float)c[5], Black, false, 0);
+                d.End();
+                CompareWithHitTest(F("body, fov {0}, camera {1}/{2}, head at {3}/{4}, radius {5}", c[0], c[1], c[2], c[3], c[4], c[5]), t.ReadPixels(), new View(W, H, c[0], c[1], c[2]),
+                    delegate(double[] ray) { return HitsBody(c[3], c[4], c[5], ray); });
+                Random rng = new Random(1);
+                for (int i = 0; i < 20000; i++)
+                {
+                    double yaw = c[3] + (rng.NextDouble() - 0.5) * 5 * c[5], pitch = c[4] + c[5] - (c[4] + 14) * rng.NextDouble(), cp = Math.Cos(pitch * Deg);
+                    bool a = HitsBody(c[3], c[4], c[5], new double[] { cp * Math.Sin(yaw * Deg), Math.Sin(pitch * Deg), -cp * Math.Cos(yaw * Deg) });
+                    rays++;
+                    if (a) hits++;
+                    if (a != Hit.OnBody(c[3], c[4], c[5], yaw, pitch)) wrong++;
+                }
+            }
+        Check("Core's body hit test agrees with the reference", hits > 10000 && wrong == 0, F("{0} rays, {1} hits, {2} different", rays, hits, wrong));
     }
 
     static int coreRays, coreHits, coreWrong;

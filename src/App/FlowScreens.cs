@@ -24,7 +24,7 @@ namespace AimTrainer.App
             {
                 o = new RunOptions();
                 o.Style = a.P.Style;
-                o.Adaptive = a.Adaptive && Scenarios.Get(id).Rounds == 0;
+                o.Adaptive = a.Adaptive && Scenarios.Get(id).CanAdapt;
                 if (o.Adaptive) o.StartDifficulty = a.StartDifficulty(id);
             }
             if (Scenarios.Get(id).IsScoped && a.LastOptic != null && Optics.Get(a.P.Game, a.LastOptic) != null) o.OpticId = a.LastOptic;
@@ -297,7 +297,7 @@ namespace AimTrainer.App
             u.Text(vs, x, 150, Theme.Body, best ? Theme.Accent : Theme.Muted);
             string[] names, vals;
             Numbers(an, info, out names, out vals);
-            float cw = 176, sx = right - cw * names.Length;
+            float cw = names.Length > 5 ? 146 : 176, sx = right - cw * names.Length;
             for (int i = 0; i < names.Length; i++)
             {
                 u.Text(vals[i], sx + i * cw, 104, Theme.Title, Theme.Text, true);
@@ -306,8 +306,8 @@ namespace AimTrainer.App
             float y = 200;
             if (an.Rounds != null)
             {
-                bool height = info.Id == "angle_hold" && an.PlacementCount > 0;
-                RoundView.Chart(u, tries, an.Rounds.MedianMs, x, y, Ui.ContentW - (height ? 320 : 0), 84);
+                bool height = (info.Id == "angle_hold" || info.IsPeek) && an.PlacementCount > 0;
+                RoundView.Chart(u, tries, an.Rounds, x, y, Ui.ContentW - (height ? 320 : 0), 84);
                 if (height) RoundView.Height(u, an, record.Targets[0].RadiusDeg, right - 290, y - 4, 290, 112);
                 y += 140;
             }
@@ -356,7 +356,7 @@ namespace AimTrainer.App
             if (u.ButtonAuto("Play again", bx, by, Theme.Mid, Kind.Normal, out w) || u.In.Space) { Flows.Again(a, spec); return; }
             bx += w + 10;
             w = -10;
-            if ((info.IsTracking || an.Flicks.Count > 0) && u.ButtonAuto(info.IsTracking ? "Watch the replay" : "Look at every flick", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new ReplayScreen(record, an, delegate { a.Go(this); })); return; }
+            if (ReplayScreen.Has(record, an) && u.ButtonAuto(info.IsTracking ? "Watch the replay" : info.IsPeek ? "Look at every peek" : "Look at every flick", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new ReplayScreen(record, an, delegate { a.Go(this); })); return; }
             bx += w + 10;
             if (u.ButtonAuto("Progress", bx, by, Theme.Mid, Kind.Quiet, out w)) { a.Go(new ProgressScreen(info.Id)); return; }
             bx += w + 10;

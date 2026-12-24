@@ -10,12 +10,15 @@ CREATE TABLE players (
 ) WITHOUT ROWID;
 
 -- One row per player and drill: the best score. score and accuracy are in tenths, achieved in seconds since 1970.
+-- For the daily challenge drill is the day, such as day-2026-12-24; these rows are deleted after 30 days.
+-- course = the score at each second in the form of src/course.js, or NULL.
 CREATE TABLE scores (
 	player TEXT NOT NULL,
 	drill TEXT NOT NULL,
 	score INTEGER NOT NULL,
 	accuracy INTEGER NOT NULL,
 	achieved INTEGER NOT NULL,
+	course TEXT,
 	PRIMARY KEY (player, drill)
 ) WITHOUT ROWID;
 

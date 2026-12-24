@@ -345,6 +345,40 @@ void main() {
             for (int i = 0; i < 4; i++) Put(v + i, p[i], color);
         }
 
+        /// <summary>The body under a head with this centre and radius, exactly the shape of Hit.OnBody. Draw it before the head.</summary>
+        public void Body(float yawDeg, float pitchDeg, float radiusDeg, uint color, bool outline, uint outlineColor)
+        {
+            double r = Math.Min(radiusDeg * Deg, MaxRadius);
+            if (!(r > 0)) return;
+            V3 d = Direction(yawDeg, pitchDeg), level = RightOf(yawDeg);
+            double h = Math.Tan(r);
+            double* half = stackalloc double[3];
+            double* at = stackalloc double[3];
+            half[0] = Hit.BodyNeck * h; half[1] = Hit.BodyHalf * h; half[2] = Hit.BodyFootHalf * h;
+            at[0] = Hit.BodyTop * h; at[1] = Hit.BodyShoulder * h; at[2] = Hit.BodyFoot(pitchDeg, radiusDeg) * h;
+            if (outline)
+            {
+                V3* p = stackalloc V3[6];
+                for (int i = 0; i < 6; i++) p[i] = View(d + level * (i % 2 == 0 ? -half[i / 2] : half[i / 2]) + new V3(0, at[i / 2], 0));
+                Outline(p, 6, outlineColor);
+            }
+            // Lit like a pillar: upright strips that get darker towards the sides. A little darker than the head as a whole.
+            const int strips = 24;
+            for (int row = 0; row < 2; row++)
+                for (int i = 0; i < strips; i++)
+                {
+                    double a = Math.Sin(((double)i / strips - 0.5) * Math.PI), b = i == strips - 1 ? 1 : Math.Sin(((i + 1.0) / strips - 0.5) * Math.PI);
+                    double light = 0.5 + 0.44 * Math.Cos(((i + 0.5) / strips - 0.5) * Math.PI);
+                    uint c = Shade(color, 0.85 * (0.44 + 0.58 * light * light));
+                    V3 top = d + new V3(0, at[row], 0), low = d + new V3(0, at[row + 1], 0);
+                    Vertex* v = TargetQuad();
+                    Put(v, View(top + level * (a * half[row])), c);
+                    Put(v + 1, View(top + level * (b * half[row])), c);
+                    Put(v + 2, View(low + level * (b * half[row + 1])), c);
+                    Put(v + 3, View(low + level * (a * half[row + 1])), c);
+                }
+        }
+
         /// <summary>
         /// Band of constant pixel width around the convex outline of the points. Its inner edge uses the shape's own
         /// corners, so no gap can show between them.

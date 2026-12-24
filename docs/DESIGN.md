@@ -109,6 +109,10 @@ friends can also swap short score codes by copy and paste.
 - **What AimLabs sells as Aimlabs+**: coach, adaptive difficulty, sensitivity finder, training programmes with daily
   goals, Valorant-specific training, detailed analysis, and short written lessons. Everything free, no accounts.
   Not copied: members' chat, shop discounts, battle pass tiers, and their pro players' video courses.
+- **Peek reaction** (`react_peek`): enemies with head and body swing out from behind two walls, 15 per run, always the
+  same mix of sides, tight and wide swings and short shoulder peeks. The body is `Hit.OnBody`, drawn by `Draw3D.Body`;
+  it stands on the floor 8 m away. Time runs from the exact moment the shoulders pass the edge (`VisibleT`), never from
+  a frame. A movement that began before, or within 100 ms, is no reaction. It is the only count drill that may adapt.
 - **Installer**: `AimTrainerSetup.exe`, per user, no admin rights, start menu entry, clean uninstall that asks before
   removing training data. Installed copies keep data in `%LOCALAPPDATA%\AimTrainerData`; a copy with a
   `portable.txt` beside the exe keeps it in `data` beside the exe.

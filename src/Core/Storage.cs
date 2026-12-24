@@ -424,7 +424,7 @@ namespace AimTrainer.Core
                     || !Finite(s.MedianPeakSpeed) || !Finite(s.OnTargetPct) || !Finite(s.LagMs) || !Finite(s.ShakeDegS)
                     || !Finite(s.MedianMs) || !Finite(s.BestMs) || !Finite(s.AverageMs) || !Finite(s.SpreadMs)
                     || !Finite(s.PlacementDeg) || !Finite(s.PlacementHeightDeg) || !Finite(s.PlacementUpDeg)
-                    || s.Rounds < 0 || s.Won < 0 || s.FalseStarts < 0 || s.WrongShots < 0 || s.PlacementCount < 0;
+                    || s.Rounds < 0 || s.Won < 0 || s.FalseStarts < 0 || s.WrongShots < 0 || s.Heads < 0 || s.PlacementCount < 0;
             });
             foreach (RunSummary s in p.History)
             {
@@ -644,7 +644,7 @@ namespace AimTrainer.Core
     internal static class RunFile
     {
         public const int MaxFile = 64 * 1024 * 1024;
-        const int Version = 3;      // 2 added walls and VisibleT, 3 rounds and signals
+        const int Version = 4;      // 2 added walls and VisibleT, 3 rounds and signals, 4 bodies and hits on the head
         const int MaxWalls = 64, MaxRounds = 10000;
         const int MaxSamples = 4000000, MaxEvents = 200000, MaxTargets = 100000, MaxPoints = 4000000;
 
@@ -666,7 +666,7 @@ namespace AimTrainer.Core
                 w.Write(r.Scope.Count);
                 foreach (ScopeEvent e in r.Scope) { w.Write(e.T); w.Write(e.On); }
                 w.Write(r.Clicks.Count);
-                foreach (ClickEvent c in r.Clicks) { w.Write(c.T); w.Write(c.Yaw); w.Write(c.Pitch); w.Write(c.Hit); w.Write(c.TargetId); }
+                foreach (ClickEvent c in r.Clicks) { w.Write(c.T); w.Write(c.Yaw); w.Write(c.Pitch); w.Write(c.Hit); w.Write(c.TargetId); w.Write(c.Head); }
 
                 // Differences, one column after the other: that is what makes it small.
                 w.Write(r.Samples.Count);
@@ -681,7 +681,7 @@ namespace AimTrainer.Core
                 foreach (TargetTrack g in r.Targets)
                 {
                     w.Write(g.Id); w.Write(g.SpawnT); w.Write(g.VisibleT); w.Write(g.EndT); w.Write(g.Killed); w.Write(g.RadiusDeg); w.Write((byte)g.Shape);
-                    w.Write(g.GoT); w.Write((byte)g.Kind);
+                    w.Write(g.GoT); w.Write((byte)g.Kind); w.Write(g.Body);
                     w.Write(g.Points.Count);
                     long pt = 0;
                     int py = 0, pp = 0;
@@ -753,6 +753,7 @@ namespace AimTrainer.Core
                     ClickEvent c = new ClickEvent();
                     c.T = Later(d.ReadDouble(), ref last);
                     c.Yaw = Angle(d.ReadSingle()); c.Pitch = Angle(d.ReadSingle()); c.Hit = d.ReadBoolean(); c.TargetId = d.ReadInt32();
+                    if (version >= 4) c.Head = d.ReadBoolean();
                     r.Clicks.Add(c);
                 }
 
@@ -776,6 +777,7 @@ namespace AimTrainer.Core
                     g.RadiusDeg = d.ReadSingle(); g.Shape = (TargetShape)d.ReadByte();
                     g.GoT = version >= 3 ? d.ReadDouble() : g.SpawnT;
                     if (version >= 3) g.Kind = (TargetState)d.ReadByte();
+                    if (version >= 4) g.Body = d.ReadBoolean();
                     Check(g.GoT >= 0 && g.GoT <= 3700 && Enum.IsDefined(typeof(TargetState), g.Kind));
                     Check(g.SpawnT >= 0 && g.SpawnT <= 3600 && g.EndT >= g.SpawnT && g.EndT <= 3601);
                     Check(g.VisibleT >= 0 && g.VisibleT <= 3601);

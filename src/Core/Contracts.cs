@@ -15,6 +15,11 @@ namespace AimTrainer.Core
     /// </summary>
     public enum TargetState { Normal, Waiting, Go, Leave }
     /// <summary>
+    /// How a round ended. TooSoon: a click before the target could be seen or shot, or so soon after that it was a guess.
+    /// Missed: it was shot at, but never hit. TooLate: gone before any shot at it.
+    /// </summary>
+    public enum TryEnd { Hit, LeftAlone, TooSoon, WrongShot, Missed, TooLate }
+    /// <summary>
     /// How a drill is scored. Hits: 100 per hit, 25 off per miss. Tracking: 100 per second on the target. Count: 100 per
     /// target hit plus up to 99.9 for a short average time, so equal hits are told apart; see Scenarios.HitsFromScore. Points: up to 100 per round, half for the hit and half for speed, 25 off per miss. Reaction: 1000 minus
     /// the median in ms, 25 off per failed try.
@@ -38,6 +43,8 @@ namespace AimTrainer.Core
         public bool Hit;
         /// <summary>Target that was hit, or the nearest one on a miss, or -1.</summary>
         public int TargetId;
+        /// <summary>A hit on the head of a target with a body; false for all others.</summary>
+        public bool Head;
     }
 
     public struct TargetPoint
@@ -98,7 +105,9 @@ namespace AimTrainer.Core
     {
         public int Id;
         public double SpawnT;
-        /// <summary>First moment any part can be seen. Later than SpawnT only for targets that start behind a wall.</summary>
+        /// <summary>
+        /// First moment any part can be seen, body included. Later than SpawnT only for targets that start behind a wall.
+        /// </summary>
         public double VisibleT;
         /// <summary>When a waiting target asked to be shot; it may have been gone by then. Otherwise equal to SpawnT.</summary>
         public double GoT;
@@ -111,6 +120,8 @@ namespace AimTrainer.Core
         /// <summary>Ball: angular radius. Cube and Square: angle from the centre to the middle of an edge, seen head-on.</summary>
         public float RadiusDeg;
         public TargetShape Shape;
+        /// <summary>The shape is a head and a body hangs below it, see Hit.OnBody.</summary>
+        public bool Body;
         public List<TargetPoint> Points = new List<TargetPoint>();
 
         /// <summary>Position at time t, linear between points, clamped at both ends.</summary>
@@ -234,6 +245,32 @@ namespace AimTrainer.Core
         /// <summary>Targets that were gone, or in a duel shot first, before the hit.</summary>
         public int TooLate;
         public int BestStreak;
+        /// <summary>Those of TooLate that were shot at.</summary>
+        public int Missed;
+        /// <summary>Targets with a body: hits on the head.</summary>
+        public int Heads;
+        /// <summary>
+        /// Targets with a body: median from the first visible part to the first movement or click that answers it, and how many
+        /// that is taken from. A hand that was already moving gives no value. 0 with fewer than five.
+        /// </summary>
+        public float ReactionMs;
+        public int ReactionCount;
+        /// <summary>Median time to hit by the side they came from. Both 0 unless the difference is clear.</summary>
+        public float LeftMs, RightMs;
+    }
+
+    /// <summary>One round against a target with a body that peeks out from behind a wall.</summary>
+    public class PeekResult
+    {
+        public int TargetId;
+        public TryEnd End;
+        public bool FromLeft;
+        /// <summary>Only for hits.</summary>
+        public bool Head;
+        /// <summary>From the first visible part to the hit, 0 without one.</summary>
+        public float HitMs;
+        /// <summary>From the first visible part to the first movement or click that answers it, 0 = not measured.</summary>
+        public float ReactionMs;
     }
 
     /// <summary>One mistake or strength, in words the player reads.</summary>
@@ -266,6 +303,8 @@ namespace AimTrainer.Core
         public float MedianReactionMs, MedianTotalMs, MedianPeakSpeed, MeanCorrections;
         /// <summary>Null in drills that end by time.</summary>
         public RoundsResult Rounds;
+        /// <summary>One for each round of a peek drill (ScenarioInfo.IsPeek), otherwise empty. Such drills have no Flicks.</summary>
+        public List<PeekResult> Peeks = new List<PeekResult>();
         /// <summary>
         /// Crosshair placement, in drills where all targets are at head height: medians of the distance from the aim to the
         /// middle of the target when it appeared, of its up/down part, and of the same with a sign (positive = too high).
@@ -298,7 +337,7 @@ namespace AimTrainer.Core
         public float MedianReactionMs, MedianTotalMs, MedianPeakSpeed;
         public float OnTargetPct, LagMs, ShakeDegS;
         /// <summary>From RoundsResult; all 0 in drills that end by time.</summary>
-        public int Rounds, Won, FalseStarts, WrongShots;
+        public int Rounds, Won, FalseStarts, WrongShots, Heads;
         public float MedianMs, BestMs, AverageMs, SpreadMs;
         /// <summary>From RunAnalysis; 0 when PlacementCount is 0.</summary>
         public float PlacementDeg, PlacementHeightDeg, PlacementUpDeg;
@@ -422,6 +461,8 @@ namespace AimTrainer.Core
         public bool Hot;
         public TargetShape Shape;
         public TargetState State;
+        /// <summary>The shape is a head and a body hangs below it.</summary>
+        public bool Body;
     }
 
     public class ScenarioInfo
@@ -440,6 +481,10 @@ namespace AimTrainer.Core
         /// <summary>Heading for lists: the skill's name, "Tactical", or "Warm-up".</summary>
         public string Group;
         public ScoreRule ScoreRule;
+        /// <summary>RunOptions.Adaptive works here: all drills that end by time, and those that end by count and allow it.</summary>
+        public bool CanAdapt;
+        /// <summary>Enemies with head and body peek out from behind walls; see RunAnalysis.Peeks.</summary>
+        public bool IsPeek;
         /// <summary>No honest ranked score is higher. Imports and the online leaderboard use it.</summary>
         public double MaxScore;
         public bool IsTracking;
@@ -462,8 +507,12 @@ namespace AimTrainer.Core
         int RoundsDone { get; }
         /// <summary>How long the last finished round took until the hit, in milliseconds. 0 before the first one and when it was lost.</summary>
         double LastMs { get; }
+        /// <summary>How the last finished round ended; only meaningful when RoundsDone is above 0.</summary>
+        TryEnd LastEnd { get; }
         bool Finished { get; }
-        /// <summary>Live score for the corner of the screen.</summary>
+        /// <summary>
+        /// Live score for the corner of the screen. Reaction drills show it from the first hit on, although a finished run needs five of them.
+        /// </summary>
         double LiveScore { get; }
         /// <summary>Fills the buffer and returns how many targets are alive. Allocates nothing.</summary>
         int GetTargets(LiveTarget[] buffer);

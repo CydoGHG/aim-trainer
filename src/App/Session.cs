@@ -86,12 +86,13 @@ namespace AimTrainer.App
             return o == null ? 1 : o.SettingDefault;
         }
 
-        /// <summary>True when a wall is in front of the middle of this target.</summary>
+        /// <summary>True when a wall is in front of the middle of this target; of one with a body, in front of all of it.</summary>
         public bool Hidden(int target)
         {
             LiveTarget t = Targets[target];
+            double wide = t.Body ? Hit.BodyReach(t.Pitch, t.RadiusDeg) : 0;
             for (int i = 0; i < CoverCount; i++)
-                if (t.Yaw > Covers[i].YawLeft && t.Yaw < Covers[i].YawRight && t.Pitch > Covers[i].PitchBottom && t.Pitch < Covers[i].PitchTop) return true;
+                if (t.Yaw - wide > Covers[i].YawLeft && t.Yaw + wide < Covers[i].YawRight && t.Pitch > Covers[i].PitchBottom && t.Pitch < Covers[i].PitchTop) return true;
             return false;
         }
         public bool AllHidden

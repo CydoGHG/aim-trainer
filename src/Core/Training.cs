@@ -86,8 +86,8 @@ namespace AimTrainer.Core
                 Step("micro", 60, 1.2, 1), Step("switch", 60, 1.1, 1), Step("speed_grid", 60, 1, 1))
         });
 
-        static readonly Routine tactical = Warmup("warmup_tactical", "Tactical warm-up", "Five minutes before a Valorant match: wake up, find head height, then first shots and an angle.",
-            Step("warm_flick", 45, 1.4, 0.8), Step("warm_micro", 45, 1.2, 1), Step("react_simple", 0, 1, 1), Step("one_tap", 60, 1.4, 1),
+        static readonly Routine tactical = Warmup("warmup_tactical", "Tactical warm-up", "Five minutes before a Valorant match: wake up, react to peeks, then first shots, head height and an angle.",
+            Step("warm_flick", 45, 1.4, 0.8), Step("warm_micro", 45, 1.2, 1), Step("react_peek", 0, 1.2, 1), Step("one_tap", 45, 1.4, 1),
             Step("range_easy", 0, 1.2, 1), Step("angle_hold", 0, 1, 1), Step("site_clear", 30, 1, 1));
 
         static readonly IList<TrainingProgram> programs = Array.AsReadOnly(new TrainingProgram[]
@@ -106,7 +106,7 @@ namespace AimTrainer.Core
                 Day("Swing and stop", GoalKind.CleanFlicks, "wide_flick", 50, "wide_flick", "peek", "flick_long", "wide_flick"),
                 Day("Jiggle and strafe", GoalKind.Accuracy, "timing_strafe", 75, "timing_strafe", "track_strafe", "timing_strafe", "peek"),
                 Day("Operator", GoalKind.Accuracy, "scope_flick", 75, "scope_flick", "scope_quick", "timing_cross", "scope_flick"),
-                Day("Hold the angle", GoalKind.Won, "angle_hold", 16, "react_simple", "angle_hold", "reflex", "angle_hold"),
+                Day("Hold the angle", GoalKind.Won, "angle_hold", 16, "react_simple", "angle_hold", "react_peek", "angle_hold"),
                 Day("Clear the corners", GoalKind.Accuracy, "site_clear", 80, "site_clear", "switch", "peek", "site_clear"),
                 Day("Shoot first", GoalKind.Won, "duel", 13, "react_choice", "duel", "react_gonogo", "duel"),
                 Day("No overshooting", GoalKind.MaxOvershoot, "wide_flick", 25, "wide_flick", "micro", "wide_flick", "scope_quick"),

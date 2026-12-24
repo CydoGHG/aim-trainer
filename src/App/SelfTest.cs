@@ -265,10 +265,10 @@ namespace AimTrainer.App
 
         static void RoundsTest()
         {
-            a.Adaptive = true;      // must not matter here
             foreach (ScenarioInfo info in Scenarios.All)
             {
                 if (info.Rounds == 0) continue;
+                a.Adaptive = !info.CanAdapt;        // must not matter here
                 Flows.Drill(a, info.Id, null);
                 Enter();
                 bool ended = PlayUntil(delegate { return a.Current is ResultScreen; }, 300);
@@ -285,6 +285,13 @@ namespace AimTrainer.App
                 if (ok && info.ScoreRule == ScoreRule.Count) ok = RoundView.Hits(res.Run.Summary.Score) == hits;
                 Check(ok, info.Name + " ends after " + info.Rounds + " rounds, is ranked, and the single tries add up (" + won + " won)");
             }
+            a.Adaptive = true;
+            Flows.Drill(a, "react_peek", null);
+            Enter();
+            PlayUntil(delegate { return a.Current is ResultScreen; }, 300);
+            Settle();
+            ResultScreen peek = a.Current as ResultScreen;
+            Check(peek != null && peek.Run != null && peek.Run.Analysis.Peeks.Count == 15 && !peek.Run.Summary.Ranked && peek.Run.Record.Adaptive, "adaptive peeks end after 15 and are not ranked");
             a.Adaptive = false;
         }
 

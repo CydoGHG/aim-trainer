@@ -5,14 +5,14 @@ using AimTrainer.Core;
 
 namespace AimTrainer.App
 {
-    public enum TryEnd { Hit, LeftAlone, TooSoon, WrongShot, Missed }
-
     /// <summary>One round of a drill that ends by count.</summary>
     public struct Try
     {
         public TryEnd End;
         /// <summary>Only for hits.</summary>
         public double Ms;
+        /// <summary>Only for drills with peeking enemies.</summary>
+        public PeekResult Peek;
         public bool Won { get { return End == TryEnd.Hit || End == TryEnd.LeftAlone; } }
     }
 
@@ -32,7 +32,7 @@ namespace AimTrainer.App
 
         public static string Length(ScenarioInfo info, double seconds)
         {
-            return info.Rounds > 0 ? info.Rounds + (info.ScoreRule == ScoreRule.Reaction ? " tries" : " rounds") : Num.F(seconds, 0) + " s";
+            return info.Rounds > 0 ? info.Rounds + (info.IsPeek ? " peeks" : info.ScoreRule == ScoreRule.Reaction ? " tries" : " rounds") : Num.F(seconds, 0) + " s";
         }
 
         /// <summary>What to do, for the countdown. Null when the drill explains itself.</summary>
@@ -43,6 +43,7 @@ namespace AimTrainer.App
                 case "react_simple": return "Click when the target changes from grey to teal.";
                 case "react_gonogo": return "Shoot teal, leave orange. They also have different shapes.";
                 case "react_choice": return "Shoot the one that turns teal.";
+                case "react_peek": return "Someone peeks out, left or right. Shoot when you see them.";
                 case "one_tap": return "Only the first shot counts.";
                 case "angle_hold": return "Keep the crosshair at head height beside the edge.";
             }
@@ -71,11 +72,13 @@ namespace AimTrainer.App
             if (a.Rounds == null) return l;
             Dictionary<int, double> end = new Dictionary<int, double>();
             foreach (TargetTrack t in r.Targets) end[t.Id] = t.EndT;
-            HashSet<int> shot = new HashSet<int>();     // ended by a wrong or early click
+            HashSet<int> shot = new HashSet<int>(), fired = new HashSet<int>();     // ended by a wrong or early click / shot at
             foreach (ClickEvent c in r.Clicks)
             {
                 double e;
-                if (!c.Hit && end.TryGetValue(c.TargetId, out e) && e == c.T) shot.Add(c.TargetId);
+                if (c.Hit) continue;
+                fired.Add(c.TargetId);
+                if (end.TryGetValue(c.TargetId, out e) && e == c.T) shot.Add(c.TargetId);
             }
             foreach (TargetTrack t in r.Targets)
             {
@@ -83,8 +86,8 @@ namespace AimTrainer.App
                 if (t.Kind == TargetState.Waiting) continue;
                 Try x = new Try();
                 if (t.Killed) { x.End = TryEnd.Hit; x.Ms = 1000 * (t.EndT - Scoring.Start(t)); }
-                else if (t.Kind == TargetState.Leave) x.End = shot.Contains(t.Id) ? TryEnd.WrongShot : TryEnd.LeftAlone;
-                else x.End = shot.Contains(t.Id) && Scoring.Early(t, t.EndT) ? TryEnd.TooSoon : TryEnd.Missed;
+                else x.End = Tally.EndOf(t, shot.Contains(t.Id), fired.Contains(t.Id));
+                if (l.Count < a.Peeks.Count) x.Peek = a.Peeks[l.Count];
                 l.Add(x);
             }
             return l;
@@ -95,7 +98,16 @@ namespace AimTrainer.App
         {
             RoundsResult r = a.Rounds;
             List<string> n = new List<string>(), v = new List<string>();
-            if (info.ScoreRule == ScoreRule.Reaction)
+            if (info.IsPeek)
+            {
+                n.Add("fastest"); v.Add(Ms(r.BestMs));
+                n.Add("reaction"); v.Add(Ms(r.ReactionMs));
+                n.Add("spread"); v.Add(r.Hit < 2 ? "\u2013" : "\u00B1" + Num.F(r.SpreadMs, 0) + " ms");
+                n.Add("too soon"); v.Add(r.FalseStarts.ToString(Num.Inv));
+                n.Add("missed"); v.Add(r.TooLate.ToString(Num.Inv));
+                n.Add("on the head"); v.Add(r.Heads + " of " + r.Hit);
+            }
+            else if (info.ScoreRule == ScoreRule.Reaction)
             {
                 n.Add("fastest"); v.Add(Ms(r.BestMs));
                 n.Add("average"); v.Add(Ms(r.AverageMs));
@@ -118,11 +130,12 @@ namespace AimTrainer.App
         static string Ms(double v) { return v > 0 ? Num.F(v, 0) + " ms" : "\u2013"; }
 
         /// <summary>One bar per try, as high as it took long. Lost tries are a cross, targets rightly left alone a dot.</summary>
-        public static void Chart(Ui u, List<Try> l, double median, float x, float y, float w, float h)
+        public static void Chart(Ui u, List<Try> l, RoundsResult all, float x, float y, float w, float h)
         {
             double top = 0;
-            bool lost = false, left = false;
-            foreach (Try t in l) { top = Math.Max(top, t.Ms); lost |= !t.Won; left |= t.End == TryEnd.LeftAlone; }
+            bool lost = false, left = false, heads = false;
+            double median = all.MedianMs;
+            foreach (Try t in l) { heads |= t.Peek != null && t.Peek.Head; top = Math.Max(top, t.Ms); lost |= !t.Won; left |= t.End == TryEnd.LeftAlone; }
             top = Math.Max(100, Math.Ceiling(top / 100) * 100);
             const float axis = 50;
             float px = x + axis, pw = w - axis, foot = y + h, cell = pw / Math.Max(1, l.Count), bw = Math.Min(36, cell * 0.62f);
@@ -139,6 +152,7 @@ namespace AimTrainer.App
                 {
                     float bh = Math.Max(3, (float)(t.Ms / top) * h);
                     u.Round(cx - bw / 2, foot - bh, bw, bh, 3, over == i ? Theme.AccentHover : Theme.Accent);
+                    if (t.Peek != null && t.Peek.Head) u.Circle(cx, foot - bh + 9, 4, Theme.OnAccent);
                     if (cell >= 44 && bh >= 22) u.Text(Num.F(t.Ms, 0), cx, foot - 19, Theme.Tiny, Theme.OnAccent, false, 0.5f);
                 }
                 else if (t.End == TryEnd.LeftAlone) u.Circle(cx, foot - 9, 4, Theme.Clean);
@@ -154,13 +168,22 @@ namespace AimTrainer.App
             // What the signs mean, only for those that are there
             float lx = px, ly = foot + 34;
             if (left) { u.Circle(lx + 5, ly, 4, Theme.Clean); u.TextMid("rightly left alone", lx + 16, ly, Theme.Tiny, Theme.Muted); lx += 36 + u.TextW("rightly left alone", Theme.Tiny, false); }
-            if (lost) { u.Line(lx, ly - 5, lx + 10, ly + 5, 2, Theme.Over); u.Line(lx, ly + 5, lx + 10, ly - 5, 2, Theme.Over); u.TextMid("lost", lx + 18, ly, Theme.Tiny, Theme.Muted); }
+            if (lost) { u.Line(lx, ly - 5, lx + 10, ly + 5, 2, Theme.Over); u.Line(lx, ly + 5, lx + 10, ly - 5, 2, Theme.Over); u.TextMid("lost", lx + 18, ly, Theme.Tiny, Theme.Muted); lx += 38 + u.TextW("lost", Theme.Tiny, false); }
+            if (heads) { u.Round(lx, ly - 7, 14, 14, 3, Theme.Accent); u.Circle(lx + 7, ly, 4, Theme.OnAccent); u.TextMid("on the head", lx + 21, ly, Theme.Tiny, Theme.Muted); }
+            if (all.LeftMs > 0) u.TextMid("From the left " + Num.F(all.LeftMs, 0) + " ms, from the right " + Num.F(all.RightMs, 0) + " ms", x + w, ly, Theme.Tiny, Theme.Text, false, 1);
             if (over >= 0)
             {
                 Try t = l[over];
                 string s = t.End == TryEnd.Hit ? Num.F(t.Ms, 0) + " ms" : t.End == TryEnd.LeftAlone ? "Rightly left alone" : t.End == TryEnd.TooSoon ? "Clicked too soon"
-                    : t.End == TryEnd.WrongShot ? "Shot the one to leave" : "Not hit in time";
-                u.Tooltip(new string[] { "Round " + (over + 1), s }, px + (over + 0.5f) * cell, y);
+                    : t.End == TryEnd.WrongShot ? "Shot the one to leave" : t.End == TryEnd.Missed ? "Missed" : "Not hit in time";
+                string[] tip = { "Round " + (over + 1), s };
+                if (t.Peek != null)
+                {
+                    tip[0] = "Peek " + (over + 1) + (t.Peek.FromLeft ? ", from the left" : ", from the right");
+                    if (t.Peek.Head) tip[1] += ", head";
+                    if (t.Peek.ReactionMs > 0) tip = new string[] { tip[0], tip[1], "Reaction " + Num.F(t.Peek.ReactionMs, 0) + " ms" };
+                }
+                u.Tooltip(tip, px + (over + 0.5f) * cell, y);
             }
         }
 

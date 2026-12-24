@@ -17,14 +17,17 @@ namespace AimTrainer.App
         public double Hasty = 0;
         /// <summary>Degrees below head height at which the crosshair is brought back to a hidden target. 0 = it stays where it was.</summary>
         public double Low = 0;
+        /// <summary>Share of enemies with a body that are shot in the chest instead of the head.</summary>
+        public double Chest = 0.35;
 
         readonly Random rng;
         readonly Queue<InputEvent> queue = new Queue<InputEvent>(4096);
         readonly long step;
         long now;
         double restX, restY;
-        int targetId = -1, phase, firedAt;
-        double until, fromYaw, fromPitch, toYaw, toPitch, moveSecs, phaseStart, holdFor;
+        int targetId = -1, phase, firedAt, waitId = -1;
+        bool chest;
+        double jumpAt, until, fromYaw, fromPitch, toYaw, toPitch, moveSecs, phaseStart, holdFor;
         bool rightDown;
         public long CountsX, CountsY;
 
@@ -113,6 +116,15 @@ namespace AimTrainer.App
                 phase = 2;
                 return InputEvent.LeftDown;
             }
+            if (s.Run.Info.IsPeek && s.Targets[0].State == TargetState.Waiting)
+            {
+                // Nobody there yet: back to the middle between the walls, at head height
+                if (s.Targets[0].Id != waitId) { waitId = s.Targets[0].Id; jumpAt = rng.NextDouble() < Hasty ? t + 0.5 : double.MaxValue; }
+                x = yaw - yaw * 0.02; y = pitch + (-Low - pitch) * 0.02;
+                if (t < jumpAt) return 0;
+                jumpAt = double.MaxValue;
+                return InputEvent.LeftDown;
+            }
             int at = -1;
             for (int i = 0; i < s.TargetCount; i++) if (s.Targets[i].Id == targetId) at = i;
             if (at < 0)
@@ -133,11 +145,13 @@ namespace AimTrainer.App
                 }
                 targetId = s.Targets[at].Id;
                 phase = 0;
+                chest = s.Targets[at].Body && rng.NextDouble() < Chest;
                 until = t + Math.Max(0.12, Reaction + 0.025 * Gauss());
                 return 0;
             }
             if (s.Hidden(at)) return 0;             // it went back behind the wall: wait
             LiveTarget g = s.Targets[at];
+            if (chest) g.Pitch -= 3 * g.RadiusDeg;
             if (phase == 0)
             {
                 if (t < until) return 0;
@@ -174,7 +188,7 @@ namespace AimTrainer.App
         public RunRecord Whole(PlaySpec spec, Profile p, DateTime when)
         {
             RunSession s = new RunSession(spec, p, false, 240);
-            targetId = -1; rightDown = false; phase = 0;
+            targetId = waitId = -1; rightDown = false; phase = 0;
             queue.Clear();
             s.Start(now);
             while (!s.Finished)
@@ -190,6 +204,6 @@ namespace AimTrainer.App
         }
 
         /// <summary>Forgets the last run.</summary>
-        public void NewRun() { targetId = -1; firedAt = -1; phase = 0; rightDown = false; restX = restY = 0; CountsX = CountsY = 0; }
+        public void NewRun() { targetId = waitId = -1; firedAt = -1; phase = 0; rightDown = false; restX = restY = 0; CountsX = CountsY = 0; }
     }
 }

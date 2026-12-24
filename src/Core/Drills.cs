@@ -53,6 +53,11 @@ namespace AimTrainer.Core
         public bool OneShot;
         /// <summary>Above 0: seconds until the target shoots back; shorter with every win in a row, down to DuelMin.</summary>
         public double Duel, DuelMin;
+        /// <summary>
+        /// Enemies with head and body come from two inner edges. Every run has the same mix of sides, tight and wide swings and
+        /// shoulder peeks, in shuffled order. SignalMin and SignalMax are then the wait before one starts to move.
+        /// </summary>
+        public bool Figure;
         /// <summary>Points rule: a hit after this many seconds or later gets nothing for speed.</summary>
         public double SlowAt;
         /// <summary>
@@ -155,6 +160,10 @@ namespace AimTrainer.Core
                 Skill.Reaction, 1.7, 0, 0, 16, 7, 0.55), 1.5, 0.3, 0.5), 0.8, 2.2);
             choice.Layout = Layout.Corners; choice.Choices = 4; choice.SlowAt = 1.5;
             d.Add(ByCount(choice, 16, ScoreRule.Points, 45));
+            Drill peeks = Signal(Brief(With(Flick("react_peek", "Peek reaction", "Someone peeks out, left or right. Shoot the moment you see them, head or body. Shooting too soon loses the peek. " + Delay,
+                Skill.Reaction, 0.8, 0, 0, 12, 0.3, 0.45), Layout.Peek, Motion.Peek), 1.5, 0.5, 0.8), 0.8, 3.6);
+            peeks.Figure = peeks.Level = peeks.Info.IsPeek = peeks.Info.CanAdapt = true;
+            d.Add(ByCount(peeks, 15, ScoreRule.Reaction, 50));
             d.Add(Brief(Flick("reflex", "Reflex", "Targets pop up without warning and vanish again. Be quick.",
                 Skill.Reaction, 1.5, 5, 22, 26, 12, 24), 1.0, 0.3, 1.0));
 
@@ -193,6 +202,7 @@ namespace AimTrainer.Core
             {
                 if (x.Info.Group == null) x.Info.Group = x.Info.IsWarmup ? "Warm-up" : Coach.Name(x.Info.Skill);
                 if (x.Info.IsTracking) x.Info.ScoreRule = ScoreRule.Tracking;
+                if (x.Info.Rounds == 0) x.Info.CanAdapt = true;
                 x.Info.MaxScore = Scoring.MaxScore(x, x.Info.Rounds);
             }
 
@@ -297,7 +307,7 @@ namespace AimTrainer.Core
 
         Drill d;
         readonly Rng rng = new Rng(0);      // its own dice: targets may be moved in any order
-        double x0, y0, vx, vy, left, time, slide;
+        double x0, y0, vx, vy, left, time, slide, life;
         readonly double[] amp = new double[5], freq = new double[5];
 
         public double X, Y;
@@ -310,6 +320,7 @@ namespace AimTrainer.Core
             rng.Seed(seed);
             X = x0 = x; Y = y0 = y;
             vx = vy = left = time = OwnLife = 0;
+            life = d.Life;
             switch (d.Motion)
             {
                 case Motion.Glide:
@@ -346,6 +357,8 @@ namespace AimTrainer.Core
 
         /// <summary>After Start: how far to step out, right positive, and in how many seconds.</summary>
         public void StepOut(double way, double seconds) { vx = way; slide = seconds; }
+        /// <summary>The same, back behind the wall after total seconds.</summary>
+        public void StepOut(double way, double seconds, double total) { StepOut(way, seconds); life = total; }
 
         void Sine(int i, double a, double lo, double hi)
         {
@@ -387,7 +400,7 @@ namespace AimTrainer.Core
                     break;
                 case Motion.Peek:
                     // Without a life of its own it stays out.
-                    X = x0 + vx * Math.Max(0, Math.Min(1, (d.Life > 0 ? Math.Min(time, d.Life - time) : time) / slide));
+                    X = x0 + vx * Math.Max(0, Math.Min(1, (life > 0 ? Math.Min(time, life - time) : time) / slide));
                     return;
             }
             X += vx * dt;

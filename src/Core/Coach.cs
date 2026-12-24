@@ -278,7 +278,7 @@ namespace AimTrainer.Core
             string harder = played == null ? null : played.Id == "range_easy" ? "range_medium" : played.Id == "range_medium" ? "range_hard" : null;
             if (a.SkillScore >= 50 && harder != null)
                 res.Add(Make(p, harder, "No clear mistake in that round, so take the next step.", null, false));
-            else if (a.SkillScore >= 50 && played != null && played.Rounds == 0 && played.Id != Drills.MixId && !played.IsWarmup)
+            else if (a.SkillScore >= 50 && played != null && played.CanAdapt && !played.IsWarmup)
             {
                 Suggestion s = Make(p, played.Id, "No clear mistake in that round. Let the drill get harder with you.", null, true);
                 s.Title += ", adaptive";
@@ -308,7 +308,7 @@ namespace AimTrainer.Core
             s.Why = why;
             s.FindingId = finding;
             s.Options = Training.Options(p, id, 1, 1);
-            s.Options.Adaptive = adaptive && Scenarios.Get(id).Rounds == 0;     // those are the same test every time
+            s.Options.Adaptive = adaptive && Scenarios.Get(id).CanAdapt;
             if (s.Options.Adaptive) s.Options.StartDifficulty = 0.7;
             return s;
         }
@@ -350,6 +350,7 @@ namespace AimTrainer.Core
                 case "slow_reaction": unit = " ms"; return s.MedianReactionMs;
                 case "uneven_reaction": unit = " ms"; return s.SpreadMs;
                 case "false_start": unit = " false starts"; return s.FalseStarts;
+                case "peek_missed": case "peek_late": unit = " lost peeks"; return Math.Max(0, s.Rounds - s.Won);
                 case "wrong_target": unit = " wrong shots"; return s.WrongShots;
                 case "crosshair_height": unit = " degrees"; return s.PlacementHeightDeg;
                 case "tracking_lag": unit = " ms"; return s.LagMs;

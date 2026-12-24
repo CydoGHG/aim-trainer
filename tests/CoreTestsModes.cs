@@ -458,8 +458,8 @@ public static partial class CoreTests
         {
             True(!string.IsNullOrEmpty(i.Group) && i.MaxScore > 0 && i.DefaultSeconds > 0, "{0}: group {1}", i.Id, i.Group);
             if (i.Rounds == 0) { True(New(i.Id, 20, 1).Duration == 20, "by time"); continue; }
-            // The asked length and "adaptive" change nothing: it is always the same test.
-            RunOptions o = new RunOptions(); o.Adaptive = true; o.StartDifficulty = 3;
+            // The asked length and "adaptive" change nothing: it is always the same test. Peeks may adapt, see there.
+            RunOptions o = new RunOptions(); o.Adaptive = !i.CanAdapt; o.StartDifficulty = 3;
             RunRecord a = new SimPlayer(3).Play(Scenarios.Create(i.Id, 5, 9, GameId.Valorant, o)), b = new SimPlayer(3).Play(New(i.Id, 120, 9));
             Same(a, b, i.Id);
             True(!a.Adaptive && a.EndDifficulty == 1 && Scenarios.IsRanked(a), "{0} ranked", i.Id);
@@ -538,7 +538,7 @@ public static partial class CoreTests
         True(Found(a, "fast_reaction") && Found(a, "even_reaction") && a.Findings.TrueForAll(delegate(Finding x) { return x.IsStrength; }), "quick and steady");
         s = new SimPlayer(1); s.ReactionSpread = 110;
         True(Found(Analyzer.Analyze(s.Play(New("react_simple", 60, 1))), "uneven_reaction"), "uneven");
-        foreach (string id in new string[] { "react_simple", "react_gonogo", "react_choice" })
+        foreach (string id in new string[] { "react_simple", "react_gonogo", "react_choice", "react_peek" })
             True(Scenarios.Get(id).Blurb.Contains("delay of your monitor and mouse"), "{0} says what is in the time", id);
 
         s = new SimPlayer(1); s.HeightError = -3; s.Over = s.Under = s.Off = 0.02;
@@ -598,7 +598,7 @@ public static partial class CoreTests
         try
         {
             Store s = new Store(dir);
-            foreach (string id in new string[] { "react_simple", "react_gonogo", "react_choice", "range_hard", "duel", "angle_hold", "site_clear", "one_tap" })
+            foreach (string id in new string[] { "react_simple", "react_gonogo", "react_choice", "react_peek", "range_hard", "duel", "angle_hold", "site_clear", "one_tap" })
             {
                 SimPlayer p = new SimPlayer(1); p.FalseStart = 0.2; p.WrongShot = 0.3;
                 RunRecord r = p.Play(New(id, 30, 1));

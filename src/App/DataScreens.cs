@@ -80,6 +80,7 @@ namespace AimTrainer.App
             public string[] DistNames = new string[0];
             public double[] DistHit = new double[0];
             public string[] DistShown = new string[0];
+            public readonly List<PeekResult> Peeks = new List<PeekResult>();
             public RunRecord LastRun;
             public RunAnalysis LastAnalysis;
         }
@@ -140,6 +141,7 @@ namespace AimTrainer.App
                 if (d.LastRun == null) { d.LastRun = r; d.LastAnalysis = an; }
                 d.Runs++;
                 all.AddRange(an.Flicks);
+                d.Peeks.AddRange(an.Peeks);
             }
             float lo = float.MaxValue, hi = 0;
             foreach (FlickResult f in all)
@@ -230,6 +232,7 @@ namespace AimTrainer.App
                 if (info.ScoreRule != ScoreRule.Reaction) { n.Add("Until the hit"); v.Add(Some(s.MedianMs, 0, " ms")); }
                 if (info.ScoreRule != ScoreRule.Count) { n.Add(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : "Rounds won"); v.Add(s.Won + " of " + info.Rounds); }
                 n.Add("Fastest"); v.Add(Some(s.BestMs, 0, " ms"));
+                if (info.IsPeek) { n.Add("Reaction"); v.Add(Some(s.MedianReactionMs, 0, " ms")); n.Add("On the head"); v.Add(s.Heads + " of " + s.Won); }
                 if (s.PlacementCount > 0) { n.Add("Crosshair away from head height"); v.Add(Num.F(s.PlacementHeightDeg, 1) + "\u00B0"); }
             }
             else
@@ -271,8 +274,9 @@ namespace AimTrainer.App
             if (info.Rounds > 0)
             {
                 u.LineChart("Until the hit, ms", new Series[] { new Series("Median", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.MedianMs); })) }, labels, x2, y, w, h, " ms", 0, false, 0);
-                u.LineChart(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : "Rounds won", new Series[] { new Series("Won", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.Won; })) }, labels, x, y2, w, h, "", 0, true, info.Rounds);
-                if (info.Id == "angle_hold") u.LineChart("Crosshair away from head height, degrees", new Series[] { new Series("Away", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.PlacementCount > 0 ? s.PlacementHeightDeg : double.NaN; })) }, labels, x2, y2, w, h, "\u00B0", 1, true, 0);
+                if (info.IsPeek) u.LineChart("Reaction, ms", new Series[] { new Series("Reaction", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.MedianReactionMs); })) }, labels, x, y2, w, h, " ms", 0, false, 0);
+                else u.LineChart(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : "Rounds won", new Series[] { new Series("Won", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.Won; })) }, labels, x, y2, w, h, "", 0, true, info.Rounds);
+                if (info.Id == "angle_hold" || info.IsPeek) u.LineChart("Crosshair away from head height, degrees", new Series[] { new Series("Away", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.PlacementCount > 0 ? s.PlacementHeightDeg : double.NaN; })) }, labels, x2, y2, w, h, "\u00B0", 1, true, 0);
                 else u.LineChart("Fastest, ms", new Series[] { new Series("Fastest", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.BestMs); })) }, labels, x2, y2, w, h, " ms", 0, false, 0);
                 return;
             }
@@ -283,18 +287,52 @@ namespace AimTrainer.App
             u.LineChart("Accuracy, %", new Series[] { new Series("Accuracy", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.AccuracyPct); })) }, labels, x2, y2, w, h, "%", 0, false, 100);
         }
 
+        /// <summary>The last runs of a drill with peeking enemies, added up.</summary>
+        void PeekSide(Ui u, float x, float y, float w)
+        {
+            int hit = 0, head = 0, soon = 0, all = detail.Peeks.Count;
+            List<double> left = new List<double>(), right = new List<double>();
+            foreach (PeekResult k in detail.Peeks)
+            {
+                if (k.End == TryEnd.TooSoon) soon++;
+                if (k.End != TryEnd.Hit) continue;
+                hit++;
+                if (k.Head) head++;
+                (k.FromLeft ? left : right).Add(k.HitMs);
+            }
+            u.Text("Every peek", x, y, Theme.Body, Theme.Text, true);
+            u.Text("Last " + Num.Count(detail.Runs, "run", "runs"), x, y + 20, Theme.Tiny, Theme.Faint);
+            string[] n = { "Hit", "On the head", "Shot too soon", "Missed", "From the left", "From the right" };
+            string[] v = { hit + " of " + all, head + " of " + hit, soon.ToString(Num.Inv), (all - hit - soon).ToString(Num.Inv), Middle(left), Middle(right) };
+            y += 46;
+            for (int i = 0; i < n.Length; i++, y += 36)
+            {
+                u.Divider(x, y, w);
+                u.TextMid(n[i], x, y + 18, Theme.Body, Theme.Muted);
+                u.TextMid(v[i], x + w, y + 18, Theme.Body, Theme.Text, false, 1);
+            }
+        }
+
+        static string Middle(List<double> ms)
+        {
+            if (ms.Count == 0) return "\u2013";
+            ms.Sort();
+            return Num.F((ms[(ms.Count - 1) / 2] + ms[ms.Count / 2]) / 2, 0) + " ms";
+        }
+
         void Side(App a, Ui u, ScenarioInfo info, float x, float y, float w)
         {
             RunSummary best = a.Best(info.Id);
             u.Text("Best score", x, y, Theme.Body, Theme.Text, true);
             u.Text(best == null ? "No ranked run yet" : RoundView.Score(info, best) + ", " + Num.Ago(best.StartedUtc, a.UtcNow), x + w, y, Theme.Body, Theme.Muted, false, 1);
             if (detail == null) { u.Text("Reading your last runs", x, y + 40, Theme.Small, Theme.Faint); return; }
-            if (detail.LastRun != null && (info.IsTracking || detail.LastAnalysis.Flicks.Count > 0) && u.Link("Replay the last run", x, y + 26, Theme.Small, Theme.Accent))
+            if (detail.LastRun != null && ReplayScreen.Has(detail.LastRun, detail.LastAnalysis) && u.Link("Replay the last run", x, y + 26, Theme.Small, Theme.Accent))
             {
                 Detail d = detail;
                 a.Go(new ReplayScreen(d.LastRun, d.LastAnalysis, delegate { a.Go(this); }));
                 return;
             }
+            if (info.IsPeek) { PeekSide(u, x, y + 66, w); return; }
             int flicks = 0;
             foreach (int n in detail.Count) flicks += n;
             if (info.IsTracking || flicks == 0) { u.Para("Directions and distances are measured in drills where you flick to single targets.", x, y + 70, w, Theme.Body, Theme.Faint); return; }

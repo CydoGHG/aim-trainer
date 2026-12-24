@@ -154,7 +154,7 @@ class Rig:
                     except queue.Empty:
                         job = {"idle": True}
                     self.send(200, json.dumps(job).encode())
-                elif path in ("/src/index.js", "/src/check.js", "/src/drills.js"):
+                elif re.fullmatch(r"/src/[a-z]+\.js", path) and (SERVER / path[1:]).is_file():
                     self.send(200, (SERVER / path[1:]).read_bytes(), "text/javascript")
                 elif path.startswith("/v1/"):
                     self.worker()
@@ -288,7 +288,7 @@ def core():
 
 def drills_from_core():
     exe = OUT / "DrillList.exe"
-    compile_cs(core() + [ROOT / "tests" / "online" / "DrillList.cs"], exe)
+    compile_cs(core() + [ROOT / "src/Online/Daily.cs", ROOT / "tests/online/DrillList.cs"], exe)
     return subprocess.run([str(exe)], stdout=subprocess.PIPE, check=True, **HIDDEN).stdout.decode("utf-8")
 
 

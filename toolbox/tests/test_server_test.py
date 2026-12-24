@@ -1,4 +1,5 @@
 """Tests of the online leaderboard's server. They use the browser page from toolbox/server_test.py."""
+import calendar
 import hashlib
 import hmac
 import json
@@ -13,6 +14,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent))
 import server_test as tool
 
 NOW = int(time.time())
+DAY = 86400
+TODAY = NOW // DAY
+DAILY = json.loads((tool.ROOT / "tests" / "online" / "daily.json").read_text(encoding="utf-8"))
 OFF = {"WRITES": 10 ** 9, "READS": 10 ** 9, "ADMINS": 10 ** 9}
 
 
@@ -22,6 +26,15 @@ def ident(n):
 
 def secret(n):
     return "%064x" % (n + 7)
+
+
+def date(n):
+    return time.strftime("%Y-%m-%d", time.gmtime(n * DAY))
+
+
+def daily_drill(n):
+    ids = re.findall(r'^\t"(\w+)",$', tool.DRILLS.read_text(encoding="utf-8"), re.M)
+    return ids[n % len(ids)]
 
 
 def keys(n):
@@ -95,7 +108,7 @@ class WorkerTest(unittest.TestCase):
         a = self.submit(1, 1234.5, name="Ada", accuracy=87.6)
         self.assertEqual((a.status, a.json), (200, {"best": True}))
         self.assertEqual(self.board(me=1), {"drill": "wide_flick", "rank": 1, "rank_limit": 1000, "rows": [
-            {"id": ident(1), "name": "Ada", "score": 1234.5, "accuracy": 87.6, "achieved": NOW - 100}]})
+            {"id": ident(1), "name": "Ada", "score": 1234.5, "accuracy": 87.6, "achieved": NOW - 100, "course": False}]})
         self.assertEqual(self.board("micro", 1)["rows"], [])
         self.assertIsNone(self.board("micro", 1)["rank"])
         self.assertIsNone(self.board()["rank"])
@@ -124,7 +137,7 @@ class WorkerTest(unittest.TestCase):
             self.rig.db.executemany("INSERT INTO players (id, hash, name) VALUES (?, 'x', ?)",
                                     [(ident(i), "P%d" % i) for i in range(1, count + 1)])
             # many ties: five players share each score, and some of those the time
-            self.rig.db.executemany("INSERT INTO scores VALUES (?, 'wide_flick', ?, 900, ?)",
+            self.rig.db.executemany("INSERT INTO scores VALUES (?, 'wide_flick', ?, 900, ?, NULL)",
                                     [(ident(i), 100000 - i // 5, 1700000000 + i % 2) for i in range(1, count + 1)])
 
     def test_rank_outside_the_top_100(self):
@@ -145,6 +158,9 @@ class WorkerTest(unittest.TestCase):
     def test_queries_use_indexes(self):
         self.fill(150)
         self.board(me=140)
+        self.board("day-" + date(TODAY))
+        self.course(140)
+        self.rig.cron()
         self.submit(900)
         self.rig.ask("POST", "/v1/me/name", keys(900), {"name": "x"})
         self.rig.ask("DELETE", "/v1/me", keys(900))
@@ -234,7 +250,7 @@ class WorkerTest(unittest.TestCase):
         for body, status, code in [
             (b"{", 400, "bad_json"), (b"", 400, "bad_json"), (b"[]", 400, "bad_json"), (b"null", 400, "bad_json"),
             (b"\xff\xfe", 400, "bad_json"), (b"[" * 1000, 400, "bad_json"), (b"{}", 400, "bad_fields"),
-            (b" " * 1025, 413, "too_large"), (b"x" * 5000000, 413, "too_large"),
+            (b" " * 2049, 413, "too_large"), (b"x" * 5000000, 413, "too_large"),
         ]:
             with self.subTest(body[:9]):
                 self.refused(self.rig.ask("POST", "/v1/scores", keys(1), body), status, code)
@@ -278,6 +294,155 @@ class WorkerTest(unittest.TestCase):
                 with self.rig.lock:
                     self.rig.db.execute("UPDATE players SET blocked = 0, hash = ?", [hashlib.sha256(secret(1).encode()).hexdigest()])
 
+    # ---- the course of a run ----
+
+    def course(self, n, board="wide_flick"):
+        return self.rig.ask("GET", "/v1/courses/%s/%s" % (board, ident(n)))
+
+    def test_course(self):
+        points = [0, 100, 75, 275, 275, 0, 300, 20000, 19700, 19800]
+        self.assertEqual(self.submit(1, 19800.0, course=points).status, 200)
+        self.submit(2, 500)
+        self.assertEqual([r["course"] for r in self.board()["rows"]], [True, False])
+        self.assertEqual(self.course(1).json, {"drill": "wide_flick", "id": ident(1), "score": 19800, "course": points})
+        self.refused(self.course(2), 404, "no_course")
+        self.refused(self.course(3), 404, "no_course")
+        # it goes with the best score only
+        self.assertEqual(self.submit(1, 100, course=[100]).json, {"best": False})
+        self.assertEqual(self.course(1).json["course"], points)
+        self.submit(1, 19900.5, course=[0, 19901])
+        self.assertEqual(self.course(1).json["course"], [0, 19901])
+        self.submit(1, 20000)
+        self.refused(self.course(1), 404, "no_course")
+
+    def test_longest_course(self):
+        """121 numbers with the longest name fit, come back unchanged and stay small."""
+        points = [max(0, 50000 - (120 - i) * 416 + (-290 if i % 2 else 0)) for i in range(121)]
+        a = self.submit(1, points[-1], "speed_grid", accuracy=100, name="\U0001f600" * 16, course=points)
+        self.assertEqual(a.json, {"best": True})
+        self.assertEqual(self.course(1, "speed_grid").json["course"], points)
+        self.assertLess(self.rig.query("SELECT LENGTH(course) FROM scores")[0][0], 330)
+        self.assertEqual(self.submit(2, 900, "react_peek", accuracy=100, course=[0, 0, 0, 0, 0, 850, 400, 900]).status, 200)
+
+    def test_bad_courses(self):
+        for c in [None, [], {}, "abc", 5, True, [[1000]], {"0": 1000, "length": 1}, ["1000"], [None, 1000], [0.5, 1000], [-1, 1000],
+                  [True, 1000], [1000.5], [22001, 22000, 1000], [1e300, 1000], [2 ** 53, 1000], [999], [1001], [1000, 0],
+                  [0, 1301, 1000], [1000] * 122]:
+            with self.subTest(str(c)[:40]):
+                self.refused(self.submit(1, 1000, course=c), 400, "bad_course")
+        self.refused(self.submit(1, 1000, course=[1000] * 600), 413, "too_large")
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM players"), [(0,)])
+        self.assertEqual(self.submit(1, 1000, course=[0, 1300, 1000]).status, 200)
+
+    def test_course_addresses(self):
+        for path, status in [("wide_flick/x", 404), ("wide_flick/" + ident(1) + "0", 404), ("nope/" + ident(1), 400), ("wide_flick", 404),
+                             ("day-2020-01-01/" + ident(1), 400), ("constructor/" + ident(1), 400), ("wide_flick/%27%20OR%201=1", 404)]:
+            self.assertEqual(self.rig.ask("GET", "/v1/courses/" + path).status, status, path)
+        self.assertEqual(self.rig.ask("POST", "/v1/courses/micro/" + ident(1), {}, {}).status, 405)
+
+    # ---- the daily challenge ----
+
+    def at(self, day, seconds=43200):
+        """Sets the Worker's clock."""
+        self.rig.later(day * DAY + seconds - time.time())
+
+    def play(self, n, number, score=500, **change):
+        change = dict({"day": date(number), "achieved": number * DAY + 40000, "accuracy": 100}, **change)
+        return self.submit(n, score, daily_drill(number), **change)
+
+    def test_the_same_day_as_in_the_app(self):
+        self.assertGreater(len(DAILY), 5)
+        for want in DAILY:
+            self.at(calendar.timegm(time.strptime(want["day"], "%Y-%m-%d")) // DAY)
+            self.assertEqual(self.rig.ask("GET", "/v1/daily").json,
+                             {"board": "day-" + want["day"], "drill": want["drill"], "seed": want["seed"]})
+
+    def test_daily(self):
+        self.at(TODAY)
+        board, drill = "day-" + date(TODAY), daily_drill(TODAY)
+        self.assertEqual(self.play(1, TODAY, 500, course=[0, 500]).json, {"best": True})
+        self.assertEqual(self.play(2, TODAY, 600).json, {"best": True})
+        self.assertEqual(self.play(1, TODAY, 400).json, {"best": False})
+        b = self.board(board, 1)
+        self.assertEqual((b["drill"], b["rank"], [(r["id"], r["score"], r["course"]) for r in b["rows"]]),
+                         (board, 2, [(ident(2), 600, False), (ident(1), 500, True)]))
+        self.assertEqual(self.course(1, board).json["course"], [0, 500])
+        # a ranking of its own, in both directions
+        self.assertEqual(self.board(drill)["rows"], [])
+        self.submit(3, 700, drill, accuracy=100)
+        self.assertEqual(len(self.board(board)["rows"]), 2)
+        # the next day starts empty and leaves this one alone
+        self.at(TODAY + 1)
+        self.assertEqual(self.play(1, TODAY + 1, 100).json, {"best": True})
+        self.assertEqual([len(self.board("day-" + date(TODAY + i))["rows"]) for i in (0, 1)], [2, 1])
+
+    def test_daily_only_on_its_day(self):
+        d = TODAY + 3
+        late = d * DAY + DAY - 1
+        for clock, day, start, want in [
+            ((d, 0), d, d * DAY, None), ((d, DAY - 2), d, late, None), ((d + 1, 200), d, late, None), ((d + 1, 298), d, late, None),
+            ((d + 1, 301), d, late, "day_over"), ((d + 2, 5), d, late, "day_over"), ((d - 1, DAY - 5), d, d * DAY, "day_not_yet"),
+            ((d - 2, 5), d, d * DAY, "unknown_day"), ((d, 100), d, late + 1, "bad_time"), ((d, 100), d, d * DAY - 1, "bad_time"),
+        ]:
+            with self.subTest((clock[0] - d, clock[1], start - d * DAY)):
+                self.rig.reset(limits=OFF)
+                self.at(*clock)
+                a = self.play(1, day, achieved=start)
+                self.assertEqual((a.status, a.json.get("error")), (400 if want else 200, want))
+                self.assertEqual(self.rig.query("SELECT COUNT(*) FROM scores"), [(0 if want else 1,)])
+
+    def test_bad_days(self):
+        self.at(TODAY)
+        for bad in [None, 5, "", "today", "2026-02-30", "2026-13-01", date(TODAY) + " ", "day-" + date(TODAY), "1999-01-01", [date(TODAY)],
+                    "' OR 1=1", date(TODAY) + "\n", "\u0662\u0660\u0662\u0666-01-01"]:
+            with self.subTest(ascii(bad)):
+                self.refused(self.play(1, TODAY, day=bad), 400, "unknown_day")
+        other = self.submit(1, 500, daily_drill(TODAY + 1), accuracy=100, day=date(TODAY), achieved=TODAY * DAY + 5)
+        self.refused(other, 400, "wrong_drill")
+        self.refused(self.play(1, TODAY, 1e6), 400, "bad_score")
+        for name in ("day-" + date(TODAY + 1), "day-" + date(TODAY - 31), "day-2026-02-30", "day-", "day-x", "day-99999-01-01"):
+            self.refused(self.rig.ask("GET", "/v1/boards/" + name), 400, "unknown_day")
+        self.refused(self.submit(1, drill="day-" + date(TODAY)), 400, "unknown_drill")
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM players"), [(0,)])
+
+    def test_old_days_are_deleted(self):
+        self.at(TODAY)
+        self.play(1, TODAY, course=[0, 500])
+        self.submit(1)
+        self.at(TODAY + 30)
+        self.rig.cron()
+        self.assertEqual(len(self.board("day-" + date(TODAY))["rows"]), 1)
+        self.at(TODAY + 31, 300)
+        self.refused(self.rig.ask("GET", "/v1/boards/day-" + date(TODAY)), 400, "unknown_day")
+        self.rig.cron()
+        self.assertEqual(self.rig.query("SELECT drill FROM scores"), [("wide_flick",)])
+
+    def test_deleting_covers_days_and_courses(self):
+        self.at(TODAY)
+        board = "day-" + date(TODAY)
+
+        def both(n):
+            self.assertEqual(self.play(n, TODAY, course=[500]).status, 200)
+            self.assertEqual(self.submit(n, 1000, course=[1000]).status, 200)
+            self.assertEqual(len(self.board(board)["rows"]), 1)
+
+        def gone(n):
+            self.assertEqual(self.board(board)["rows"], [])
+            self.refused(self.course(n, board), 404, "no_course")
+            self.refused(self.course(n), 404, "no_course")
+            self.assertEqual(self.rig.query("SELECT * FROM scores"), [])
+
+        both(1)
+        self.rig.ask("DELETE", "/v1/me", keys(1))
+        gone(1)
+        both(2)
+        self.rig.ask("POST", "/v1/admin/block", self.admin(), {"player": ident(2), "blocked": True})
+        gone(2)
+        self.refused(self.play(2, TODAY, 900), 403, "blocked")
+        both(3)
+        self.rig.ask("POST", "/v1/admin/remove", self.admin(), {"player": ident(3), "drill": board})
+        self.assertEqual(self.rig.query("SELECT drill FROM scores"), [("wide_flick",)])
+
     # ---- rename and delete ----
 
     def test_rename(self):
@@ -294,7 +459,7 @@ class WorkerTest(unittest.TestCase):
         self.submit(1, drill="micro")
         self.submit(2)
         with self.rig.lock:
-            self.rig.db.execute("INSERT INTO scores VALUES (?, 'old_drill', 1, 1, 1)", [ident(1)])
+            self.rig.db.execute("INSERT INTO scores VALUES (?, 'old_drill', 1, 1, 1, NULL)", [ident(1)])
         self.board()
         self.assertEqual(self.rig.ask("DELETE", "/v1/me", keys(1)).json, {"deleted": True})
         for table in ("players", "scores"):
