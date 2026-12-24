@@ -13,9 +13,14 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Tests
-        run: python toolbox\test.py
+        shell: bash
+        run: |
+          python toolbox/test.py > tests.txt 2>&1 && ok=yes || ok=no
+          cat tests.txt
+          grep -A 3 -E "FAIL|error|failed" tests.txt | tail -40 | sed "s/^/::notice title=Tests::/"
+          test "$ok" = yes
       - name: Program
         run: python toolbox\build.py
       - name: Installer
