@@ -309,11 +309,32 @@ namespace AimTrainer.Setup
             return names;
         }
 
+        // A default leaderboard is only for new installations. A player may already have
+        // supplied an address by hand, or have a build configured for a private board.
+        static bool KeepBoard(string dir, Manifest old, List<string> names)
+        {
+#if REPLACE_ONLINE
+            // package.py --online explicitly requests a change of destination.
+            return false;
+#else
+            const string address = "online.json";
+            string path = Path.Combine(dir, address);
+            if (!names.Contains(address) || !File.Exists(path)) return false;
+            if (old == null || !old.Files.Contains(address)) return true;
+            // A file installed by us and left unchanged is still ours to uninstall.
+            if (new FileInfo(path).Length > 4096) return true;
+            using (StreamReader reader = new StreamReader(Assembly.GetExecutingAssembly().GetManifestResourceStream("payload/" + address)))
+                return !string.Equals(File.ReadAllText(path).Trim(), reader.ReadToEnd().Trim(), StringComparison.Ordinal);
+#endif
+        }
+
         public static void Install(Places p, bool desktop, Action<int> progress)
         {
             List<string> names = PayloadNames();
             names.Add(Places.UninstallExe);
             Manifest old = Manifest.Read(p.Dir);
+            bool keepBoard = KeepBoard(p.Dir, old, names);
+            if (keepBoard) names.Remove("online.json");
 
             foreach (string name in names)
                 if (Files.InUse(Path.Combine(p.Dir, name)))
@@ -395,6 +416,7 @@ namespace AimTrainer.Setup
             if (old != null)
                 foreach (string entry in old.Files)
                 {
+                    if (keepBoard && Places.Same(entry, "online.json")) continue;
                     bool kept = names.Exists(delegate(string n) { return Places.Same(n, entry); });
                     string path = kept ? null : Manifest.Resolve(p.Dir, entry);
                     if (path != null) Files.TryDelete(path);

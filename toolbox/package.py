@@ -57,7 +57,7 @@ def compile_cs(out, sources, options=()):
         raise RuntimeError("csc failed:\n" + (done.stdout + done.stderr).decode("utf-8", "replace"))
 
 
-def build_setup(app_exe, out_dir, version, extra_files=()):
+def build_setup(app_exe, out_dir, version, extra_files=(), replace_online=False):
     """Compiles the setup with app_exe (as AimTrainer.exe) and extra_files inside. Returns its path."""
     if not re.match(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$", version):
         raise ValueError("VERSION must look like 1.2.3, not %r" % version)
@@ -80,6 +80,8 @@ def build_setup(app_exe, out_dir, version, extra_files=()):
             "/resource:%s,icon.ico" % icon,
             "/resource:%s,payload/AimTrainer.exe" % app_exe,
         ]
+        if replace_online:
+            options.append("/define:REPLACE_ONLINE")
         options += ["/resource:%s,payload/%s" % (os.path.abspath(p), os.path.basename(p)) for p in extra_files]
         compile_cs(setup, [os.path.join(ROOT, "installer", "Setup.cs"), info], options)
     return setup
@@ -97,7 +99,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Build the Aim Trainer installer.")
     parser.add_argument("--app", help="app exe to pack; without it build.py runs first")
     parser.add_argument("--out", default=os.path.join(ROOT, "dist"), help="output folder")
-    parser.add_argument("--online", metavar="URL", help="https address of the leaderboard; writes online.json")
+    parser.add_argument("--online", metavar="URL", help="set the leaderboard URL and replace online.json even on upgrades")
     args = parser.parse_args(argv)
     if args.online is not None:
         try:
@@ -123,7 +125,7 @@ def main(argv=None):
     if not online_file(os.path.dirname(app)):
         print("This build has no online leaderboard (no %s)." % ONLINE_NAME)
     version = read_version()
-    setup = build_setup(app, args.out, version, extras)
+    setup = build_setup(app, args.out, version, extras, replace_online=args.online is not None)
     digest = write_hash(setup)
     print("%s\nversion %s, %d bytes\nsha256 %s" % (setup, version, os.path.getsize(setup), digest))
 

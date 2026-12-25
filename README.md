@@ -208,6 +208,10 @@ To post a score, choose **Leaderboard → Online → Turn on** and finish a new 
 If the Online tab is missing, save [online.json](https://aim-trainer-board.blockirei20.workers.dev/online.json)
 beside `AimTrainer.exe` and restart the app.
 The file sets the server address. Sharing stays off until you choose to turn it on.
+The standard installer keeps an existing `online.json` on upgrade, including a private board added by hand.
+Each board has a separate opt-in and queue. Older versions saved your choice without the board address.
+If you already played online, check the address on the Online tab and reconnect to your original board first.
+The trainer uses the first board you confirm for that profile's existing online identity and pending scores.
 
 With sharing on, the trainer sends your display name, a random player number and key, and each ranked run’s drill,
 score, accuracy, time and score at each second. Anyone can see your name and best scores and load your progress to race
@@ -215,6 +219,7 @@ against you. Mouse movements and settings stay on your PC. You can turn sharing 
 
 To [host your own board](server/README.md), replace the address in `online.json` or run
 `python toolbox\package.py --online https://your-leaderboard.example` when making the installer.
+An installer built with that explicit flag will replace an existing address.
 
 ![Online leaderboard with places, scores and accuracy](docs/readme/leaderboard.png)
 

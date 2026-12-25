@@ -237,8 +237,10 @@ namespace AimTrainer.App
         {
             Check(!a.OnlineThere, "without an address there is nothing about online scores");
             string file = Path.Combine(a.Data.DataDir, "online", a.P.Id, "online", "queue.json");
+            a.Settings.OnlineProfiles.Add(a.P.Id);  // pre-0.3.1 consent did not identify a destination
             a.SetOnline("http://127.0.0.1:9");
-            Check(a.OnlineThere && !a.OnlineOn, "online scores are off at first");
+            Check(a.OnlineThere && !a.OnlineOn && !a.OnlineAsked, "an older opt-in cannot send scores before the board is confirmed");
+            a.Settings.OnlineProfiles.Remove(a.P.Id);
             a.RunSeconds = 60;
             Flows.Drill(a, "speed_grid", null);
             Enter();
@@ -264,6 +266,25 @@ namespace AimTrainer.App
             Check(!a.OnlineOn, "another player on this PC is asked separately");
             a.Use(first);
             Check(a.OnlineOn, "the first player's choice is kept");
+            a.SetOnline("http://127.0.0.1:9/second");
+            Check(!a.OnlineOn && !a.OnlineAsked, "another leaderboard asks for separate consent");
+            a.AnswerOnline(true);
+            a.SetOnline(null);
+            string userDir = Path.Combine(a.Data.DataDir, "online", first.Id);
+            string[] waiting = Directory.GetFiles(userDir, "queue.json", SearchOption.AllDirectories);
+            bool separate = waiting.Length == 2;
+            foreach (string path in waiting)
+                if (path != file && File.ReadAllText(path).Contains("speed_grid")) separate = false;
+            Check(separate, "a second server has its own queue without the first server's scores");
+            a.SetOnline("http://127.0.0.1:9/second/");
+            Check(a.OnlineOn, "trailing slash keeps the same board");
+            a.AnswerOnline(false);
+            a.SetOnline("http://127.0.0.1:9/");
+            Check(a.OnlineOn && File.ReadAllText(file).Contains("speed_grid"), "the first board keeps its own choice and pending run");
+            a.SetOnline(null);
+            a.Settings = a.Data.LoadSettings();
+            a.SetOnline("http://127.0.0.1:9/");
+            Check(a.OnlineOn && a.Settings.FirstBoards.ContainsKey(first.Id), "confirmed server and opt-in survive reloading settings");
             a.AnswerOnline(false);
             a.SetOnline(null);
         }

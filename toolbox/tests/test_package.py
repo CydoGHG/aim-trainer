@@ -317,6 +317,34 @@ class InstallerTest(unittest.TestCase):
         setup, _ = self.pack()
         self.assertEqual(self.run_exe(setup).returncode, 0)
         self.assertEqual(read(self.path("online.json")), read(source))
+        self.assertEqual(self.run_exe(setup).returncode, 0)
+        self.assertEqual(self.uninstall().returncode, 0)
+        self.wait_gone(self.dir)
+
+    def test_default_upgrade_preserves_a_board_added_beside_an_older_app(self):
+        self.install("old")
+        address = b'{"url":"https://club.example/private"}'
+        write(self.path("online.json"), address)
+        write(os.path.join(self.top, "app", "online.json"), read(package.online_file(os.path.join(package.ROOT, "assets"))))
+        setup, _ = self.pack()
+        for _ in range(2):
+            self.assertEqual(self.run_exe(setup).returncode, 0)
+            self.assertEqual(read(self.path("online.json")), address)
+        self.assertEqual(self.uninstall().returncode, 0)
+        self.wait_gone(self.path("Uninstall.exe"))
+        self.assertEqual(read(self.path("online.json")), address)
+
+    def test_default_upgrade_preserves_an_edited_or_private_board(self):
+        setup, _ = self.pack("--online", "https://club.example")
+        self.assertEqual(self.run_exe(setup).returncode, 0)
+        address = read(self.path("online.json"))
+        write(os.path.join(self.top, "app", "online.json"), read(package.online_file(os.path.join(package.ROOT, "assets"))))
+        setup, _ = self.pack()
+        self.assertEqual(self.run_exe(setup).returncode, 0)
+        self.assertEqual(read(self.path("online.json")), address)
+        self.assertEqual(self.uninstall().returncode, 0)
+        self.wait_gone(self.path("Uninstall.exe"))
+        self.assertEqual(read(self.path("online.json")), address)
 
     def test_without_online_file(self):
         setup, text = self.pack()

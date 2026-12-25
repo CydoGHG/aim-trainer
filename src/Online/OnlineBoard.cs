@@ -146,7 +146,7 @@ namespace AimTrainer.Online
         }
 
         /// <summary>HTTPS only; plain http is for tests on this PC. Null for anything else.</summary>
-        static string CleanUrl(string url)
+        internal static string CleanUrl(string url)
         {
             Uri u;
             if (string.IsNullOrEmpty(url) || url.Length > 300 || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out u)) return null;

@@ -3,6 +3,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Security.Cryptography;
+using System.Text;
 using AimTrainer.Core;
 using AimTrainer.Online;
 
@@ -10,7 +12,8 @@ namespace AimTrainer.App
 {
     public sealed partial class App
     {
-        string onlineAddress;
+        string onlineAddress, site, boardChoice;
+        internal string OnlineAddress { get { return onlineAddress; } }
         OnlineBoard board;
         string boardProfile;
         /// <summary>For pictures: this is shown and nothing is ever connected.</summary>
@@ -21,7 +24,17 @@ namespace AimTrainer.App
         /// <summary>address null = there is no online leaderboard and nothing about it is shown.</summary>
         public void SetOnline(string address)
         {
-            onlineAddress = address;
+            string clean = OnlineBoard.CleanUrl(address);
+            if (onlineAddress != clean)
+            {
+                CloseOnline();
+                onlineAddress = clean;
+                site = null;
+                // One short, path-safe directory name per normalised URL, including its path.
+                if (clean != null)
+                    using (SHA256 h = SHA256.Create())
+                        site = BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(clean)), 0, 16).Replace("-", "");
+            }
             ConnectOnline();
         }
 
@@ -30,29 +43,48 @@ namespace AimTrainer.App
             if (board != null && P != null && onlineAddress != null && boardProfile == P.Id) return;
             CloseOnline();
             if (onlineAddress == null || P == null) return;
-            board = new OnlineBoard(onlineAddress, Path.Combine(Data.DataDir, "online", P.Id));
+            string folder = Path.Combine(Data.DataDir, "online", P.Id);
+            string original;
+            if (Settings.FirstBoards == null || !Settings.FirstBoards.TryGetValue(P.Id, out original) || original != site)
+                folder = Path.Combine(folder, site);
+            board = new OnlineBoard(onlineAddress, folder);
             boardProfile = P.Id;
+            boardChoice = P.Id + "." + site;
             board.SetPlayer(P);
             board.Enabled = OnlineOn;
+        }
+
+        // Earlier versions stored a single identity and queue without a server address.
+        // Leave those files offline until this player confirms their original destination.
+        void ConfirmBoard()
+        {
+            if (board == null || site == null || P == null) return;
+            if (Settings.FirstBoards == null) Settings.FirstBoards = new Dictionary<string, string>();
+            if (Settings.FirstBoards.ContainsKey(P.Id)) return;
+            Settings.FirstBoards[P.Id] = site;
+            SaveSettings();
+            CloseOnline();
+            ConnectOnline();
         }
 
         void CloseOnline()
         {
             if (board != null) board.Dispose();
             board = null;
-            boardProfile = null;
+            boardProfile = boardChoice = null;
         }
 
         public bool OnlineThere { get { return DemoBoard != null || (board != null && board.Configured); } }
 
-        public bool OnlineOn { get { return P != null && Settings.OnlineProfiles != null && Settings.OnlineProfiles.Contains(P.Id); } }
+        public bool OnlineOn { get { return P != null && Settings.OnlineProfiles != null && Settings.OnlineProfiles.Contains(boardChoice ?? P.Id); } }
         /// <summary>This player has already answered the question.</summary>
-        public bool OnlineAsked { get { return P != null && Settings.OnlineAsked != null && Settings.OnlineAsked.Contains(P.Id); } }
+        public bool OnlineAsked { get { return P != null && Settings.OnlineAsked != null && Settings.OnlineAsked.Contains(boardChoice ?? P.Id); } }
 
         public void AnswerOnline(bool on)
         {
-            Settings.OnlineProfiles = With(Settings.OnlineProfiles, P.Id, on);
-            Settings.OnlineAsked = With(Settings.OnlineAsked, P.Id, true);
+            if (on) ConfirmBoard();
+            Settings.OnlineProfiles = With(Settings.OnlineProfiles, boardChoice ?? P.Id, on);
+            Settings.OnlineAsked = With(Settings.OnlineAsked, boardChoice ?? P.Id, true);
             SaveSettings();
             if (board == null) return;
             board.Enabled = on;
@@ -84,6 +116,7 @@ namespace AimTrainer.App
         /// <summary>Deletes everything on the server and turns online scores off, so nothing new appears by itself.</summary>
         public void DeleteOnline()
         {
+            ConfirmBoard();
             if (board != null) board.DeleteMine(P);
             AnswerOnline(false);
         }

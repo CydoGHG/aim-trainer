@@ -44,7 +44,9 @@ namespace AimTrainer.Core
         public bool ClassicSounds, MonoCues, DisableHeadCue;
         public string CrosshairColor = "#47CBA8";
         public int CrosshairSize = 6;
-        /// <summary>Ids of the profiles that turned online scores on, and of those that were asked.</summary>
+        /// <summary>The first board confirmed for each profile uses its original online folder.</summary>
+        public Dictionary<string, string> FirstBoards = new Dictionary<string, string>();
+        /// <summary>Profile and board pairs that opted in, and those that answered the question.</summary>
         public List<string> OnlineProfiles = new List<string>(), OnlineAsked = new List<string>();
     }
 

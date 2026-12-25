@@ -470,6 +470,23 @@ namespace AimTrainer.App
         {
             float y = 168;
             u.Text("Compare your scores with everybody?", x, y, Theme.Title, Theme.Text, true);
+            if (a.OnlineAddress != null || a.DemoBoard != null)
+            {
+                u.Text("Leaderboard address", x + 710, y + 3, Theme.Lead, Theme.Text, true);
+                string address = a.OnlineAddress ?? "https://leaderboard.example";
+                float height = 0;
+                // Long addresses have no spaces. Show the complete destination, including any path.
+                for (int i = 0; i < address.Length; )
+                {
+                    int count = Math.Min(72, address.Length - i);
+                    while (count > 1 && u.TextW(address.Substring(i, count), Theme.Body, false) > 395) count--;
+                    u.Text(address.Substring(i, count), x + 710, y + 44 + height, Theme.Body, Theme.Accent);
+                    height += 23;
+                    i += count;
+                }
+                u.Para("Each board has its own sharing setting. If you played online in an older version, confirm your original board first to reconnect your scores.",
+                    x + 710, y + 66 + height, 395, Theme.Body, Theme.Muted);
+            }
             y += 44 + u.Para("Your next ranked runs will go to the online leaderboard. Anyone can see your display name and best scores on the web. Players can race against your best runs in the trainer.", x, y + 44, 640, Theme.Body, Theme.Muted) + 24;
             string[] what = { "Your name", "A player number and key", "Each ranked run" };
             string[] how = { a.P.Name + ". You can change it in Settings.", "Made up at random, so your scores belong together.", "Drill, score, accuracy, time, and the score at each second." };
