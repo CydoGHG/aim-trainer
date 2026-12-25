@@ -15,8 +15,6 @@ public static partial class CoreTests
         Add(l, "habits: all together, in every flick drill", AllHabits);
         Add(l, "sens: enough of every kind", EnoughOfAll);
         Add(l, "sens: reasons, old points, weights", ReasonsFit);
-        Add(l, "sens: wrist and arm", WristAndArm);
-        Add(l, "sens: the whole picture beats the old score", CompareScores);
         Add(l, "sens: learning does not hide the best value", LearningAndPeak);
         Add(l, "sens: no false winners", FalseWinners);
         Add(l, "games: real cm of the rounded values", RealCm);
@@ -172,7 +170,7 @@ public static partial class CoreTests
             const int n = 2000;
             for (int k = 0; k < n; k++)
             {
-                SensResult r = SensFinder.Fit(Rounds(SensTestPlan.Full(43, k), 80, 1.5, delegate(int i) { return learn * i; }, 50, Noon, new Random(k)), 43, Noon.AddMinutes(9));
+                SensResult r = SensFinder.Fit(Rounds(SensTestPlan.Quick(43, k), 80, 1.5, delegate(int i) { return learn * i; }, 50, Noon, new Random(k)), 43, Noon.AddMinutes(9));
                 if (r.HasResult && !r.Flat) found++;
             }
             Note("{0} points better per round: a real best value is found {1:0.0} % of the time", step, 100.0 * found / n);
@@ -192,11 +190,11 @@ public static partial class CoreTests
             {
                 Random g = new Random(k + 9000);
                 string q = kind;
-                List<SensPoint> l = Rounds(SensTestPlan.Full(43, k), 0, 2, delegate(int i) { return q == "learning 1.5 per round" ? 1.5 * i : q == "fast start" ? -5 * Math.Exp(-i / 2.0) : 0; }, 50, Noon, g);
+                List<SensPoint> l = Rounds(SensTestPlan.Quick(43, k), 0, 2, delegate(int i) { return q == "learning 1.5 per round" ? 1.5 * i : q == "fast start" ? -5 * Math.Exp(-i / 2.0) : 0; }, 50, Noon, g);
                 if (kind == "half a test") l.RemoveRange(6, 4);
                 Func<int, double> none = delegate(int i) { return 0; };
-                if (kind.Contains("refinement") || kind.Contains("the same")) l.AddRange(Rounds(SensTestPlan.Refine(43, k + 5), 0, 2, none, kind.Contains("3 points") ? 53 : 50, Noon.AddMinutes(20), g));
-                if (kind.StartsWith("two")) l.AddRange(Rounds(SensTestPlan.Full(43, k + 5), 0, 2, none, 55, Noon.AddMinutes(30), g));
+                if (kind.Contains("refinement") || kind.Contains("the same")) l.AddRange(Rounds(SensTestPlan.Refine(43, k + 5, 0), 0, 2, none, kind.Contains("3 points") ? 53 : 50, Noon.AddMinutes(20), g));
+                if (kind.StartsWith("two")) l.AddRange(Rounds(SensTestPlan.Quick(43, k + 5), 0, 2, none, 55, Noon.AddMinutes(30), g));
                 SensResult r = SensFinder.Fit(l, 43, Noon.AddHours(1));
                 if (r.HasResult && !r.Flat) { won++; if (r.Confidence >= 0.33) sure++; }
             }
@@ -303,6 +301,7 @@ public static partial class CoreTests
                 RunSummary r = Past("wide_flick", i / 100.0, 53.1234567890123);
                 r.Cm360 = 42.970461869; r.OvershootPct = 21.31148f; r.UndershootPct = 14.7541f; r.CleanPct = 57.37705f; r.OffAxisPct = 6.557377f;
                 r.MedianTotalMs = 712.4567f; r.MedianPeakSpeed = 213.4567f; r.Mode = "train";
+                r.Corners = 32; r.LeftOpen = 12; r.WideCorners = 10; r.Rounds = r.Won = 16; r.MedianMs = r.BestMs = r.AverageMs = r.SpreadMs = 654.3217f; r.PlacementDeg = 1.234567f;
                 pa.History.Insert(0, r);
             }
             a.SaveProfile(pa);

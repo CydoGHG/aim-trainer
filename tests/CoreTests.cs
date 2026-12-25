@@ -24,13 +24,20 @@ public static partial class CoreTests
         CollectModes(all);
         CollectPeeks(all);
         CollectFlash(all);
+        CollectSituations(all);
+        CollectMemory(all);
+        CollectSprays(all);
+        CollectSteps(all);
+        CollectRooms(all);
         CollectReview(all);
         CollectMovement(all);
-        if (args.Length == 1 && args[0] == "--sens-study")
+        CollectSensAll(all);
+        CollectFriends(all);
+        if (args.Length == 1 && (args[0] == "--sens-study" || args[0] == "--sens-parts"))
         {
             all.Clear();
-            Add(all, "--sens-study: parts", ExploreParts);
-            Add(all, "--sens-study: weights", Ablate);
+            Add(all, "--sens-parts", ExploreParts);
+            Add(all, "--sens-study: old against new", SensStudy);
         }
         int run = 0, bad = 0;
         foreach (KeyValuePair<string, Action> t in all)
@@ -482,6 +489,7 @@ public static partial class CoreTests
         TargetShape[] shapes = { TargetShape.Ball, TargetShape.Cube, TargetShape.Square };
         List<ScenarioInfo> l = new List<ScenarioInfo>(Scenarios.All);
         l.Add(Scenarios.Get("sens_mix"));
+        l.Add(Scenarios.Get("sens_1ff"));
         True(l.Count >= 25, "{0} drills", l.Count);
         HashSet<Skill> skills = new HashSet<Skill>();
         foreach (ScenarioInfo i in l)
@@ -509,7 +517,7 @@ public static partial class CoreTests
                         double live = run.LiveScore;
                         RunAnalysis a = Analyzer.Analyze(r);
                         Near(a.Score, live, 1e-9, i.Id + " " + shape + " live score");
-                        True((i.Rounds > 0 ? r.Rounds == i.Rounds : r.Duration == 30) && r.Targets.Count > 0, "{0} did not finish", i.Id);
+                        True((i.Lives > 0 ? r.Rounds >= i.Lives : i.Rounds > 0 ? r.Rounds == i.Rounds : r.Duration == 30) && r.Targets.Count > 0, "{0} did not finish", i.Id);
                         True(a.SkillScore >= 0 && a.SkillScore <= 100, "{0} skill {1}", i.Id, a.SkillScore);
                         foreach (TargetTrack t in r.Targets) True(t.Shape == shape || t.Kind == TargetState.Leave, "shape lost");
                         if (who == 0) { good += a.Score; goodSkill += a.SkillScore / 2; } else bad += a.Score;
@@ -525,12 +533,13 @@ public static partial class CoreTests
     static void Same(RunRecord a, RunRecord b, string what)
     {
         True(a.Samples.Count == b.Samples.Count && a.Clicks.Count == b.Clicks.Count && a.Targets.Count == b.Targets.Count
-            && a.Rounds == b.Rounds && a.Scope.Count == b.Scope.Count && a.Occluders.Count == b.Occluders.Count && a.Duration == b.Duration && a.EndDifficulty == b.EndDifficulty && a.HoldFire == b.HoldFire,
+            && a.Rounds == b.Rounds && a.Scope.Count == b.Scope.Count && a.Occluders.Count == b.Occluders.Count && a.Keys.Count == b.Keys.Count && a.Duration == b.Duration && a.EndDifficulty == b.EndDifficulty && a.HoldFire == b.HoldFire,
             "{0}: samples {1}/{2}, clicks {3}/{4}, targets {5}/{6}", what, a.Samples.Count, b.Samples.Count, a.Clicks.Count,
             b.Clicks.Count, a.Targets.Count, b.Targets.Count);
         for (int i = 0; i < a.Samples.Count; i++) True(a.Samples[i].Equals(b.Samples[i]), "{0}: sample {1}", what, i);
         for (int i = 0; i < a.Clicks.Count; i++) True(a.Clicks[i].Equals(b.Clicks[i]), "{0}: click {1}", what, i);
         for (int i = 0; i < a.Scope.Count; i++) True(a.Scope[i].Equals(b.Scope[i]), "{0}: scope {1}", what, i);
+        for (int i = 0; i < a.Keys.Count; i++) True(a.Keys[i].Equals(b.Keys[i]), "{0}: key {1}", what, i);
         for (int i = 0; i < a.Occluders.Count; i++) True(a.Occluders[i].Equals(b.Occluders[i]), "{0}: wall {1}", what, i);
         for (int i = 0; i < a.Targets.Count; i++)
         {
@@ -560,6 +569,7 @@ public static partial class CoreTests
         List<string> ids = new List<string>();
         foreach (ScenarioInfo i in Scenarios.All) ids.Add(i.Id);
         ids.Add("sens_mix");
+        ids.Add("sens_1ff");
         foreach (string id in ids)
             foreach (bool adaptive in new bool[] { false, true })
             {
@@ -608,6 +618,7 @@ public static partial class CoreTests
                         foreach (TargetPoint p in t.Points)
                         {
                             maxYaw = Math.Max(maxYaw, Math.Abs(p.Yaw)); maxPitch = Math.Max(maxPitch, Math.Abs(p.Pitch));
+                            if (i.IsBehind || i.Walk > 1) { True(Math.Abs(p.Pitch) <= 20, "height"); continue; }     // all around the player
                             True(Math.Abs(p.Yaw) <= 46 && Math.Abs(p.Pitch) <= 20, "{0}: target at {1:0.0},{2:0.0}", i.Id, p.Yaw, p.Pitch);
                         }
                 }
@@ -745,7 +756,7 @@ public static partial class CoreTests
     static void NoGarbage()
     {
         AppDomain.MonitoringIsEnabled = true;
-        foreach (string id in new string[] { "wide_flick", "track_react", "switch_move", "speed_grid", "scope_track", "peek", "site_clear", "react_choice", "duel" })
+        foreach (string id in new string[] { "wide_flick", "track_react", "switch_move", "speed_grid", "scope_track", "peek", "site_clear", "react_choice", "duel", "counter_strafe", "peek_out", "rooms" })
         {
             IScenarioRun run = New(id, 60, 1);
             LiveTarget[] live = new LiveTarget[4];
@@ -757,6 +768,7 @@ public static partial class CoreTests
             for (int i = 2000; i < 400000; i++)
             {
                 run.OnMouse(i / 8000.0, (float)(i * 0.0001), 0);
+                if (i % 1000 == 0) run.OnKeys(i / 8000.0, i / 1000 % 4);
                 if (i % 16 == 0) { run.Advance(i / 8000.0); run.GetTargets(live); run.GetOccluders(walls); n++; }
                 if (i % 4000 == 0) run.OnClick(i / 8000.0, live[0].Yaw, live[0].Pitch);
             }
@@ -782,6 +794,7 @@ public static partial class CoreTests
         r.SpeedScale = 0.9; True(!Scenarios.IsRanked(r), "slower"); r.SpeedScale = 1;
         r.ScenarioId = "warm_flick"; True(!Scenarios.IsRanked(r), "warm-up");
         r.ScenarioId = "sens_mix"; True(!Scenarios.IsRanked(r), "mix");
+        r.ScenarioId = "sens_1ff"; True(!Scenarios.IsRanked(r), "test round");
         r.ScenarioId = "nonsense"; True(!Scenarios.IsRanked(r), "unknown");
     }
 }

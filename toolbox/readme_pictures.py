@@ -4,7 +4,7 @@
     python toolbox\\readme_pictures.py --log FILE  read the numbers from a saved output of test.py
 
 Take the screenshots first with toolbox\\shots.py. The numbers come from the simulated players in the tests and from the
-weights in src/Core/SensScore.cs, so a graph never says anything else than the program does.
+weights in src/Core/SensScenarios.cs, so a graph never says anything else than the program does.
 """
 import argparse
 import re
@@ -24,12 +24,13 @@ PICTURES = {
     "targets": "81_targets_custom", "corners": "29_play_corners", "reaction": "45_result_reaction",
     "peek-reaction": "34_peek_out", "peek-result": "45_result_peek",
     "flash": "36_flash_orb", "flash-result": "45_result_flash_late",
+    "clutch": "37_clutch_two", "clutch-result": "45_result_clutch",
     "range": "46_result_range", "scope": "25_play_scope", "leaderboard": "69_online",
 }
 PLAYERS = [("overshooter", "Flies past a lot"), ("shaky tracker", "Shaky when tracking"),
            ("slow arm", "Slow on wide flicks"), ("all-rounder", "All-rounder")]
-GAMES = [("Precise", "Valorant, CS2, Rainbow Six"), ("Between", "Fortnite"), ("Following", "Apex, Overwatch 2")]
-PARTS = [("Speed", "#48CCAA", "#06120E"), ("Precision", "#E8EBED", "#06120E"), ("Tracking", "#1E7D64", "#FFFFFF")]
+GAMES = [("Precise", "Valorant, CS2, Rainbow Six"), ("Between", "Fortnite"), ("Tracking", "Apex, Overwatch 2")]
+PARTS = [("Flicks", "#48CCAA", "#06120E"), ("Small corrections, head line", "#E8EBED", "#06120E"), ("Tracking", "#1E7D64", "#FFFFFF")]
 BACK, TEXT, DIM, LINE, ACCENT, GREY = "#0C1113", "#E8EBED", "#A0A7AB", "#262C2F", "#48CCAA", "#5E676B"
 
 
@@ -45,16 +46,17 @@ def finder_errors(log):
 
 
 def weights(source):
-    """{row: (speed, precision, tracking)} in percent."""
+    """{row: (flicks, small corrections and head line, tracking)} in percent."""
     rows = {}
     for name, _ in GAMES:
         m = re.search(r"double\[\] %s = \{([^}]*)\}" % name, source)
         if not m:
             raise ValueError("no weights called " + name)
         v = [float(x) for x in m.group(1).split(",")]
-        if len(v) != 12 or abs(sum(v) - 100) > 0.01:
-            raise ValueError("the weights of %s are not 12 numbers that add up to 100" % name)
-        rows[name] = (v[0], sum(v[1:7]), sum(v[7:]))
+        if len(v) != 9 or abs(sum(v) - 100) > 0.01:
+            raise ValueError("the weights of %s are not 9 numbers that add up to 100" % name)
+        # wide, short, micro, switch, slow, fast, slow turns, fast turns, head
+        rows[name] = (v[0] + v[1] + v[3], v[2] + v[8], sum(v[4:8]))
     return rows
 
 
@@ -76,8 +78,8 @@ def svg(height, title, body):
 def errors_graph(errors):
     title = "How far off is the sensitivity finder?"
     b = [text(40, 52, title, 26, bold=True), text(40, 82, "Average distance from the simulated player's real best sensitivity. Shorter is better.", 17, DIM),
-         bar(40, 104, 16, 16, GREY), text(64, 118, "speed, misses and time on target only", 16, DIM),
-         bar(392, 104, 16, 16, ACCENT), text(416, 118, "all aim stats", 16, DIM)]
+         bar(40, 104, 16, 16, GREY), text(64, 118, "flicks and one kind of tracking", 16, DIM),
+         bar(392, 104, 16, 16, ACCENT), text(416, 118, "every scenario, same time of play", 16, DIM)]
     scale = 580 / max(max(v) for v in errors.values())
     y = 150
     for player, label in PLAYERS:
@@ -91,11 +93,11 @@ def errors_graph(errors):
 
 def weights_graph(rows):
     title = "What counts in which game"
-    b = [text(40, 52, title, 26, bold=True), text(40, 82, "Share of each kind of stat in the sensitivity score, in percent.", 17, DIM)]
+    b = [text(40, 52, title, 26, bold=True), text(40, 82, "Share of each kind of aiming in the sensitivity score, in percent.", 17, DIM)]
     x = 40
     for name, c, _ in PARTS:
         b += [bar(x, 104, 16, 16, c), text(x + 24, 118, name, 16, DIM)]
-        x += 130
+        x += 44 + 9 * len(name)
     y = 150
     for row, label in GAMES:
         b.append(text(40, y + 27, label, 19))
@@ -125,7 +127,7 @@ def main(argv=None):
         log = a.log.read_text(encoding="utf-8", errors="replace")
     else:
         run = subprocess.run([sys.executable, str(ROOT / "toolbox" / "test.py"), "--filter", "sens"], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, timeout=300)
+                             stdout=subprocess.PIPE, timeout=900)
         log = run.stdout.decode("utf-8", "replace")
         if run.returncode:
             print("The tests failed, so there are no numbers to show.")
@@ -135,7 +137,7 @@ def main(argv=None):
         print("Missing screenshots: %s. Run python toolbox\\shots.py first." % ", ".join(missing))
         return 1
     a.out.mkdir(parents=True, exist_ok=True)
-    source = (ROOT / "src" / "Core" / "SensScore.cs").read_text(encoding="utf-8")
+    source = (ROOT / "src" / "Core" / "SensScenarios.cs").read_text(encoding="utf-8")
     (a.out / "finder-error.svg").write_text(errors_graph(finder_errors(log)), encoding="utf-8", newline="\n")
     (a.out / "finder-weights.svg").write_text(weights_graph(weights(source)), encoding="utf-8", newline="\n")
     screenshots(a.shots, a.out)

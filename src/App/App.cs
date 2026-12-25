@@ -13,6 +13,8 @@ namespace AimTrainer.App
     {
         bool TryRead(out InputEvent e);
         void Clear();
+        /// <summary>Movement keys to report from now on, as scan codes; null = none.</summary>
+        void Listen(int[] keys);
         long Now { get; }
         double PollingHz { get; }
         /// <summary>The device reports positions, not movement (remote desktop, some virtual machines, tablets).</summary>
@@ -25,6 +27,7 @@ namespace AimTrainer.App
         public RealInput(RawMouse m) { Mouse = m; }
         public bool TryRead(out InputEvent e) { return Mouse.TryRead(out e); }
         public void Clear() { Mouse.Clear(); }
+        public void Listen(int[] keys) { Mouse.Listen(keys); }
         public long Now { get { return Clock.Now; } }
         public double PollingHz { get { return Mouse.MeasuredHz; } }
         public bool Inexact { get { return Mouse.AbsoluteDevice; } }
@@ -157,6 +160,7 @@ namespace AimTrainer.App
             P = null;
             foreach (Profile p in Profiles) if (p.Id == Settings.LastProfileId) P = p;
             if (P == null && Profiles.Count == 1) P = Profiles[0];
+            OwnDrills.Names(P);
             if (Data.LoadWarnings != null && Data.LoadWarnings.Count > 0) Tell(Data.LoadWarnings[0]);
         }
 
@@ -184,6 +188,7 @@ namespace AimTrainer.App
         public void Use(Profile p)
         {
             P = p;
+            OwnDrills.Names(p);
             Settings.LastProfileId = p.Id;
             SaveSettings();
             ConnectOnline();
@@ -247,6 +252,7 @@ namespace AimTrainer.App
             while (Win.TryReadKey(out k))
             {
                 if (!k.Down) continue;
+                if (!k.Repeat) i.Scan = k.Scan;
                 if (k.Ctrl) { if (k.VirtualKey == 0x56) i.Paste = true; continue; }
                 switch (k.VirtualKey)
                 {
@@ -294,11 +300,19 @@ namespace AimTrainer.App
         }
 
         /// <summary>The 3D part of a frame. Call from Draw; 2D drawing goes on on top.</summary>
-        public void Begin3D(float vfov, double yaw, double pitch)
+        public void Begin3D(float vfov, double yaw, double pitch, double eyeX = 0)
         {
             D2.End();
             D3.Begin(PixelW, PixelH, vfov, (float)yaw, (float)pitch);
-            D3.Room(Theme.Floor, Theme.Wall, Theme.Grid);
+            D3.Room(Theme.Floor, Theme.Wall, Theme.Grid, (float)eyeX);
+        }
+
+        /// <summary>The same for the drill with rooms; the enemy is part of it, because walls can stand in front of them.</summary>
+        public void BeginRooms(float vfov, double yaw, double pitch, ref LiveWalk w, bool enemy, ref LiveTarget who, SceneColors c)
+        {
+            D2.End();
+            D3.Begin(PixelW, PixelH, vfov, (float)yaw, (float)pitch);
+            D3.Rooms(ref w, Theme.Floor, Theme.Wall, Theme.Grid, enemy, ref who, c.Color, c.Outline, c.OutlineColor);
         }
 
         public void End3D()

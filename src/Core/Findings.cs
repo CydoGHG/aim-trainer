@@ -55,8 +55,9 @@ namespace AimTrainer.Core
                 Add(a, "vanished", (double)x.Expired / x.Shown, duel ? "Losing the duel" : "Too slow for the target",
                     F(duel ? "In {0} of {1} duels the target shot first." : "{0} of {1} targets were gone before you hit them.", x.Expired, x.Shown));
             }
-            Timing(a, x);
-            if (a.Shots >= 15) Accuracy(a);
+            bool walks = x.Drill != null && x.Drill.Info.Walk > 0;
+            if (!walks) Timing(a, x);      // there the player moves, not the target
+            if (a.Shots >= 15 && a.Spray == null && !walks) Accuracy(a);
             if (tracking) Tracking(a);
             if (a.Findings.Count == 0 && !flicks && !tracking && (a.Rounds == null || a.Rounds.Hit < 5))
             {
@@ -90,6 +91,10 @@ namespace AimTrainer.Core
             RoundsResult r = a.Rounds;
             if (r.Played < 8) return;
             if (x.Drill.Figure) { Peeks(a, r); return; }
+            if (x.Drill.Order != null) { Order(a); return; }
+            if (x.Drill.Spray != null) { Spray(a); return; }
+            if (x.Drill.Info.Walk == 2) { if (a.Rooms != null) Rooms(a, r); return; }
+            if (x.Drill.Info.Walk > 0) { Steps(a, x.Drill.Fire > 0); return; }
             if (r.FalseStarts >= 2 && r.FalseStarts >= 0.15 * r.Played)
                 Add(a, "false_start", 0.2 + 1.5 * r.FalseStarts / r.Played, "Clicking before the signal",
                     F("In {0} of {1} tries you clicked before the target changed. Wait until you really see it.", r.FalseStarts, r.Played));
@@ -109,17 +114,185 @@ namespace AimTrainer.Core
                 Good(a, "even_reaction", "Steady reaction", F("Your tries differ by only about {0:0} ms from their average.", r.SpreadMs));
         }
 
+        /// <summary>Walking: standing at the shot, not too long before it, and back behind the wall in time.</summary>
+        static void Steps(RunAnalysis a, bool peek)
+        {
+            const double Quick = 90, Slow = 200;        // ms of standing before the shot
+            const double WayBack = 0.5;                 // seconds that are enough to get behind the wall
+            StepSummary s = a.Steps;
+            int n = s.Rounds.Count;
+            if (n < 8 || s.Shots < 6) return;
+            double all = s.Shots;
+            if (s.Early >= 3 && s.Early >= 0.2 * all)
+                Add(a, "step_early", 0.3 + s.Early / all, "Shooting while still moving",
+                    F("{0} of your {1} first shots came before you stood, typically {2:0} ms too early. Tap the opposite key first, then shoot.", s.Early, s.Shots, s.EarlyMs));
+            if (s.Again >= 3 && s.Again >= 0.15 * all)
+                Add(a, "step_again", 0.35 + s.Again / all, "Holding the opposite key too long",
+                    F("{0} of your {1} first shots came when you had stood for a moment and were already moving again. Only tap the opposite key.", s.Again, s.Shots));
+            if (s.Standing >= 6 && s.LateMs > Slow)
+                Add(a, "step_late", 0.2 + (s.LateMs - Slow) / 500, "Standing too long before the shot",
+                    F("You typically stand for {0:0} ms before you shoot. Bring the crosshair to the target while you still move, then stop and shoot at once.", s.LateMs));
+            if (s.Stops >= 8 && s.Counter < 0.5 * s.Stops)
+                Add(a, "step_slide", 0.15 + 0.25 * (1 - (double)s.Counter / s.Stops), "Stopping without the opposite key",
+                    F("You used the opposite key in {0} of {1} stops. Letting go alone takes about twice as long until a shot is exact.", s.Counter, s.Stops));
+            if (s.Standing >= 6 && s.Beside >= 0.35 * s.Standing)
+                Add(a, "step_beside", 0.1 + 0.8 * s.Beside / s.Standing, "Standing, but beside the target",
+                    F("{0} of {1} first shots missed although you stood. Your feet are fine: look at the target a little longer before you shoot.", s.Beside, s.Standing));
+            if (peek)
+            {
+                int stayed = 0, late = 0;
+                // After a hit in the last moments nobody gets back in time: then the hit was too late, not the way back
+                foreach (StepResult r in s.Rounds) if (r.End == TryEnd.Shot) { if (r.HitT > 0 && r.EndT - r.HitT >= WayBack) stayed++; else late++; }
+                if (stayed >= 3 && stayed >= 0.15 * n)
+                    Add(a, "step_stay", 0.4 + (double)stayed / n, "Staying out after the hit",
+                        F("In {0} of {1} rounds you hit the enemy, but stayed in the open until the others shot you. Press the key back right after the shot.", stayed, n));
+                if (late >= 3 && late >= 0.15 * n)
+                    Add(a, "step_out", 0.1 + (double)late / n, "Too long in the open",
+                        F("In {0} of {1} rounds you were shot because your hit came too late or not at all. If the first shot misses, step back and look again.", late, n));
+            }
+            if (s.Standing >= 0.9 * all) Good(a, "step_stood", "Standing at the shot", F("You stood at {0} of {1} first shots.", s.Standing, s.Shots));
+            if (s.Standing >= 6 && s.LateMs <= Quick) Good(a, "step_timed", "Good timing", F("You typically shoot {0:0} ms after you stand.", s.LateMs));
+        }
+
+        internal static readonly string[] CornerNames = { "left of the door", "right of the door", "behind the box", "behind the wall" };
+
+        /// <summary>The kind of corner this happened at most often, for the size of the group.</summary>
+        static int Worst(int[] bad, int[] all)
+        {
+            int k = 0;
+            double most = -1;
+            for (int i = 0; i < bad.Length; i++)
+            {
+                double share = all[i] < 2 ? 0 : (double)bad[i] / all[i];
+                if (share > most) { most = share; k = i; }
+            }
+            return k;
+        }
+
+        /// <summary>Clear the rooms: which corner was left open or opened too early, and the shot itself.</summary>
+        static void Rooms(RunAnalysis a, RoundsResult r)
+        {
+            RoomSummary s = a.Rooms;
+            if (s.Corners < 10) return;
+            double all = s.Corners;
+            if (s.LeftOpen >= 2 && s.LeftOpen >= 0.06 * all)
+            {
+                int k = Worst(s.OpenAt, s.At);
+                Add(a, "room_open", 0.35 + 1.5 * s.LeftOpen / all, "Leaving a corner open",
+                    F("The corner {0} was in view {1} times, and {2} times you did not look at it within a second. Look into every corner before you go on.", CornerNames[k], s.At[k], s.OpenAt[k]));
+            }
+            if (s.Wide >= 3 && s.Wide >= 0.12 * all)
+            {
+                int k = Worst(s.WideAt, s.At);
+                Add(a, "room_wide", 0.25 + 1.3 * s.Wide / all, "Opening two corners at once",
+                    F("{0} times a second corner came into view before you had checked the first, most often the one {1} ({2} of {3} times). Take a smaller step and check one at a time.", s.Wide, CornerNames[k], s.WideAt[k], s.At[k]));
+            }
+            if (s.Moving >= 3 && s.Moving >= 0.25 * s.Shots)
+                Add(a, "room_moving", 0.3 + 0.8 * s.Moving / s.Shots, "Shooting while still moving",
+                    F("At {0} of {1} enemies you were still walking when you fired first. Tap the opposite key, then shoot.", s.Moving, s.Shots));
+            int late = 0, beside = 0;
+            foreach (RoomResult q in s.Rooms)
+            {
+                if (q.End == TryEnd.Shot) late++;
+                if (q.ShotT > 0 && !q.Moving && !q.FirstHit) beside++;
+            }
+            int still = s.Shots - s.Moving;
+            if (still >= 5 && beside >= 4 && beside >= 0.4 * still)
+                Add(a, "room_beside", 0.2 + 0.7 * beside / still, "Standing, but beside the enemy",
+                    F("{0} of {1} first shots missed although you stood. Keep the crosshair at head height when you open a corner, then the way to the enemy is short.", beside, still));
+            if (late >= 3 && late >= 0.2 * r.Played)
+                Add(a, "room_late", 0.1 + 0.9 * late / r.Played, "They shoot first",
+                    F("In {0} of {1} rooms the enemy had you in view for too long. Bring the crosshair to the corner before it opens.", late, r.Played));
+            if (s.LeftOpen <= 0.04 * all && s.Wide <= 0.08 * all) Good(a, "room_clean", "One corner after the other", F("You checked {0} of {1} corners in time.", s.Corners - s.LeftOpen, s.Corners));
+        }
+
+        /// <summary>Spray: how it started, where it drifted away, and whether it was held to the end.</summary>
+        static void Spray(RunAnalysis a)
+        {
+            SpraySummary s = a.Spray;
+            if (s.Sprays.Count < 3 || s.Fired < 40) return;
+            int all = s.Sprays.Count * s.Magazine;
+            double first = s.FirstShots == 0 ? 0 : (double)s.FirstHits / s.FirstShots, rest = s.RestShots == 0 ? 0 : (double)s.RestHits / s.RestShots;
+            if (first < 0.65)
+                Add(a, "spray_start", 0.6 + 0.8 * (0.8 - first), "The spray starts beside the target",
+                    F("Only {0} of your first {1} bullets hit, although there is hardly any recoil yet. Stop on the target, then press.", s.FirstHits, s.FirstShots));
+            else if (first >= 0.9) Good(a, "spray_first", "Good first bullets", F("{0} of the first {1} bullets of your sprays hit.", s.FirstHits, s.FirstShots));
+            if (s.LetGo >= 2 && all - s.Fired >= 0.2 * all)
+                Add(a, "spray_short", 0.2 + (double)(all - s.Fired) / all, "Letting go too early",
+                    F("You let go in {0} of {1} sprays, and {2:0} % of the bullets were never fired. Here you learn most from the late ones.", s.LetGo, s.Sprays.Count, 100.0 * (all - s.Fired) / all));
+            int lost = 0;
+            for (int i = Math.Max(0, s.DriftFrom - 1); i < s.DriftTo; i++) lost += s.Shots[i] - s.Hits[i];
+            if (s.DriftFrom > 0 && s.DriftTo > SpraySummary.First && lost >= 0.05 * all)
+            {
+                bool side = Math.Abs(s.DriftX) > Math.Abs(s.DriftY);
+                double far = Math.Abs(side ? s.DriftX : s.DriftY);
+                string where = side ? (s.DriftX > 0 ? "to the right" : "to the left") : s.DriftY > 0 ? "too high" : "too low";
+                string pull = side ? "Pull " + (s.DriftX > 0 ? "left" : "right") + " there." : s.DriftY > 0 ? "Pull down further there." : "Pull down less there.";
+                Add(a, side ? "spray_side" : s.DriftY > 0 ? "spray_high" : "spray_low", 0.15 + 1.5 * lost / all, side ? "The spray drifts to the side" : s.DriftY > 0 ? "Not pulling down enough" : "Pulling down too far",
+                    F("From bullet {0} to {1} your shots land {2:0.0} degrees {3} on average. {4}", s.DriftFrom, s.DriftTo, far, where, pull));
+            }
+            else if (s.RestShots >= 30 && rest < 0.6 && first >= 0.65)
+                Add(a, "spray_uneven", 0.15 + 0.6 * (0.8 - rest), "Every spray is different",
+                    F("After the first {0} bullets {1:0} % hit, but there is no side they all drift to. Pull the same way every time, calm and slow.", SpraySummary.First, 100 * rest));
+            if (rest >= 0.8) Good(a, "spray_held", "Spray under control", F("{0} of {1} later bullets hit.", s.RestHits, s.RestShots));
+        }
+
+        /// <summary>The memory drill: was it the order, or the time it took to think of it?</summary>
+        static void Order(RunAnalysis a)
+        {
+            int all = a.Sequences.Count, right = 0, wrong = 0, longest = 0;
+            foreach (SequenceResult q in a.Sequences)
+            {
+                if (q.End == TryEnd.Hit) { right++; longest = Math.Max(longest, q.Length); }
+                if (q.End == TryEnd.WrongShot) wrong++;
+            }
+            if (all < 4) return;
+            string most = longest > 0 ? F(", the longest with {0} targets", longest) : "";
+            if (wrong >= 2)
+                Add(a, "order_lost", 0.3 + 0.9 * wrong / all, "Losing the order",
+                    F("You got {0} of {1} sequences right{2}. {3} times you shot one that was not next.", right, all, most, wrong));
+            else if (right >= all - 1)
+                Good(a, "order_kept", "Good memory", F("You got {0} of {1} sequences right{2}.", right, all, most));
+            if (a.Flicks.Count >= MinFlicks && a.MedianReactionMs > 420)
+                Add(a, "order_slow", 0.1 + (a.MedianReactionMs - 300) / 700, "Thinking before every target",
+                    F("After a hit it takes you {0:0} ms until you move on. When the order is clear, about 250 ms are enough.", a.MedianReactionMs));
+        }
+
+        /// <summary>Median from the reaction to the shot that hit or would have hit, late ones included; 0 with fewer than five.</summary>
+        static double TurnMs(RunAnalysis a)
+        {
+            List<double> l = new List<double>();
+            double fire = 1000 * Drills.Get(a.ScenarioId).Fire;
+            foreach (PeekResult p in a.Peeks)
+                if (p.ReactionMs > 0 && (p.HitMs > 0 || p.LateMs > 0)) l.Add((p.HitMs > 0 ? p.HitMs : fire + p.LateMs) - p.ReactionMs);
+            return l.Count < 5 ? 0 : Analyzer.Median(l);
+        }
+
         /// <summary>Enemies with head and body behind walls.</summary>
         static void Peeks(RunAnalysis a, RoundsResult r)
         {
-            int late = r.TooLate - r.Missed;
+            int late = r.TooLate - r.Missed, met = r.Played - r.OverBefore;
+            if (r.Fights > 0 && r.ShotFirst >= 2 && late >= r.Missed)
+                Add(a, "peek_late", 0.2 + 0.8 * r.ShotFirst / r.Fights, "They shoot first",
+                    F("You lost {0} of {1} fights to someone you had not shot at yet.", late, r.Fights)
+                        + (r.LateMs > 0 ? F(" Your shot came about {0:0.00} s after theirs.", r.LateMs / 1000) : "") + " Take the one who came out first, then move straight on.");
+            if (r.WrongShots >= 2 && r.WrongShots >= 0.2 * r.LeaveShown)
+                Add(a, "wrong_target", 0.3 + (double)r.WrongShots / r.LeaveShown, "Shooting friends",
+                    F("You shot {0} of {1} friends. Look at the colour or the head before you shoot.", r.WrongShots, r.LeaveShown));
+            double way = Drills.Get(a.ScenarioId).Behind && r.ReactionMs > 0 ? TurnMs(a) : 0;
+            if (way > 850)
+                Add(a, "slow_turn", 0.2 + (way - 600) / 600, "Slow turn",
+                    F("Your hand answers after {0:0} ms, but then it takes {1:0} ms more until your shot. Turn in one go, then correct once.", r.ReactionMs, way));
             if (r.FalseStarts >= 2 && r.FalseStarts >= 0.13 * r.Played)
                 Add(a, "false_start", 0.2 + 1.5 * r.FalseStarts / r.Played, "Shooting too soon",
                     F("In {0} of {1} peeks you shot before you could have seen anyone. Every wait is random, so let them come.", r.FalseStarts, r.Played));
-            if (r.Missed >= 3 && r.Missed >= 0.2 * r.Played)
-                Add(a, "peek_missed", 0.1 + 1.2 * r.Missed / r.Played, "First shot beside them",
-                    F("You shot at {0} of {1} enemies without hitting them. One sure shot beats three quick ones.", r.Missed, r.Played));
-            if (late >= 3 && late >= 0.2 * r.Played)
+            if (r.Missed >= 3 && r.Missed >= 0.2 * met || (r.Fights > 0 && r.ShotFirst >= 2 || Scenarios.Get(a.ScenarioId).Lives > 0) && r.Missed >= 2 && r.Missed > late)
+                Add(a, "peek_missed", 0.1 + 1.2 * r.Missed / met, "First shot beside them",
+                    F("You shot at {0} of {1} enemies without hitting them. One sure shot beats three quick ones.", r.Missed, met - r.LeaveShown));
+            bool ends = Scenarios.Get(a.ScenarioId).Lives > 0;      // three lost rounds are always there, only their reason counts
+            if (ends && late >= 2 && late > r.Missed)
+                Add(a, "peek_late", 0.3, "They got too fast", F("You hit {0} enemies. {1} of the 3 you lost shot before you did.", r.Hit, late) + (r.LateMs > 0 ? F(" Your shot came about {0:0.00} s too late.", r.LateMs / 1000) : ""));
+            else if (r.Fights == 0 && way <= 850 && late >= 3 && late >= 0.2 * met)
                 Add(a, "peek_late", 0.1 + 1.2 * late / r.Played, r.ShotFirst >= 0.5 * late ? "They shoot first" : "Gone before your shot",
                     r.ShotFirst == 0 ? F("{0} of {1} enemies were back behind the wall before you shot.", late, r.Played)
                         : F("In {0} of {1} peeks you had not fired when they shot or left.", late, r.Played)
@@ -136,9 +309,12 @@ namespace AimTrainer.Core
                     F("Enemies from the {0} take you {1:0} ms to hit, from the {2} only {3:0} ms.", left ? "left" : "right", Math.Max(r.LeftMs, r.RightMs),
                         left ? "right" : "left", Math.Min(r.LeftMs, r.RightMs)));
             }
+            if (Scenarios.Get(a.ScenarioId).Lives > 0 && r.Hit >= 28) Good(a, "none_away", "You got far", F("{0} enemies. The last ones were about {1:0.0} times as fast as the first.", r.Hit, Math.Pow(Drills.Get(a.ScenarioId).Ramp, r.Played - 1)));
             if (r.Hit >= 8 && r.Heads >= 0.5 * r.Hit)
                 Good(a, "heads", "Good head shots", F("{0} of your {1} hits were on the head.", r.Heads, r.Hit));
-            if (r.Hit >= 0.93 * r.Played) Good(a, "none_away", "Hardly anyone got away", F("You hit {0} of {1} enemies.", r.Hit, r.Played));
+            if (r.Fights > 0 && r.FightsWon >= 0.85 * r.Fights) Good(a, "none_away", "Clutch", F("You won {0} of {1} fights alone against three.", r.FightsWon, r.Fights));
+            else if (r.Hit >= 0.93 * (r.Played - r.LeaveShown)) Good(a, "none_away", "Hardly anyone got away", F("You hit {0} of {1} enemies.", r.Hit, r.Played - r.LeaveShown));
+            if (r.LeaveShown >= 5 && r.WrongShots == 0) Good(a, "friends_safe", "No friend hurt", F("You left all {0} friends alone.", r.LeaveShown));
         }
 
         /// <summary>Flash dodge names one thing only: the one that costs the most.</summary>
@@ -153,10 +329,16 @@ namespace AimTrainer.Core
                 a.Findings.Add(few);
                 return;
             }
+            // A quick one is hardly in view for half a second. Being caught by it says little about the habit, so the others decide.
+            ThrowSummary quick = f.ByKind[(int)FlashKind.Quick];
+            int others = f.Flashes - quick.Count, slipped = others - (f.Dodged - quick.Dodged), fast = quick.Count - quick.Dodged;
+            double blind = others > 0 ? (f.BlindMs * (double)f.Flashes - quick.TotalBlindMs) / others : 0;
+            string note = fast >= 2 && 2 * fast >= quick.Count
+                ? F(" {0} of {1} quick ones caught you too. They are in view for less than 0.5 s, as in real matches: expect them, you can hardly react to them.", fast, quick.Count) : "";
             int caught = f.Flashes - f.Dodged, enemies = r.Played - r.LeaveShown, off = r.Bodies + r.Missed, hasty = r.FalseStarts + r.WrongShots;
             string[] id = { "flash_late", "flash_far", "flash_back", "flash_head", "false_start" };
             double[] cost = {
-                f.BlindMs >= 250 && caught >= 3 ? 0.15 + f.BlindMs / 1500.0 : 0,
+                blind >= 250 && slipped >= 2 ? 0.15 + blind / 1500 : 0,
                 f.Turns >= 5 && f.TurnDeg > 130 ? 0.25 + (f.TurnDeg - 130) / 160 : 0,
                 f.Turns >= 5 && f.TurnDeg <= 130 && f.BackMs > 650 ? 0.2 + (f.BackMs - 650) / 800 : 0,
                 off >= 3 && off >= 0.25 * enemies ? 0.1 + (double)off / enemies : 0,
@@ -171,7 +353,7 @@ namespace AimTrainer.Core
                 {
                     title = "Turned away too late";
                     text = F("{0} of {1} flashes caught you, on average {2:0.0} s blind. ", caught, f.Flashes, f.BlindMs / 1000)
-                        + (f.Turns < 5 ? "You mostly did not turn away at all. Turn as soon as you see the orb." : "Turn at the first sight of the orb, not when you know where it goes.");
+                        + (f.Turns < 5 ? "You mostly did not turn away at all. Turn as soon as you see the flash coming." : "Turn as soon as the flash appears, before you can tell where it will go.") + note;
                 }
                 else if (most == 1) { title = "Turned too far"; text = F("You turn about {0:0} degrees away. {1:0} are enough, and the way back is much shorter then.", f.TurnDeg, AimTrainer.Core.Flash.SafeDeg + 10); }
                 else if (most == 2) { title = "Slow way back"; text = F("After the flash it takes you {0:0.00} s until you look at the gap again. Start back the moment it goes off.", f.BackMs / 1000); }
@@ -183,6 +365,7 @@ namespace AimTrainer.Core
                 Add(a, id[most], cost[most], title, text);
             }
             if (f.Dodged >= 0.8 * f.Flashes) Good(a, "flash_dodged", "Flashes dodged", F("{0} of {1} flashes hardly touched you.", f.Dodged, f.Flashes));
+            else if (others >= 4 && others - slipped >= 0.8 * others) Good(a, "flash_dodged", "Flashes dodged", F("{0} of the {1} slower flashes hardly touched you.", others - slipped, others) + note);
             if (r.Hit >= 0.7 * enemies) Good(a, "heads", "Good head shots", F("{0} of {1} enemies went down with a hit on the head.", r.Hit, enemies));
         }
 
@@ -212,7 +395,8 @@ namespace AimTrainer.Core
         static void Accuracy(RunAnalysis a)
         {
             int misses = a.Shots - a.Hits;
-            if (a.AccuracyPct < 78)
+            // With figures, shots beside them have already been named by enemy.
+            if (a.AccuracyPct < 78 && !a.Findings.Exists(delegate(Finding f) { return f.Id == "peek_missed"; }))
                 Add(a, "low_accuracy", (90 - a.AccuracyPct) / 50, "Too many missed shots",
                     F("{0} of {1} shots missed ({2:0} % hit). Wait until you are on the target, then click.",
                         misses, a.Shots, a.AccuracyPct));
@@ -225,7 +409,7 @@ namespace AimTrainer.Core
             List<FlickResult> fl = a.Flicks;
             int n = fl.Count;
             bool timing = x.Drill != null && (x.Drill.Info.Skill == Skill.Timing || x.Drill.Waits);
-            bool single = x.Drill != null && x.Drill.Count == 1;
+            bool single = x.Drill != null && x.Drill.Count == 1 && x.Drill.Order == null;
 
             // Waiting in front of a runner is not a flick, so landings say nothing there.
             if (!timing)
@@ -416,10 +600,22 @@ namespace AimTrainer.Core
                 case "low_accuracy": return scoped ? List("scope_flick", "micro", "micro_tiny") : List("micro", "micro_tiny", "timing_strafe");
                 case "false_start": return List("react_simple", "react_choice", "react_gonogo");
                 case "wrong_target": return List("react_gonogo", "react_choice", "react_simple");
+                case "step_early": case "step_again": case "step_late": case "step_slide": return List(playedId, "counter_strafe", "peek_out");
+                case "room_open": case "room_wide": case "room_late": return List("rooms", "site_clear", "angle_hold");
+                case "room_moving": return List("counter_strafe", "peek_out", "rooms");
+                case "room_beside": return List("one_tap", "angle_hold", "rooms");
+                case "step_beside": return List("one_tap", "micro", "counter_strafe");
+                case "step_stay": case "step_out": return List("peek_out", "counter_strafe");
+                case "spray_start": return List("one_tap", "range_easy", "spray_light");
+                case "spray_high": case "spray_low": case "spray_side": case "spray_uneven": case "spray_short":
+                    return d != null && d.Spray != null ? List(playedId, "spray_light", "track_smooth") : List("spray_light", "track_smooth", "spray_heavy");
+                case "order_lost": return List("memory", "react_choice", "switch");
+                case "order_slow": return List("switch", "memory", "speed_grid");
                 case "peek_missed": return List("one_tap", "micro", "range_easy");
                 case "flash_late": return List("react_simple", "react_peek", "flash");
                 case "flash_far": case "flash_back": return List("flick_long", "wide_flick", "flash");
                 case "flash_head": return List("one_tap", "range_easy", "micro");
+                case "slow_turn": return List("flick_long", "wide_flick", "turn_around");
                 case "peek_late": return List("react_simple", "speed_single", "reflex");
                 case "one_side": return List("peek", "wide_flick", "react_peek");
                 case "uneven_reaction": return List("react_simple", "reflex", "react_choice");

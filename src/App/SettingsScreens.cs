@@ -167,6 +167,7 @@ namespace AimTrainer.App
         string name, cap, scopeText, optic;
         bool dirty, setDirty;
         readonly ColorRow cross = new ColorRow("cross");
+        readonly MoveKeyRow moveKeys = new MoveKeyRow();
 
         public override void Enter(App a)
         {
@@ -283,9 +284,11 @@ namespace AimTrainer.App
             u.TextMid("Targets", rx, y, Theme.Body, Theme.Text);
             u.TextMid(u.Fit(a.StyleText(a.P.Style), 300, Theme.Body), rr - 100, y, Theme.Body, Theme.Muted, false, 1);
             if (u.Button("Change", rr - 84, y - 16, 84, Theme.Low, Kind.Normal)) { SettingsScreen self = this; a.Go(new TargetScreen(delegate { a.Go(self); })); return; }
-            y += 34;
+            y += 40;
+            moveKeys.Draw(a, u, rx, y, rr, true);
+            y += 30;
             u.Divider(rx, y, rw);
-            y += 32;
+            y += 28;
             double hz = a.Input == null ? 0 : a.Input.PollingHz;
             u.TextMid("Mouse reports", rx, y, Theme.Body, Theme.Text);
             u.TextMid(hz > 0 ? "about " + Num.F(Math.Round(hz / 5) * 5, 0) + " per second" : "move the mouse to measure", rr, y, Theme.Body, Theme.Muted, false, 1);

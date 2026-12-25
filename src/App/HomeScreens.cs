@@ -215,9 +215,11 @@ namespace AimTrainer.App
     {
         CoachReport report;
         DailyPlan plan;
+        AimTrainer.Online.DailyLog daily;
 
         public override void Enter(App a)
         {
+            daily = new AimTrainer.Online.DailyLog(a.P, a.UtcNow);
             report = Coach.Report(a.P);
             plan = Training.Today(a.P, a.LocalNow);
         }
@@ -232,7 +234,7 @@ namespace AimTrainer.App
 
             // Two halves: what to do now | how you are doing, then warm-up | plan below in the same columns
             const float half = 540;
-            float rx = right - half, y = 128;
+            float rx = right - half, y = 116;
             bool tested = a.P.BalancedTestDone || report.HasEnoughData;
             string head, why, label;
             ScenarioInfo next = tested ? Scenarios.Get(report.NextScenarioId) : null;
@@ -255,10 +257,11 @@ namespace AimTrainer.App
                 : (report.RecentTrendPct > 0 ? "Up " : "Down ") + Num.F(Math.Abs(report.RecentTrendPct), 0) + "% lately";
             u.TextMid(note, x + bw + 20, by + Theme.Big / 2, Theme.Small, Theme.Faint);
             u.Text("Your skills", rx, y + 12, Theme.Small, Theme.Faint);
+            if (u.Link("Ranks", right, y + 12, Theme.Small, Theme.Accent, 1)) { a.Go(new RanksScreen()); return; }
             SkillBars(u, report, rx, y + 40, half);
 
-            const float cardH = 168, pad = 24;
-            y = 404;
+            const float cardH = 156, pad = 24;
+            y = 386;
             u.Round(x, y, half, cardH, Theme.RoundPanel, Theme.Panel);
             u.Text("Warm up", x + pad, y + 20, Theme.Lead, Theme.Text, true);
             u.Text("Easy and large first, normal pace at the end.", x + pad, y + 50, Theme.Body, Theme.Muted);
@@ -286,7 +289,9 @@ namespace AimTrainer.App
             if (u.Button(plan.Chosen ? "Open" : "Choose", rx + pad, cy, cell, Theme.Mid, Kind.Normal)) { a.Go(new TrainingScreen()); return; }
             if (plan.Chosen) Dots(u, rx + pad + cell + 24, cy + Theme.Mid / 2, plan.Day.Steps.Count, plan.StepsDone);
 
-            y = 604;
+            if (DailyScreen.Card(a, u, daily, x, y + cardH + 16, Ui.ContentW, 64)) { a.Go(new DailyScreen()); return; }
+
+            y = 624;
             string[] nav = { "All drills", "Training", "Sensitivity finder", "Progress", "Leaderboard", "Settings" };
             float nx = x;
             for (int i = 0; i < nav.Length; i++)
@@ -399,6 +404,8 @@ namespace AimTrainer.App
             if (Filter(u, "All", group == null, ref fx)) group = null;
             foreach (string g in groups) if (Filter(u, g, group == g, ref fx)) group = g;
 
+            if (u.Button("Own drills", x + 160, 28, 116, Theme.Mid, Kind.Normal)) { a.Go(new OwnDrillsScreen()); return; }
+
             string hint = "Numbers are your best ranked runs: full length, normal size and speed.";
             if (group == null) Overview(a, u, x, ref hint); else Rows(a, u, x);
             if (a.Current == this) u.TextMid(hint, x, u.H - 28, Theme.Small, Theme.Faint);
@@ -406,19 +413,20 @@ namespace AimTrainer.App
 
         static bool Filter(Ui u, string s, bool on, ref float x)
         {
-            float w = u.TextW(s, Theme.Small, false) + 24;
+            float w = u.TextW(s, Theme.Small, false) + 19;
             bool over = u.Over(x, 88, w, Theme.Low);
             u.Round(x, 88, w, Theme.Low, Theme.RoundControl, on ? Theme.Hover : Theme.Mix(Theme.Panel, Theme.Raised, u.Ease(x, 88, over)));
             u.TextMid(s, x + w / 2, 104, Theme.Small, on || over ? Theme.Text : Theme.Muted, false, 0.5f);
-            x += w + 8;
+            x += w + 6;
             return over && u.In.Pressed;
         }
 
         /// <summary>Everything at a glance: names and best scores in three even columns.</summary>
         void Overview(App a, Ui u, float x, ref string hint)
         {
-            const float gap = 40, colW = (Ui.ContentW - 2 * gap) / 3, top = 144;
-            int[] cols = Split(groups, 3, 1.6f);
+            const int columns = 4;
+            const float gap = 36, colW = (Ui.ContentW - (columns - 1) * gap) / columns, top = 144;
+            int[] cols = Split(groups, columns, 1.6f);
             float longest = 0, used = 0;
             for (int i = 0; i < groups.Count; i++)
             {

@@ -7,7 +7,7 @@ namespace AimTrainer.App
 {
     public sealed class SensScreen : Screen
     {
-        enum View { Result, Details, Exact }
+        enum View { Result, Details, Exact, Games, Open, New }
 
         static readonly string[] FlickParts = { "Speed", "First shot hits", "Lands close", "Few corrections", "Balanced misses", "Straight path", "Steady pace" };
         static readonly string[] TrackParts = { "On target", "Stays close", "Keeps up", "Calm aim", "Follows turns" };
@@ -18,21 +18,31 @@ namespace AimTrainer.App
         double cm;                  // the value all games are shown for
         bool allOld;                // only points from before the parts were measured
         View view;
-        int picked;
+        int picked, aspect = -1;    // -1 = everything together
+        SensTestPlan open, more;    // the rest of a test that was stopped; what would make a full test out of a quick one
+        bool full;                  // the last test was a full one
 
         public SensResult Result { get { return res; } }
         public void ShowDetails(int step) { view = View.Details; if (step >= 0) picked = step; }
+        public void ShowAspect(int i) { view = View.Details; aspect = i; }
         public void ShowExact() { view = View.Exact; }
+        public void ShowGames() { view = View.Games; }
+        public void ShowResult() { view = View.Result; }
 
         public override void Enter(App a)
         {
-            view = View.Result;
+            open = SensTestPlan.Open(a.P.SensPoints, a.UtcNow);
+            more = SensTestPlan.Extend(a.P.SensPoints, a.UtcNow);
+            view = open != null ? View.Open : View.Result;
+            aspect = -1;
             // The parts are stored, so the same rounds are weighed anew when the player changes the game.
             res = SensFinder.Fit(a.P.SensPoints, a.Cm360, a.UtcNow, a.P.Game);
             cm = res.HasResult ? res.BestCm360 : a.Cm360;
             games = Games.Settings(cm, a.P.Dpi);
             mine = games.Find(delegate(SensSetting s) { return s.Game == a.P.Game; });
             allOld = res.Steps.Count > 0;
+            full = false;
+            foreach (SensAspect q in res.Aspects) if (q.Rounds > SensTestPlan.PartRounds + 6) full = true;
             picked = 0;
             for (int i = 0; i < res.Steps.Count; i++)
             {
@@ -48,6 +58,14 @@ namespace AimTrainer.App
         {
             if (view == View.Details) { Details(a, u); return; }
             if (view == View.Exact) { Exact(a, u); return; }
+            if (view == View.Games) { AllGames(a, u); return; }
+            if (view == View.New)
+            {
+                if (u.Header("Sensitivity finder", null) || u.In.Escape) { view = View.Result; return; }
+                Intro(a, u, u.X0);
+                return;
+            }
+            if (view == View.Open) { Unfinished(a, u); return; }
             float x = u.X0;
             if (u.Header("Sensitivity finder", null)) { a.Home(); return; }
             if (a.P.SensPoints.Count == 0) { Intro(a, u, x); return; }
@@ -82,7 +100,7 @@ namespace AimTrainer.App
             }
             string text = string.IsNullOrEmpty(res.SplitNote) ? res.Explanation : res.Explanation.Replace(res.SplitNote, "");
             y += u.Para(text, x, y, lw, Theme.Body, Theme.Muted) + 14;
-            if (res.Split)
+            if (!string.IsNullOrEmpty(res.SplitNote))
             {
                 float h = u.ParaH(res.SplitNote.Trim(), lw - 32, Theme.Body) + 20;
                 u.Round(x, y, lw, h, Theme.RoundControl, Theme.Panel);
@@ -92,12 +110,96 @@ namespace AimTrainer.App
             if (allOld && res.HasResult)
                 y += u.Para("Your rounds were played before every part of your aim was measured. Play the test again to get the full reasons.", x, y, lw, Theme.Body, Theme.Muted) + 14;
             if (!res.HasResult && !allOld)
-                y += u.Para("Finished rounds are kept. A full test is ten rounds, about five minutes.", x, y, lw, Theme.Body, Theme.Muted) + 14;
-            y = Points(u, "Why", res.Reasons, x, y, lw, Theme.Accent);
-            Points(u, "What speaks against it", res.Against, x, y, lw, Theme.Warn);
+                y += u.Para("Finished rounds are kept. A quick test is ten rounds, about six minutes.", x, y, lw, Theme.Body, Theme.Muted) + 14;
+            bool rows = res.Aspects.Count > 0;
+            y = Points(u, "Why", rows ? First(res.Reasons, 2) : res.Reasons, x, y, lw, Theme.Accent);
+            Points(u, "What speaks against it", rows ? First(res.Against, 1) : res.Against, x, y, lw, Theme.Warn);
 
             Buttons(a, u, x, advice);
-            GameList(a, u, x + 720, 400);
+            if (rows) Aspects(a, u, x + 710, 92, 410); else GameList(a, u, x + 720, 400);
+        }
+
+        static List<string> First(List<string> l, int n) { return l.Count <= n ? l : l.GetRange(0, n); }
+
+        // ---- a test that is not finished ----
+
+        void Unfinished(App a, Ui u)
+        {
+            float x = u.X0, w;
+            if (u.Header("Sensitivity finder", null)) { a.Home(); return; }
+            const int part = SensTestPlan.PartRounds;
+            bool whole = open.Kind == SensKind.Full, fresh = open.Done % part == 0;
+            u.Text(whole && fresh ? "Part " + open.Done / part + " of " + SensTestPlan.Parts + " done" : (whole ? "Full" : "Quick") + " test, " + open.Done + " of " + open.Total + " rounds",
+                x, 130, Theme.Hero, Theme.Text, true);
+            for (int i = 0; i < open.Total; i++)
+            {
+                float cx = x + 6 + i * 18 + i / part * 18;
+                if (i < open.Done) u.Circle(cx, 200, 5, Theme.Accent); else u.Ring(cx, 200, 5, 1.5f, Theme.Faint);
+            }
+            u.Para(whole && fresh ? "Take a break: stand up, loosen your hand, drink something. The rest waits for you, today or in the next days."
+                : "Everything you played is kept. Go on now, or any time in the next two weeks.", x, 230, 640, Theme.Lead, Theme.Muted);
+            int next = part - open.Done % part;
+            if (u.ButtonAuto("Continue", x, 320, Theme.Big, Kind.Primary, out w) || u.In.Enter) { Flows.Sens(a, open); return; }
+            u.TextMid((whole ? "Part " + (open.Done / part + 1) + ": " : "") + Num.Count(next, "round", "rounds") + ", about " + SequenceScreen.Duration(next * (SensTestPlan.RoundSeconds + 8)),
+                x + w + 20, 344, Theme.Small, Theme.Faint);
+            float by = u.H - 74;
+            if (res.HasResult)
+            {
+                if (u.ButtonAuto("Result so far", x, by, Theme.Big, Kind.Normal, out w)) { view = View.Result; return; }
+                x += w + 12;
+            }
+            if (u.ButtonAuto("Start over", x, by, Theme.Big, Kind.Quiet, out w)) Flows.Sens(a, whole ? SensKind.Full : SensKind.Quick);
+        }
+
+        // ---- one row per scenario ----
+
+        /// <summary>
+        /// All scenarios over the same scale of sensitivities, with the recommendation running through them, so a scenario that
+        /// wants something else is seen without reading a number.
+        /// </summary>
+        void Aspects(App a, Ui u, float x, float y, float w)
+        {
+            const float names = 158, side = 84, row = 38;
+            float left = x + names, right = x + w - side;
+            double lo = Math.Log(res.Steps[0].Cm360) - 0.03, hi = Math.Log(res.Steps[res.Steps.Count - 1].Cm360) + 0.03;
+            Func<double, float> px = delegate(double v) { return left + (float)((Math.Max(lo, Math.Min(hi, Math.Log(v))) - lo) / (hi - lo)) * (right - left); };
+            bool advice = res.HasResult && !res.Flat, none = false;
+            u.Text("Every kind of aiming", x, y, Theme.Lead, Theme.Text, true);
+            u.Text("faster", left, y + 34, Theme.Tiny, Theme.Faint);
+            u.Text("slower", right, y + 34, Theme.Tiny, Theme.Faint, false, 1);
+            float top = y + 56, bottom = top + row * res.Aspects.Count;
+            float line = px(advice ? res.BestCm360 : a.Cm360);
+            u.Rect(line - 0.5f, top - 4, 1, bottom - top + 8, Theme.Alpha(advice ? Theme.Accent : Theme.Text, 0.7f));
+            for (int i = 0; i < res.Aspects.Count; i++)
+            {
+                SensAspect q = res.Aspects[i];
+                float cy = top + row * i + row / 2;
+                if (u.Over(x, cy - row / 2, w, row)) u.Round(x - 10, cy - row / 2, w + 20, row, Theme.RoundControl, Theme.Alpha(Theme.Raised, 0.6f));
+                u.TextMid(q.Name, x, cy, Theme.Small, q.Pull != 0 ? Theme.Text : Theme.Muted, q.Pull != 0);
+                u.Rect(left, cy - 0.5f, right - left, 1, Theme.Line);
+                string say = "open";
+                if (q.Clear)
+                {
+                    float a0 = px(q.LowCm360), a1 = px(q.HighCm360);
+                    uint c = q.Pull != 0 ? Theme.Warn : Theme.Text;
+                    u.Round(a0, cy - 3, Math.Max(6, a1 - a0), 6, 3, Theme.Alpha(c, 0.35f));
+                    u.Circle(px(q.BestCm360), cy, 5, c);
+                    say = q.Edge ? (Math.Log(q.BestCm360) < (lo + hi) / 2 ? Num.F(q.BestCm360, 0) + " or faster" : Num.F(q.BestCm360, 0) + " or slower") : Num.F(q.BestCm360, 0) + " cm";
+                }
+                else none = true;
+                if (!q.Clear && q.Pull != 0) say = q.Pull < 0 ? "faster" : "slower";
+                u.TextMid(say, x + w, cy, Theme.Small, q.Clear || q.Pull != 0 ? Theme.Text : Theme.Faint, false, 1);
+                if (u.Clicked(x, cy - row / 2, w, row)) { view = View.Details; aspect = i; }
+            }
+            string note = advice ? "The line is the recommendation." : "The line is your current value.";
+            if (none) note += full ? " Open: too close to call, even after a full test." : " Open: too close to call. The full test can tell.";
+            u.Para(note, x, bottom + 12, w, Theme.Small, Theme.Faint);
+        }
+
+        void AllGames(App a, Ui u)
+        {
+            if (u.Header("Sensitivity finder", null) || u.In.Escape) { view = View.Result; return; }
+            GameList(a, u, u.X0, 620);
         }
 
         int Rounds() { int n = 0; foreach (SensStep s in res.Steps) n += s.Rounds; return n; }
@@ -105,10 +207,13 @@ namespace AimTrainer.App
         void Intro(App a, Ui u, float x)
         {
             u.Text("Which sensitivity do you aim best with?", x, 130, Theme.Hero, Theme.Text, true);
-            u.Para("You play ten short rounds, each with a slightly different sensitivity, slower and faster than yours. You are not told which one is which, so habit and expectation stay out of it.", x, 188, 640, Theme.Lead, Theme.Muted);
-            u.Para("Not only hits count: speed, flying past, corrections, shaking and following are measured too, weighed for your game. Every value comes twice, so getting warm or tired cancels out.", x, 276, 640, Theme.Lead, Theme.Muted);
-            if (u.Button("Start the test", x, 378, 200, Theme.Big, Kind.Primary) || u.In.Enter) { Flows.Sens(a, false); return; }
-            u.TextMid("About 5 minutes. Warm up first for the best result.", x + 220, 402, Theme.Small, Theme.Faint);
+            u.Para("Every round has another sensitivity, slower or faster than yours, and nine kinds of aiming in a row: wide and short flicks, tiny corrections, switching, slow and fast tracking, turns, and heads on a line. You are not told which sensitivity you play, so habit stays out of it.", x, 188, 680, Theme.Lead, Theme.Muted);
+            u.Para("Not only hits count: speed, flying past, corrections, shaking and lag are measured too, weighed for your game.", x, 304, 680, Theme.Lead, Theme.Muted);
+            if (u.Button("Quick test", x, 392, 200, Theme.Big, Kind.Primary) || u.In.Enter) { Flows.Sens(a, SensKind.Quick); return; }
+            u.TextMid("6 minutes of play. Finds your best sensitivity overall.", x + 220, 416, Theme.Body, Theme.Muted);
+            if (u.Button("Full test", x, 452, 200, Theme.Big, Kind.Normal)) { Flows.Sens(a, SensKind.Full); return; }
+            u.TextMid("17 minutes of play in three parts, today or spread over days. Tells each kind of aiming apart.", x + 220, 476, Theme.Body, Theme.Muted);
+            u.Text("Warm up first for the best result.", x, 524, Theme.Small, Theme.Faint);
         }
 
         static float Points(Ui u, string title, List<string> l, float x, float y, float w, uint dot)
@@ -142,7 +247,12 @@ namespace AimTrainer.App
             }
             if (!res.HasResult)
             {
-                if (u.ButtonAuto("Play the test", x, by, Theme.Big, Kind.Primary, out w)) { Flows.Sens(a, false); return; }
+                if (u.ButtonAuto("Play the test", x, by, Theme.Big, Kind.Primary, out w)) { Flows.Sens(a, SensKind.Quick); return; }
+                x += w + 12;
+            }
+            if (open != null)
+            {
+                if (u.ButtonAuto("Continue the test", x, by, Theme.Big, change ? Kind.Normal : Kind.Primary, out w)) { Flows.Sens(a, open); return; }
                 x += w + 12;
             }
             if (res.Steps.Count > 0)
@@ -150,10 +260,23 @@ namespace AimTrainer.App
                 if (u.ButtonAuto("Details", x, by, Theme.Big, Kind.Normal, out w)) { view = View.Details; return; }
                 x += w + 12;
             }
-            if (!res.HasResult) return;
-            if (u.ButtonAuto("Refine, 2 minutes", x, by, Theme.Big, change ? Kind.Quiet : Kind.Normal, out w)) { Flows.Sens(a, true); return; }
-            x += w + 12;
-            if (u.ButtonAuto("Full test again", x, by, Theme.Big, Kind.Quiet, out w)) Flows.Sens(a, false);
+            if (res.Aspects.Count > 0)
+            {
+                if (u.ButtonAuto("Other games", x, by, Theme.Big, Kind.Normal, out w)) { view = View.Games; return; }
+                x += w + 12;
+            }
+            if (!res.HasResult || open != null) return;
+            if (more != null)
+            {
+                if (u.ButtonAuto("Make it a full test", x, by, Theme.Big, Kind.Normal, out w)) { Flows.Sens(a, more); return; }
+                x += w + 12;
+            }
+            if (res.Aspects.Count > 0)
+            {
+                if (u.ButtonAuto("Refine, 3 minutes", x, by, Theme.Big, more != null ? Kind.Quiet : Kind.Normal, out w)) { Flows.Sens(a, SensKind.Refine, res); return; }
+                x += w + 12;
+            }
+            if (u.ButtonAuto("New test", x, by, Theme.Big, Kind.Quiet, out w)) view = View.New;
         }
 
         void Use(App a, double sens, string say)
@@ -245,18 +368,19 @@ namespace AimTrainer.App
         {
             float x = u.X0;
             if (u.Header("What was measured", null) || u.In.Escape) { view = View.Result; return; }
-            Curve(a, u, x, 96, 620, 440);
+            Curve(a, u, x, 96, 620, 440, aspect < 0 ? null : res.Aspects[aspect]);
             const float w = 420;
             float px = x + 700, y = 96;
             SensStep s = res.Steps[picked];
             u.Text("At " + Cm(s.Cm360), px, y, Theme.Lead, Theme.Text, true);
-            u.Text("score " + Num.F(s.Score, 0) + ", " + Num.Count(s.Rounds, "round", "rounds"), px + w, y + 3, Theme.Small, Theme.Muted, false, 1);
+            u.Text("score " + Num.F(aspect < 0 ? s.Score : At(res.Aspects[aspect], s.Cm360), 0) + ", " + Num.Count(s.Rounds, "round", "rounds"), px + w, y + 3, Theme.Small, Theme.Muted, false, 1);
             y += 34;
             if (s.Parts == null)
             {
                 u.Para("These rounds only hold a total score. They were played before every part of your aim was measured. Play the test again to see the parts here.", px, y, w, Theme.Body, Theme.Muted);
                 return;
             }
+            if (res.Aspects.Count > 0) { Kinds(a, u, px, y, w); return; }
             float[] v = SensScore.List(s.Parts);
             double[] weight = SensScore.Weights(a.P.Game);
             double flick = 0, all = 0;
@@ -268,6 +392,54 @@ namespace AimTrainer.App
             u.Para("The shares are for " + Games.Get(a.P.Game).Name + ". Steady pace and following turns are shown but do not count: over one short round they are mostly chance.",
                 x, 566, 620, Theme.Small, Theme.Faint);
         }
+
+        static readonly string[] AllParts = { "Speed", "First shot hits", "Lands close", "Few corrections", null, "Straight path", null, "On target", "Stays close", "Keeps up", "Calm aim", "Follows turns", "Keeps the height" };
+
+        /// <summary>The scenarios at the picked sensitivity; the chosen one opens into its parts.</summary>
+        void Kinds(App a, Ui u, float x, float y, float w)
+        {
+            const float row = 28;
+            u.Text("100 is best in every row. Click a kind of aiming to see its curve and parts.", x, y, Theme.Small, Theme.Faint);
+            y += 30;
+            for (int i = -1; i < res.Aspects.Count; i++)
+            {
+                SensAspect q = i < 0 ? null : res.Aspects[i];
+                double v = q == null ? res.Steps[picked].Score : At(q, res.Steps[picked].Cm360);
+                bool on = i == aspect;
+                if (on || u.Over(x, y, w, row)) u.Round(x - 10, y, w + 20, row, Theme.RoundControl, on ? Theme.Raised : Theme.Panel);
+                u.TextMid(q == null ? "Everything" : q.Name, x, y + row / 2, Theme.Small, on ? Theme.Text : Theme.Muted, on);
+                u.TextMid(q == null ? "" : Num.F(q.Weight, 0) + "%", x + 204, y + row / 2, Theme.Tiny, Theme.Faint, false, 1);
+                u.Round(x + 220, y + row / 2 - 3, w - 264, 6, 3, Theme.Line);
+                if (v > 0) u.Round(x + 220, y + row / 2 - 3, Math.Max(6, (w - 264) * (float)(v / 100)), 6, 3, Theme.Accent);
+                u.TextMid(v > 0 ? Num.F(v, 0) : "\u2013", x + w, y + row / 2, Theme.Small, Theme.Text, false, 1);
+                if (u.Clicked(x, y, w, row)) aspect = i;
+                y += row;
+            }
+            y += 16;
+            if (aspect < 0)
+            {
+                u.Para("The small percentages are how much each kind counts in " + Games.Get(a.P.Game).Name + ".", x, y, w, Theme.Small, Theme.Faint);
+                return;
+            }
+            SensAspect p = res.Aspects[aspect];
+            int at = Index(p, res.Steps[picked].Cm360);
+            u.Text(p.Name + ", part by part", x, y, Theme.Body, Theme.Text, true);
+            y += 26;
+            if (at < 0 || p.Parts[at] == null) return;
+            float[] f = SensScore.List(p.Parts[at]);
+            List<string> names = new List<string>(), shown = new List<string>();
+            List<double> values = new List<double>();
+            for (int m = 0; m < f.Length; m++)
+                if (f[m] >= 0 && AllParts[m] != null && p.Uses(m)) { names.Add(AllParts[m]); values.Add(f[m]); shown.Add(Num.F(f[m], 0)); }
+            u.Bars(names.ToArray(), values.ToArray(), shown.ToArray(), 100, Theme.Accent, x, y, w, 26, 150);
+        }
+
+        static int Index(SensAspect q, double cm)
+        {
+            for (int i = 0; i < q.Cm.Length; i++) if (Math.Abs(q.Cm[i] / cm - 1) < 0.01) return i;
+            return -1;
+        }
+        static double At(SensAspect q, double cm) { int i = Index(q, cm); return i < 0 ? 0 : q.Score[i]; }
 
         static float Part(Ui u, string title, double share, string[] names, float[] v, int from, float x, float y, float w)
         {
@@ -284,10 +456,16 @@ namespace AimTrainer.App
             return y + 26 + 28 * names.Length;
         }
 
-        void Curve(App a, Ui u, float x, float y, float w, float h)
+        /// <summary>of: one scenario, null = everything together.</summary>
+        void Curve(App a, Ui u, float x, float y, float w, float h, SensAspect of)
         {
             List<SensStep> steps = res.Steps;
-            u.Text("Score at each sensitivity", x, y, Theme.Body, Theme.Text, true);
+            if (of != null)
+                steps = steps.FindAll(delegate(SensStep s) { return At(of, s.Cm360) > 0; }).ConvertAll(delegate(SensStep s) { SensStep q = new SensStep(); q.Cm360 = s.Cm360; q.Score = At(of, s.Cm360); return q; });
+            if (steps.Count == 0) return;
+            int chosen = steps.FindIndex(delegate(SensStep s) { return Math.Abs(s.Cm360 / res.Steps[picked].Cm360 - 1) < 0.01; });
+            bool clear = of == null ? res.HasResult && !res.Flat : of.Clear;
+            u.Text(of == null ? "Score at each sensitivity" : of.Name + ": score at each sensitivity", x, y, Theme.Body, Theme.Text, true);
             float left = x + 40, right = x + w - 10, top = y + 48, bottom = y + h - 42;
             double lo = Math.Log(steps[0].Cm360) - 0.06, hi = Math.Log(steps[steps.Count - 1].Cm360) + 0.06, min = 100, max = 0;
             foreach (SensStep s in steps) { min = Math.Min(min, s.Score); max = Math.Max(max, s.Score); }
@@ -302,11 +480,11 @@ namespace AimTrainer.App
                 u.TextMid(Num.F(g, 0), left - 8, gy, Theme.Tiny, Theme.Faint, false, 1);
             }
             Func<double, float> px = delegate(double v) { return left + (float)((Math.Max(lo, Math.Min(hi, Math.Log(v))) - lo) / (hi - lo)) * (right - left); };
-            if (res.HasResult && !res.Flat)
+            if (clear)
             {
-                float a0 = px(res.LowCm360), a1 = px(res.HighCm360);
+                float a0 = px(of == null ? res.LowCm360 : of.LowCm360), a1 = px(of == null ? res.HighCm360 : of.HighCm360);
                 u.Rect(a0, top, Math.Max(2, a1 - a0), bottom - top, Theme.Alpha(Theme.Accent, 0.16f));
-                u.Text("recommended", Math.Max(left + 36, Math.Min(right - 36, (a0 + a1) / 2)), top - 20, Theme.Tiny, Theme.Accent, false, 0.5f);
+                u.Text(of == null ? "recommended" : "best here", Math.Max(left + 36, Math.Min(right - 36, (a0 + a1) / 2)), top - 20, Theme.Tiny, Theme.Accent, false, 0.5f);
             }
             float[] p = new float[steps.Count * 2];
             for (int i = 0; i < steps.Count; i++)
@@ -322,9 +500,10 @@ namespace AimTrainer.App
             for (int i = 0; i < steps.Count; i++)
             {
                 u.Circle(p[i * 2], p[i * 2 + 1], 7, Theme.Bg);
-                u.Circle(p[i * 2], p[i * 2 + 1], i == picked ? 6 : 5, i == picked ? Theme.Accent : Theme.Text);
+                u.Circle(p[i * 2], p[i * 2 + 1], i == chosen ? 6 : 5, i == chosen ? Theme.Accent : Theme.Text);
                 if (p[i * 2] - lastLabel > 34) { u.Text(Num.F(steps[i].Cm360, 0), p[i * 2], bottom + 6, Theme.Tiny, Theme.Faint, false, 0.5f); lastLabel = p[i * 2]; }
-                if (u.Clicked(p[i * 2] - 22, top, 44, bottom - top + 24)) picked = i;
+                int j = i;
+                if (u.Clicked(p[i * 2] - 22, top, 44, bottom - top + 24)) picked = res.Steps.FindIndex(delegate(SensStep s) { return Math.Abs(s.Cm360 / steps[j].Cm360 - 1) < 0.01; });
                 if (u.Over(p[i * 2] - 14, top, 28, bottom - top))
                     u.Tooltip(new string[] { Num.F(steps[i].Cm360, 1) + " cm/360", "Score " + Num.F(steps[i].Score, 0) }, p[i * 2], p[i * 2 + 1] - 30);
             }

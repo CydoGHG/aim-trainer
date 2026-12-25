@@ -125,8 +125,8 @@ namespace AimTrainer.Core
             {
                 if (s == null || s.Mode == "sens" || s.Mode == "refine") continue;
                 ScenarioInfo i = Scenarios.Get(s.ScenarioId);
-                if (i != null && (i.Rounds > 0 ? s.Rounds < i.Rounds : s.Duration < 15)) continue;      // broken off
-                if (i != null && !i.IsWarmup && s.ScenarioId != Drills.MixId) l.Add(s);
+                if (i != null && (i.Rounds > 0 ? !Scenarios.Ended(i, s.Rounds, s.Won) : s.Duration < 15)) continue;      // broken off
+                if (i != null && !i.IsWarmup && !Drills.IsTest(s.ScenarioId)) l.Add(s);
             }
             l.Sort(delegate(RunSummary a, RunSummary b) { return b.StartedUtc.CompareTo(a.StartedUtc); });
             return l;
@@ -382,6 +382,15 @@ namespace AimTrainer.Core
                 case "flash_late": unit = " ms blind"; return s.BlindMs;
                 case "flash_back": case "flash_far": unit = " ms"; return s.BackMs;
                 case "peek_missed": case "peek_late": case "flash_head": unit = " lost peeks"; return Math.Max(0, s.Rounds - s.Won);
+                case "step_early": case "step_again": unit = " shots while moving"; return Math.Max(0, s.StepShots - s.StillShots);
+                case "room_open": unit = " corners left open"; return s.LeftOpen;
+                case "room_wide": unit = " times two corners"; return s.WideCorners;
+                case "room_moving": case "room_beside": case "room_late": unit = " lost rooms"; return Math.Max(0, s.Rounds - s.Won);
+                case "step_late": case "step_slide": case "step_beside": case "step_stay": case "step_out": unit = " lost rounds"; return Math.Max(0, s.Rounds - s.Won);
+                case "spray_start": case "spray_high": case "spray_low": case "spray_side": case "spray_uneven": case "spray_short": unit = " lost bullets"; return Math.Max(0, s.Rounds - s.Won);
+                case "order_lost": unit = " lost targets"; return Math.Max(0, s.Rounds - s.Won);
+                case "order_slow": unit = " ms"; return s.MedianReactionMs;
+                case "slow_turn": unit = " ms"; return s.MedianMs;
                 case "wrong_target": unit = " wrong shots"; return s.WrongShots;
                 case "crosshair_height": unit = " degrees"; return s.PlacementHeightDeg;
                 case "tracking_lag": unit = " ms"; return s.LagMs;

@@ -341,8 +341,8 @@ namespace AimTrainer.Core
 
         static bool Whole(RunSummary r, double seconds)
         {
-            int rounds = Drills.Get(r.ScenarioId).Info.Rounds;
-            return rounds > 0 ? r.Rounds >= rounds : r.Duration >= 0.9 * seconds;
+            ScenarioInfo i = Drills.Get(r.ScenarioId).Info;
+            return i.Rounds > 0 ? Scenarios.Ended(i, r.Rounds, r.Won) : r.Duration >= 0.9 * seconds;
         }
 
         static bool Reached(ProgramDay d, RunSummary s)

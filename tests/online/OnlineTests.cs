@@ -129,6 +129,7 @@ static class OnlineTests
         Test("nothing is sent while disabled", Disabled);
         Test("turning off stops a request", TurnOff);
         Test("only ranked runs are sent", OnlyRanked);
+        Test("own drills are never sent", OwnNeverSent);
         Test("offline scores are kept, best per drill, and sent later", Offline);
         Test("tries again after errors, waiting longer", Retry);
         Test("Retry-After is respected", RetryAfter);
@@ -143,12 +144,14 @@ static class OnlineTests
         Test("damaged files", DamagedFiles);
         Test("rename", Rename);
         Test("delete, also offline and while disabled", Delete);
+        Test("the queue file is never missing", NeverMissing);
         Test("nothing is lost when the app closes at once", CloseAtOnce);
         Test("delete without a usable key says so", DeleteWithoutKey);
         Test("a drill the server does not know yet", UnknownDrill);
         Test("names", Names);
         Test("the drill of the day", DailyRule);
         Test("daily runs", DailyRuns);
+        Test("tries, best and days in a row", DailyTries);
         Test("daily scores that come too late or too early", DailyClosed);
         Test("the course of a run is sent", CourseSent);
         Test("a course is loaded", CourseLoaded);
@@ -330,6 +333,52 @@ static class OnlineTests
             b.Submit(null, null);
             Thread.Sleep(300);
             Same(0, s.Requests.Length, "requests");
+        }
+    }
+
+    static void OwnNeverSent()
+    {
+        DateTime noon = DateTime.UtcNow.Date.AddHours(12);
+        string real = Daily.DrillId(noon);
+        List<OwnDrill> all = new List<OwnDrill>();
+        // Made here, and pasted from a friend who gave it the name or the id of the drill of the day
+        foreach (string name in new string[] { "Mine", Scenarios.Get(real).Name, real })
+        {
+            OwnDrill o = new OwnDrill(), pasted;
+            OwnSpec spec = OwnDrills.Start();
+            spec.Count = 1 + all.Count;
+            o.Id = OwnDrills.Id(spec); o.Name = name;
+            Check(OwnDrills.TryImport(OwnDrills.Code(o), out pasted) && pasted.Name == name && OwnDrills.Is(pasted.Id), "pasted: " + name);
+            OwnDrills.Name(pasted.Id, pasted.Name);
+            Same(name, Scenarios.Get(pasted.Id).Name, "its name");
+            all.Add(pasted);
+        }
+        // A code cannot carry the id of a real drill
+        OwnDrill fake = new OwnDrill();
+        fake.Id = real; fake.Name = "Fake";
+        Same(null, OwnDrills.Code(fake), "no code for a real id");
+
+        string d = Folder();
+        using (FakeServer s = new FakeServer())
+        using (OnlineBoard b = Board(s.Url, d))
+        {
+            foreach (OwnDrill o in all)
+            {
+                // Worst case: the run claims to be ranked and has the day and the seed of the challenge
+                RunSummary r = DailyRun(noon, 500);
+                r.ScenarioId = o.Id;
+                b.Submit(Player("p1"), r, new int[] { 0, 500 });
+                b.SubmitDaily(Player("p1"), r, Daily.Seed(noon), new int[] { 0, 500 });
+            }
+            Thread.Sleep(300);
+            Same(0, s.Requests.Length, "requests");
+            // The same run of the real drill is sent, and it is the only thing that ever was in the queue
+            b.Submit(Player("p1"), DailyRun(noon, 500));
+            b.SubmitDaily(Player("p1"), DailyRun(noon, 500), Daily.Seed(noon), null);
+            Until(delegate { return Scores(s) == 2; }, "the real drill");
+            Thread.Sleep(200);
+            foreach (FakeServer.Request q in s.Requests) Check(!q.Body.Contains("own_") && !q.Path.Contains("own_"), "sent: " + q.Path + " " + q.Body);
+            Same(2, Scores(s), "scores");
         }
     }
 
@@ -668,8 +717,57 @@ static class OnlineTests
                 b.Submit(Player("p1"), Run("micro", 50));
                 Until(delegate { return Scores(s) == n + 1; }, "new score");
                 Check(s.Requests[s.Requests.Length - 1].Headers["X-Player"] != id, "a new player");
-                Check(!File.ReadAllText(Path.Combine(d, "online", "queue.json")).Contains("Key\":\""), "old key is gone");
+                Check(!ReadQueue(d).Contains("Key\":\""), "old key is gone");
             }
+        }
+    }
+
+    /// <summary>The app may be replacing the file right now: that can make it busy for a moment, but it must never be missing.</summary>
+    static string ReadQueue(string dir)
+    {
+        for (int tries = 0; ; tries++)
+        {
+            try
+            {
+                using (FileStream f = new FileStream(Path.Combine(dir, "online", "queue.json"), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader r = new StreamReader(f)) return r.ReadToEnd();
+            }
+            catch (FileNotFoundException) { throw; }
+            catch (IOException) { if (tries >= 50) throw; }
+            catch (UnauthorizedAccessException) { if (tries >= 50) throw; }
+            Thread.Sleep(10);
+        }
+    }
+
+    static void NeverMissing()
+    {
+        string d = Folder(), queue = Path.Combine(d, "online", "queue.json");
+        int looks = 0, missing = 0;
+        using (FakeServer s = new FakeServer())
+        {
+            using (OnlineBoard b = Board(s.Url, d))
+            {
+                b.Submit(Player("p1"), Run("micro", 1));
+                Until(delegate { return File.Exists(queue); }, "first file");
+                bool stop = false;
+                Thread watch = new Thread(delegate() { while (!Volatile.Read(ref stop)) { looks++; if (!File.Exists(queue)) missing++; } });
+                watch.Start();
+                for (int i = 2; i < 150; i++)
+                {
+                    int n = i;
+                    b.Submit(Player("p1"), Run("micro", i));
+                    Until(delegate { return Scores(s) >= n; }, "score " + i);
+                }
+                Volatile.Write(ref stop, true);
+                watch.Join();
+            }
+            Check(missing == 0, "missing in " + missing + " of " + looks + " looks: a crash then loses what is waiting");
+            // What an older version left behind when it stopped in the middle of a change
+            string tmp = queue + ".tmp";
+            if (File.Exists(queue)) File.Delete(queue);
+            File.WriteAllText(tmp, "{\"Version\":1,\"Scores\":[{\"Profile\":\"p1\",\"Name\":\"Alex\",\"Drill\":\"switch\",\"Score\":321,\"Accuracy\":80}]}");
+            int before = Scores(s);
+            using (OnlineBoard b = Board(s.Url, d)) Until(delegate { return Scores(s) == before + 1; }, "the waiting score is sent");
         }
     }
 
@@ -859,6 +957,39 @@ static class OnlineTests
             Check(seen.Add(id) && info != null && !info.IsWarmup && !info.IsScoped && Daily.Seed(at) >= 0 && Daily.Seed(at) != Daily.Seed(at.AddDays(1)), id);
         }
         Check(Daily.DrillId(new DateTime(1960, 1, 1)) != null, "before 1970");
+    }
+
+    static RunSummary Try(int day, double score) { RunSummary r = Run("micro", score); r.Day = day; return r; }
+
+    static void DailyTries()
+    {
+        DateTime now = new DateTime(2026, 12, 24, 23, 59, 30, DateTimeKind.Utc);
+        int today = Daily.DayNumber(now);
+        Profile p = Player("p1");
+        DailyLog l = new DailyLog(p, now);
+        Check(l.Best == null && l.Tries.Count == 0 && l.Streak == 0 && Array.IndexOf(l.Week, true) < 0, "nothing played");
+        p.History.Add(Run("micro", 999));                                   // an ordinary run
+        foreach (int ago in new int[] { 9, 5, 3, 2, 1 }) p.History.Add(Try(today - ago, 100));
+        l = new DailyLog(p, now);
+        Same(3, l.Streak, "a day that is not over does not end the row");
+        Check(l.Best == null && l.Tries.Count == 0, "no try today");
+        p.History.Add(Try(today, 50)); p.History.Add(Try(today, 80)); p.History.Add(Try(today, 80)); p.History.Add(Try(today, 60));
+        l = new DailyLog(p, now);
+        Check(l.Streak == 4 && l.Tries.Count == 4 && l.Tries[0].Score == 60 && l.Best == p.History[7], "the first of the best tries, newest first");
+        Same("False True False True True True True", string.Join(" ", Array.ConvertAll(l.Week, delegate(bool b) { return b.ToString(); })), "week");
+        Check(DailyLog.Left(now) == TimeSpan.FromSeconds(30), "time left");
+        l = new DailyLog(p, now.AddSeconds(30));
+        Check(l.Tries.Count == 0 && l.Best == null && l.Streak == 4 && DailyLog.Left(now.AddSeconds(30)) == TimeSpan.FromDays(1), "midnight");
+        Same(0, new DailyLog(p, now.AddDays(2)).Streak, "a missed day ends it");
+
+        RunRecord r = new RunRecord();
+        r.StartedUtc = now; r.ScenarioId = Daily.DrillId(now); r.Seed = Daily.Seed(now);
+        Same(today, DailyLog.DayOf(r, true), "a try");
+        Same(0, DailyLog.DayOf(r, false), "not ranked");
+        r.Seed++;
+        Same(0, DailyLog.DayOf(r, true), "other targets");
+        r.Seed--; r.StartedUtc = now.AddMinutes(1);
+        Same(0, DailyLog.DayOf(r, true), "started after midnight");
     }
 
     static void DailyRuns()

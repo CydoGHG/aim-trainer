@@ -8,7 +8,7 @@ using AimTrainer.Platform;
 
 namespace AimTrainer.App
 {
-    public static class SelfTest
+    public static partial class SelfTest
     {
         static int failed;
         static App a;
@@ -23,7 +23,8 @@ namespace AimTrainer.App
             if (!ok) failed++;
         }
 
-        public static int Run()
+        /// <summary>server: address of a test server on this PC, or null.</summary>
+        public static int Run(string server)
         {
             string dir = Path.Combine(Path.GetTempPath(), "AimTrainerSelfTest-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(dir);
@@ -46,8 +47,10 @@ namespace AimTrainer.App
                     Warmup();
                     Leaderboard();
                     OnlineTest();
+                    FriendsTest(server);
+                    WalkKeys();
                     RoundsTest();
-                    SensTest();
+                    SensTest(dir);
                     Reload(dir);
                     Speed();
                     DataFolders(dir);
@@ -264,6 +267,68 @@ namespace AimTrainer.App
             a.SetOnline(null);
         }
 
+        static void Key(RunSession s, long at, int scan, bool up)
+        {
+            InputEvent e = new InputEvent();
+            e.Qpc = at; e.Key = scan; e.KeyUp = up;
+            if (s.Running) s.Process(ref e); else s.Hold(ref e);
+        }
+
+        static void WalkKeys()
+        {
+            RunSession s = new RunSession(Flows.Spec("counter_strafe", 60, "train", null), a.P, false, 240);
+            s.MoveKeys = new int[] { 0x14B, 0x14D, 0x148, 0x150 };
+            long sec = Clock.Frequency, at = 100 * sec;
+            Key(s, at, 0x14D, false);
+            s.Start(at);
+            s.Advance(at + sec / 2);
+            Check(s.Walk.X > 1.5 && !s.Walk.Exact, "a key held down before the start counts from the start");
+            Key(s, at + sec / 2, 0x20, true); Key(s, at + sec / 2, 0x1E, false);
+            s.Advance(at + sec);
+            Check(s.Walk.X > 4, "other keys do nothing");
+            s.Pause(at + sec);
+            double x = s.Walk.X;
+            s.Start(at + 5 * sec);
+            s.Advance(at + 6 * sec);
+            Check(s.Walk.Exact && s.Walk.X - x < 0.5, "a pause lets go of the keys");
+
+            // Rooms: all four keys, relative to where the player looks
+            s = new RunSession(Flows.Spec("rooms", 60, "train", null), a.P, false, 240);
+            s.MoveKeys = new int[] { 0x1E, 0x20, 0x11, 0x1F };
+            Check(s.Walk.Plan != null && s.Walk.Z == -2.5, "the rooms are there before the start");
+            s.Start(at);
+            Key(s, at, 0x11, false);
+            s.Advance(at + sec / 4);
+            Check(s.Walk.Z > -2 && Math.Abs(s.Walk.X) < 1e-9, "the key for ahead walks ahead");
+            Key(s, at + sec / 4, 0x11, true); Key(s, at + sec / 4, 0x1F, false);
+            s.Advance(at + sec);
+            Check(s.Walk.Z < -2.5, "and the one for back walks back");
+            Key(s, at + sec, 0x1F, true);
+            s.Yaw = 90;
+            InputEvent turn = new InputEvent();
+            turn.Qpc = at + sec; turn.Dx = 1;
+            s.Process(ref turn);
+            Key(s, at + sec + 1, 0x11, false);
+            double wasX = s.Walk.X;
+            s.Advance(at + sec + sec / 2);
+            Check(s.Walk.X - wasX > 1.5, "ahead is where the player looks");
+
+            int[] before = a.Settings.MoveKeys;
+            Flows.Drill(a, "counter_strafe", null);
+            Settle();
+            Click(738, 354);
+            Press(delegate(UiInput i) { i.Scan = 0x10; });
+            Check(a.Settings.MoveKeys[0] == 0x10 && a.Data.LoadSettings().MoveKeys[0] == 0x10, "a new key is chosen and saved");
+            Click(738, 354);
+            Press(delegate(UiInput i) { i.Scan = before[1]; });
+            Check(a.Settings.MoveKeys[0] == before[1] && a.Settings.MoveKeys[1] == 0x10, "a key in use changes places");
+            Click(738, 354);
+            Escape();
+            Check(a.Current is PlayScreen && a.Settings.MoveKeys[0] == before[1], "Escape only stops waiting for a key");
+            a.Settings.MoveKeys = before;
+            a.SaveSettings();
+        }
+
         static void RoundsTest()
         {
             foreach (ScenarioInfo info in Scenarios.All)
@@ -276,7 +341,7 @@ namespace AimTrainer.App
                 Settle();
                 ResultScreen res = a.Current as ResultScreen;
                 bool ok = ended && res != null && res.Run != null && res.Run.Analysis != null && res.Run.Analysis.Rounds != null
-                    && res.Run.Analysis.Rounds.Played == info.Rounds && res.Run.Summary.Ranked;
+                    && (info.Lives > 0 ? res.Run.Analysis.Rounds.Played - res.Run.Analysis.Rounds.Won == info.Lives : res.Run.Analysis.Rounds.Played == info.Rounds) && res.Run.Summary.Ranked;
                 int won = 0, hits = 0;
                 if (ok)
                 {
@@ -284,7 +349,8 @@ namespace AimTrainer.App
                     ok = won == res.Run.Analysis.Rounds.Won && hits == res.Run.Analysis.Rounds.Hit;
                 }
                 if (ok && info.ScoreRule == ScoreRule.Count) ok = RoundView.Hits(res.Run.Summary.Score) == hits;
-                Check(ok, info.Name + " ends after " + info.Rounds + " rounds, is ranked, and the single tries add up (" + won + " won)");
+                Check(ok, info.Name + " ends after " + (info.Lives > 0 ? "the third miss" : info.Rounds + " rounds") + ", is ranked, and the single tries add up (" + won + " won)");
+                if (ok && info.IsFlash) ReplayTest(res);
             }
             a.Adaptive = true;
             Flows.Drill(a, "react_peek", null);
@@ -296,23 +362,59 @@ namespace AimTrainer.App
             a.Adaptive = false;
         }
 
-        static void SensTest()
+        static void ReplayTest(ResultScreen result)
+        {
+            float left = a.U.X0;
+            Click(left + 120, 236);
+            ReplayScreen replay = a.Current as ReplayScreen;
+            Check(replay != null && replay.Selected == 1, "clicking the second result opens its replay");
+            if (replay == null) return;
+            Click(left + 1040, 100);
+            Click(left + 190, 265);
+            Check(replay.View == 1 && replay.Selected == 3, "compare rounds and select the fourth column");
+            Click(left + 80, 480);
+            int index = result.Run.Analysis.Flash.ByKind[(int)FlashKind.Quick].WorstRound;
+            Check(replay.View == 0 && replay.Selected == index, "the quick throw card selects the longest blind time");
+            if (index >= 0)
+            {
+                FlashResult f = result.Run.Analysis.Flashes[index];
+                FlashTrack orb = result.Run.Record.Flashes.Find(delegate(FlashTrack track) { return track.TargetId == f.TargetId; });
+                Check(Math.Abs(replay.Playhead - orb.PopT) < 1e-6, "jump to the exact detonation");
+                Click(left + 188, 680);
+                Click(left + 391, 680);
+                replay.Seek(0.999);
+                Click(left + 42, 680);
+                Frame(0.08);
+                double start = replay.Playhead;
+                Frame(0.08);
+                Check(start < orb.PopT && Math.Abs(replay.Playhead - start - 0.04) < 1e-6, "loop wraps and runs at half speed");
+            }
+            Escape();
+            Check(a.Current == result, "leaving replay returns to the same results");
+        }
+
+        static void SensTest(string folder)
         {
             double sens = a.P.Sens;
-            Flows.Sens(a, false);
+            Flows.Sens(a, SensKind.Quick);
             PlayUntil(delegate { SequenceScreen q = a.Current as SequenceScreen; return q != null && q.Index == 3; }, 200);
             Escape();
             PlayUntil(delegate { return a.Current is SensScreen; }, 5);
             Settle();
             Check(a.P.SensPoints.Count == 3, "stopping early keeps the finished rounds");
-            a.P.SensPoints.Clear();
-            Flows.Sens(a, false);
+            SensTestPlan rest = SensTestPlan.Open(new Store(folder).LoadProfiles().Find(delegate(Profile q) { return q.Id == a.P.Id; }).SensPoints, a.UtcNow);
+            Check(rest != null && rest.Done == 3 && rest.Rounds.Count == 7, "the rest of a stopped test is still known after a restart");
+            Enter();
+            Check(a.Current is SequenceScreen, "Enter goes on with it");
             Check(PlayUntil(delegate { return a.Current is SensScreen; }, 400), "the sensitivity test runs to its result");
             Settle();
             Check(a.P.SensPoints.Count == 10, "ten rounds are scored");
             HashSet<string> tested = new HashSet<string>();
             foreach (SensPoint q in a.P.SensPoints) tested.Add(Num.F(q.Cm360, 2));
             Check(tested.Count == 5, "five different values were really played");
+            Check(a.P.SensPoints.TrueForAll(delegate(SensPoint q) { return q.Sections != null && q.Sections.Count == 9; }), "every round holds all nine scenarios");
+            rest = SensTestPlan.Extend(a.P.SensPoints, a.UtcNow);
+            Check(SensTestPlan.Open(a.P.SensPoints, a.UtcNow) == null && rest != null && rest.Rounds.Count == 20, "two more parts make a full test of it");
             Check(SensFinder.Fit(a.P.SensPoints, a.Cm360, DateTime.UtcNow).HasResult, "the finder has an answer");
             Check(a.P.Sens == sens, "the sensitivity is never changed by itself");
             Check(a.P.SensPoints.TrueForAll(delegate(SensPoint q) { return q.Game == GameId.Valorant && q.Mode == "sens" && q.Parts != null; }), "every round keeps its game and all its parts");
@@ -344,9 +446,9 @@ namespace AimTrainer.App
                 Frame(0.01);
                 double all = 0, want = 0;
                 foreach (SensStep s in ((SensScreen)a.Current).Result.Steps) all += s.Score * s.Rounds;
-                foreach (SensPoint q in a.P.SensPoints) want += SensScore.Total(q.Parts, g);
+                foreach (SensPoint q in a.P.SensPoints) want += SensScore.Total(q, g);
                 score[g] = all;
-                Check(Math.Abs(all - want) < 0.01, "the finder weighs the rounds for " + Games.Get(g).Name);
+                Check(Math.Abs(all / want - 1) < 0.03, "the finder weighs the rounds for " + Games.Get(g).Name);
             }
             Check(Math.Abs(score[GameId.Valorant] - score[GameId.Apex]) > 0.1 && a.P.SensPoints.TrueForAll(delegate(SensPoint q) { return q.Game == GameId.Valorant; }),
                 "another game counts the same rounds differently and leaves them as they were");

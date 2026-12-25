@@ -1,7 +1,9 @@
-// Short synthesised sounds, mixed on their own thread and sent straight to the Windows audio engine (WASAPI).
+// Short sounds, mixed on their own thread and sent straight to the Windows audio engine (WASAPI).
 using System;
+using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
+using AimTrainer.Core;
 
 namespace AimTrainer.Platform
 {
@@ -13,14 +15,22 @@ namespace AimTrainer.Platform
     /// </summary>
     public sealed unsafe class Sound : IDisposable
     {
-        struct Request { public int Id; public float Volume; }
-        struct Voice { public float[] Data; public int Position; public float Volume; }
+        struct Voice
+        {
+            public float[] Data;
+            public int Position, End;
+            public float Left, Right;
+        }
 
         const int QueueSize = 64, Voices = 16, Kinds = 5;
-        readonly Request[] queue = new Request[QueueSize];
+        readonly Voice[] queue = new Voice[QueueSize];
         int head, tail;
         readonly Voice[] voices = new Voice[Voices];
         readonly float[][] clips = new float[Kinds][];
+        readonly float[][] incoming = new float[Enum.GetValues(typeof(FlashModel)).Length][];
+        readonly float[][] impacts = new float[Enum.GetValues(typeof(FlashModel)).Length][];
+        float[] ring;
+        int sampleRate, fadeFrames;
         readonly Thread thread;
         readonly IntPtr wake; // set by Windows when it wants data, and by Dispose
         volatile bool stop, running;
@@ -45,11 +55,41 @@ namespace AimTrainer.Platform
         /// <summary>Volume 0..1. Call from one thread only.</summary>
         public void Play(SoundId id, double volume)
         {
-            if (!running || !(volume > 0)) return;
+            if (running) Queue(clips[(int)id], volume, 0, 0);
+        }
+
+        public void PlayIncoming(FlashModel model, double bearing, double volume, double secondsLeft)
+        {
+            if (!running || secondsLeft < 0.035) return;
+            // Throws emerge close to centre. Widen their bearings so the two sides are distinguishable.
+            Queue(incoming[(int)model], volume, 2 * Math.Sin(bearing * Math.PI / 180), secondsLeft);
+        }
+
+        public void PlayFlash(FlashModel model, double bearing, double volume, bool blocked, double blindSeconds)
+        {
+            if (!running) return;
+            double pan = 0.65 * Math.Sin(bearing * Math.PI / 180);
+            if (blocked)
+            {
+                Queue(clips[(int)SoundId.Flash], volume * 0.48, pan, 0);
+                return;
+            }
+            double exposure = Math.Min(1, blindSeconds);
+            Queue(impacts[(int)model], volume * (0.7 + 0.3 * exposure), pan, 0);
+            if (blindSeconds > 0.15) Queue(ring, volume * exposure, 0, blindSeconds);
+        }
+
+        void Queue(float[] data, double volume, double pan, double seconds)
+        {
+            if (!(volume > 0) || data == null || data.Length == 0) return;
             int h = head;
             if (h - Volatile.Read(ref tail) >= QueueSize) return;
-            queue[h & (QueueSize - 1)].Id = (int)id;
-            queue[h & (QueueSize - 1)].Volume = (float)Math.Min(1, volume);
+            pan = Math.Max(-0.65, Math.Min(0.65, pan));
+            volume = Math.Min(1, volume);
+            queue[h & (QueueSize - 1)] = new Voice {
+                Data = data, End = seconds > 0 ? Math.Min(data.Length, (int)(seconds * sampleRate)) : data.Length,
+                Left = (float)(volume * Math.Sqrt(1 - pan)), Right = (float)(volume * Math.Sqrt(1 + pan))
+            };
             Volatile.Write(ref head, h + 1);
         }
 
@@ -70,7 +110,7 @@ namespace AimTrainer.Platform
             {
                 case SoundId.Hit: return Tone(rate, 0.09, 1175, 1760, 45, 0.5);
                 case SoundId.Miss: return Tone(rate, 0.09, 190, 150, 40, 0.45);
-                case SoundId.Flash: return Tone(rate, 0.22, 520, 210, 16, 0.4);      // a soft thud, to be heard while looking away
+                case SoundId.Flash: return FlashClip("flash", rate);
                 case SoundId.Tick: return Tone(rate, 0.04, 900, 900, 110, 0.4);
                 default:
                     float[] a = Tone(rate, 0.5, 659.3, 659.3, 8, 0.32), b = Tone(rate, 0.5, 987.8, 987.8, 8, 0.32);
@@ -79,6 +119,30 @@ namespace AimTrainer.Platform
                     for (int i = 0; i < a.Length; i++) both[i] += a[i];
                     for (int i = 0; i < b.Length; i++) both[i + gap] += b[i];
                     return both;
+            }
+        }
+
+        // Embedded mono PCM16. Convert once when the output device opens.
+        internal static float[] FlashClip(string name, int rate)
+        {
+            const int sourceRate = 48000;
+            using (Stream stream = typeof(Sound).Assembly.GetManifestResourceStream(name + ".pcm"))
+            {
+                if (stream == null) return null;
+                using (BinaryReader reader = new BinaryReader(stream))
+                {
+                    int count = (int)stream.Length / 2;
+                    short[] samples = new short[count + 1];
+                    Buffer.BlockCopy(reader.ReadBytes(count * 2), 0, samples, 0, count * 2);
+                    float[] clip = new float[(int)((long)count * rate / sourceRate)];
+                    for (int i = 0; i < clip.Length; i++)
+                    {
+                        double at = i * (double)sourceRate / rate;
+                        int j = (int)at;
+                        clip[i] = (float)((samples[j] + (samples[j + 1] - samples[j]) * (at - j)) / 32768);
+                    }
+                    return clip;
+                }
             }
         }
 
@@ -158,7 +222,15 @@ namespace AimTrainer.Platform
                 Must(client.GetService(ref renderId, out renderObject));
                 IAudioRenderClient render = (IAudioRenderClient)renderObject;
 
+                sampleRate = rate;
+                fadeFrames = Math.Max(1, rate / 100);
                 for (int i = 0; i < Kinds; i++) clips[i] = Synthesize((SoundId)i, rate);
+                foreach (FlashModel model in Enum.GetValues(typeof(FlashModel)))
+                {
+                    incoming[(int)model] = FlashClip(model + "In", rate);
+                    impacts[(int)model] = FlashClip(model + "Pop", rate);
+                }
+                ring = FlashClip("Ring", rate);
                 Array.Clear(voices, 0, Voices);
                 Volatile.Write(ref tail, Volatile.Read(ref head)); // old requests would come too late
                 int ahead = Math.Min(buffer, 2 * period);
@@ -222,7 +294,7 @@ namespace AimTrainer.Platform
             Must(render.GetBuffer(frames, out data));
             while (tail != Volatile.Read(ref head))
             {
-                Request r = queue[tail & (QueueSize - 1)];
+                Voice r = queue[tail & (QueueSize - 1)];
                 Volatile.Write(ref tail, tail + 1);
                 Start(r);
             }
@@ -230,7 +302,7 @@ namespace AimTrainer.Platform
             Must(render.ReleaseBuffer(frames, 0));
         }
 
-        void Start(Request r)
+        void Start(Voice r)
         {
             int use = 0;
             for (int i = 0; i < Voices; i++)
@@ -238,25 +310,29 @@ namespace AimTrainer.Platform
                 if (voices[i].Data == null) { use = i; break; }
                 if (voices[i].Position > voices[use].Position) use = i; // all busy: replace the oldest
             }
-            voices[use].Data = clips[r.Id];
-            voices[use].Position = 0;
-            voices[use].Volume = r.Volume;
+            voices[use] = r;
         }
 
         void Mix(float* to, int frames, int channels)
         {
             for (int f = 0; f < frames; f++)
             {
-                float sum = 0;
+                float left = 0, right = 0;
                 for (int i = 0; i < Voices; i++)
                 {
                     float[] d = voices[i].Data;
                     if (d == null) continue;
-                    sum += d[voices[i].Position] * voices[i].Volume;
-                    if (++voices[i].Position >= d.Length) voices[i].Data = null;
+                    int remaining = voices[i].End - voices[i].Position;
+                    float s = d[voices[i].Position++];
+                    if (remaining < fadeFrames) s *= remaining / (float)fadeFrames;
+                    left += s * voices[i].Left;
+                    right += s * voices[i].Right;
+                    if (remaining <= 1) voices[i].Data = null;
                 }
-                sum = Math.Max(-1f, Math.Min(1f, sum));
-                for (int c = 0; c < channels; c++) *to++ = c < 2 ? sum : 0; // front left and right only
+                if (channels == 1) left = (left + right) * 0.5f;
+                *to++ = Math.Max(-1f, Math.Min(1f, left));
+                if (channels > 1) *to++ = Math.Max(-1f, Math.Min(1f, right));
+                for (int c = 2; c < channels; c++) *to++ = 0;
             }
         }
     }

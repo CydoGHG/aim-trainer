@@ -5,7 +5,7 @@ using AimTrainer.Core;
 
 namespace AimTrainer.App
 {
-    public sealed class ReplayScreen : Screen
+    public sealed partial class ReplayScreen : Screen
     {
         readonly RunRecord rec;
         readonly RunAnalysis an;
@@ -13,12 +13,17 @@ namespace AimTrainer.App
         readonly bool tracking;
 
         double t, t0, t1;           // play head and its limits, seconds of the run
-        bool playing;
+        bool playing, loop;
+        internal int View;
         int speed;                  // index into speeds
-        static readonly double[] speeds = { 1, 0.25, 0.1 };
-        static readonly string[] speedNames = { "1x", "0.25x", "0.1x" };
+        static readonly double[] speeds = { 1, 0.5, 0.25, 0.1 };
+        static readonly string[] speedNames = { "1x", "0.5x", "0.25x", "0.1x" };
+        static readonly string[] flashViews = { "Timeline", "Compare rounds" };
+        static readonly string[] flickViews = { "Path", "First stops" };
+        static readonly string[] peekViews = { "Path", "Head height" };
+        static readonly string[] trackViews = { "Horizontal", "Vertical" };
         double lastTime = -1;
-        bool scrubbing;
+        int scrubGraph;
 
         // flicks
         int filter;                 // 0 = all, otherwise FlickClass + 1 in the order of kinds
@@ -31,7 +36,7 @@ namespace AimTrainer.App
         readonly float[] pts = new float[1200];
 
         // peeks: the same view as for flicks, told in other words
-        readonly bool peeks, flash;
+        readonly bool peeks, flash, memory, spray, steps, rooms;
         readonly List<FlickResult> items;
         const double Before = 0.35;     // seconds shown before the enemy can be seen
         readonly float[] body = new float[14];
@@ -47,11 +52,24 @@ namespace AimTrainer.App
             tracking = Scenarios.Get(r.ScenarioId).IsTracking;
             peeks = a.Peeks.Count > 0;
             flash = a.Flash != null;
-            items = peeks ? PeekItems(r, a) : a.Flicks;
+            memory = a.Sequences.Count > 0;
+            spray = a.Spray != null;
+            steps = a.Steps != null;
+            rooms = a.Rooms != null && (again = RoomsRun.Again(r, true)) != null;
+            if (steps) walk = new WalkPath(r, Drills.Get(r.ScenarioId).Lane);
+            items = rooms ? RoomItems(r, a) : peeks ? PeekItems(r, a) : steps ? StepItems(r, a) : spray ? SprayItems(r, a) : memory ? SequenceItems(r, a) : a.Flicks;
             if (tracking) { PrepareTracking(); return; }
             // Start with a flick worth looking at.
             int first = -1;
             float worst = 0;
+            if (spray) { View = 1; Select(items.Count > 0 ? 0 : -1); return; }
+            if (memory || steps || rooms)
+            {
+                // The first one that went wrong
+                for (int i = 0; i < items.Count && first < 0; i++) if (items[i].Class != FlickClass.Clean) first = i;
+                Select(items.Count == 0 ? -1 : Math.Max(0, first));
+                return;
+            }
             if (peeks) { Select(0); return; }
             for (int i = 0; i < a.Flicks.Count; i++)
             {
@@ -61,7 +79,7 @@ namespace AimTrainer.App
             Select(first >= 0 ? first : a.Flicks.Count > 0 ? 0 : -1);
         }
 
-        public static bool Has(RunRecord r, RunAnalysis a) { return Scenarios.Get(r.ScenarioId).IsTracking || a.Flicks.Count > 0 || a.Peeks.Count > 0; }
+        public static bool Has(RunRecord r, RunAnalysis a) { return Scenarios.Get(r.ScenarioId).IsTracking || a.Flicks.Count > 0 || a.Peeks.Count > 0 || a.Sequences.Count > 0 || (a.Spray != null && a.Spray.Sprays.Count > 0) || (a.Steps != null && a.Steps.Rounds.Count > 0) || (a.Rooms != null && a.Rooms.Rooms.Count > 0); }
 
         /// <summary>
         /// Every peek as a flick: from shortly before the enemy shows to the end. Its first part ends with the reaction, or with
@@ -83,7 +101,7 @@ namespace AimTrainer.App
                 k.PositionAt(k.EndT, out f.TargetYaw, out f.TargetPitch);
                 f.TargetRadius = k.RadiusDeg;
                 f.Class = p.End == TryEnd.Hit || p.End == TryEnd.LeftAlone ? FlickClass.Clean : p.End == TryEnd.TooSoon || p.End == TryEnd.WrongShot ? FlickClass.Overshoot
-                    : p.End == TryEnd.TooLate || p.End == TryEnd.Shot ? FlickClass.Undershoot : FlickClass.OffAxis;
+                    : p.End == TryEnd.TooLate || p.End == TryEnd.Shot || p.End == TryEnd.FightOver ? FlickClass.Undershoot : FlickClass.OffAxis;
                 foreach (FlashTrack o in r.Flashes) if (o.TargetId == k.Id) f.StartT = Math.Min(f.StartT, o.SpawnT);
                 l.Add(f);
             }
@@ -92,11 +110,18 @@ namespace AimTrainer.App
 
         string NameOf(FlickClass c)
         {
+            if (spray) return c == FlickClass.Clean ? "On target" : c == FlickClass.OffAxis ? "Off target" : "Let go early";
+            if (rooms) return c == FlickClass.Clean ? "Clean" : c == FlickClass.Overshoot ? "Too wide" : c == FlickClass.OffAxis ? "Corner left open" : "Lost";
+            if (steps) return c == FlickClass.Clean ? "Won" : c == FlickClass.Overshoot ? "Still moving" : c == FlickClass.OffAxis ? "Missed" : "Too late";
+            if (memory) return c == FlickClass.Clean ? "All right" : c == FlickClass.OffAxis ? "Wrong one" : "Too slow";
             if (!peeks) return Ui.ClassName(c);
+            if (c == FlickClass.Overshoot && Scenarios.Get(rec.ScenarioId).HasFriends) return "Friend shot";
+            if (c == FlickClass.Clean && Scenarios.Get(rec.ScenarioId).HasFriends) return "Right";
             return c == FlickClass.Clean ? (flash ? "Won" : "Hit") : c == FlickClass.Overshoot ? "Too soon" : c == FlickClass.Undershoot ? "Too late" : flash ? "Not the head" : "Missed";
         }
 
         public int Selected { get { return selected; } }
+        internal double Playhead { get { return t; } }
         public void SetFilter(int f) { filter = f; }
 
         /// <summary>For pictures: play head as a share of the whole.</summary>
@@ -140,7 +165,7 @@ namespace AimTrainer.App
             return null;
         }
 
-        void Select(int i)
+        internal void Select(int i)
         {
             selected = i;
             playing = false;
@@ -169,8 +194,10 @@ namespace AimTrainer.App
                 float hidden = Track(f.TargetId).Points[0].Yaw;
                 minX = Math.Min(minX, hidden - r); maxX = Math.Max(maxX, hidden + r); minY = f.TargetPitch - 5 * f.TargetRadius;
             }
+            if (memory) FrameSequence(an.Sequences[i], ref minX, ref maxX, ref minY, ref maxY);
             for (int k = 0; k < N; k++)
             {
+                if (memory && t0 + k * dt < f.PrimaryEndT) continue;      // while they light up the aim does not matter
                 minX = Math.Min(minX, ax[k]); maxX = Math.Max(maxX, ax[k]);
                 minY = Math.Min(minY, ay[k]); maxY = Math.Max(maxY, ay[k]);
             }
@@ -178,13 +205,13 @@ namespace AimTrainer.App
             span = Math.Max(Math.Max(maxX - minX, (maxY - minY) * 2.1f), f.TargetRadius * 5);
             if (flash)
             {
-                // Room to see the way back
+                orb = null;
                 foreach (FlashTrack o in rec.Flashes) if (o.TargetId == f.TargetId) orb = o;
-                if (orb != null && orb.TargetId != f.TargetId) orb = null;
+                PrepareFlash();
                 sentence = Explain(an.Flashes[i]);
                 return;
             }
-            sentence = peeks ? Explain(an.Peeks[i], Aim(i)) : Explain(f);
+            sentence = rooms ? Explain(an.Rooms.Rooms[i]) : steps ? Explain(an.Steps.Rounds[i]) : spray ? Explain(an.Spray.Sprays[i]) : memory ? Explain(an.Sequences[i]) : peeks ? Explain(an.Peeks[i], Aim(i)) : Explain(f);
         }
 
         FlashTrack orb;         // of the selected round, null without one
@@ -205,70 +232,29 @@ namespace AimTrainer.App
             if (!f.HasFlash) return s + " There was no flash this time.";
             if (f.Behind) return s + " The flash went off behind a wall and could not blind you.";
             if (!f.Turned) return s + " You did not look away and were blind for " + Num.F(f.BlindMs / 1000, 1) + " s.";
-            if (f.BlindMs < 1000 * Flash.Dodged) return s + " You had looked away in time" + (f.AwayMs > 0 ? ", " + Num.F(f.AwayMs / 1000, 2) + " s before the flash." : ".");
-            return s + " You turned " + Num.F(-f.AwayMs / 1000, 2) + " s too late and were blind for " + Num.F(f.BlindMs / 1000, 1) + " s.";
+            if (f.BlindMs < 1000 * Flash.Dodged) return s + " You dodged the flash" + (f.AwayMs > 0 ? " with " + Num.F(f.AwayMs, 0) + " ms to spare." : ".");
+            if (f.AwayMs >= 0) return s + " At the pop you were " + Num.F(Flash.SafeDeg - f.AngleDeg, 1) + "° short of a full dodge.";
+            return s + " You turned " + Num.F(-f.AwayMs / 1000, 2) + " s too late and were blind for " + Num.F(f.BlindMs / 1000, 1) + " s."
+                + (f.Kind == FlashKind.Quick && f.AwayMs > -250 ? " Quick ones are hardly possible to dodge by reaction alone." : "");
         }
 
         void FlashNumbers(out string[] names, out string[] vals)
         {
             FlashResult f = an.Flashes[selected];
-            string none = "\u2013";
-            string[] kind = { "quick and close", "slow curve", "high throw" };
-            names = new string[] { "Flash", "Safe before it", "Turned away", "Blind for", "Looking back after", "Until the head hit", "Crosshair height" };
-            vals = new string[] { !f.HasFlash ? "none" : f.Behind ? "behind a wall" : kind[(int)f.Kind], !f.Turned || f.Behind ? none : f.AwayMs >= 0 ? Num.F(f.AwayMs / 1000, 2) + " s" : Num.F(-f.AwayMs / 1000, 2) + " s too late",
-                f.HasFlash ? Num.F(f.TurnDeg, 0) + "\u00B0" : none, f.HasFlash ? Num.F(f.BlindMs / 1000, 2) + " s" : none, f.BackMs > 0 ? Num.F(f.BackMs / 1000, 2) + " s" : none, f.HeadMs > 0 ? Num.F(f.HeadMs, 0) + " ms" : none,
-                !f.HasEnemy || f.End == TryEnd.TooSoon ? none : Math.Abs(f.HeightDeg) < 0.1f ? "at head height" : Num.F(Math.Abs(f.HeightDeg), 1) + "\u00B0 " + (f.HeightDeg > 0 ? "above" : "below") + " the head" };
-        }
-
-        /// <summary>The round along a time line: how far the view was turned away, the flash, the blindness and the enemy.</summary>
-        void FlashView(Ui u, float x, float y, float w, float h)
-        {
-            u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
-            FlashResult f = an.Flashes[selected];
             TargetTrack k = Track(f.TargetId);
-            float px = x + 58, pw = w - 82, top = y + 40, foot = y + h - 62, ph = foot - top;
-            float most = 100;
-            for (int i = 0; i < N; i++) most = Math.Max(most, Math.Abs(ax[i]));
-            most = Math.Min(180, (float)Math.Ceiling(most / 20) * 20);
-            Func<double, float> at = delegate(double s) { return px + (float)(Math.Max(0, Math.Min(1, (s - t0) / (t1 - t0))) * pw); };
-            Func<float, float> deg = delegate(float d) { return foot - Math.Min(1, Math.Abs(d) / most) * ph; };
-            if (f.HasEnemy && k.VisibleT < k.EndT)
-            {
-                float e0 = at(k.VisibleT);
-                u.Rect(e0, top, at(k.EndT) - e0, ph, Theme.Alpha(Theme.Accent, 0.13f));
-                u.Text("enemy", Math.Min(e0 + 6, px + pw - 44), top + 4, Theme.Tiny, Theme.Accent);
-            }
-            if (orb != null && f.HasFlash)
-            {
-                float p = at(orb.PopT);
-                const int parts = 40;
-                for (int i = 0; i < parts && f.BlindMs > 0; i++)
-                {
-                    double s0 = f.BlindMs / 1000.0 * i / parts, s1 = f.BlindMs / 1000.0 * (i + 1) / parts;
-                    float b0 = at(orb.PopT + s0), b1 = at(orb.PopT + s1);
-                    if (b1 > b0) u.Rect(b0, top, b1 - b0, ph, Theme.Alpha(Theme.FlashLight, 0.45f * (float)Flash.Cover(f.BlindMs / 1000, (s0 + s1) / 2)));
-                }
-                u.Rect(p, top - 6, 2, ph + 6, Theme.Orb);
-                u.Text("flash", p, top - 24, Theme.Tiny, Theme.Orb, false, 0.5f);
-                for (float dx = px; dx < px + pw; dx += 9) u.Rect(dx, deg((float)Flash.SafeDeg), 5, 1, Theme.Faint);
-                u.Text("safe above this line", px + pw, deg((float)Flash.SafeDeg) - 18, Theme.Tiny, Theme.Faint, false, 1);
-            }
-            u.Rect(px, foot, pw, 1, Theme.Line);
-            for (int d = 0; d <= most; d += most > 120 ? 40 : 20) u.TextMid(d + "\u00B0", px - 8, deg(d), Theme.Tiny, Theme.Faint, false, 1);
-            double play = Math.Min(t, t1);
-            int n = 0;
-            for (int i = 0; i < N && t0 + (t1 - t0) * i / (N - 1) <= play + 1e-9; i++) { pts[2 * n] = px + pw * i / (N - 1); pts[2 * n + 1] = deg(ax[i]); n++; }
-            if (n > 1) u.Lines(pts, n, 2.5f, Theme.Text);
-            foreach (ClickEvent c in rec.Clicks)
-            {
-                if (c.T < t0 || c.T > play) continue;
-                float cx = at(c.T), cy = deg(c.Yaw);
-                if (c.Hit) { u.Ring(cx, cy, 8, 2, c.Head ? Theme.Accent : Theme.Warn); u.Circle(cx, cy, 2.5f, c.Head ? Theme.Accent : Theme.Warn); }
-                else { u.Line(cx - 5, cy - 5, cx + 5, cy + 5, 2, Theme.Warn); u.Line(cx - 5, cy + 5, cx + 5, cy - 5, 2, Theme.Warn); }
-            }
-            if (k.ShotT > 0) { u.Rect(at(k.ShotT), top, 2, ph, Theme.Over); u.Text("they shoot", at(k.ShotT) - 5, top + 4, Theme.Tiny, Theme.Over, false, 1); }
-            for (double s = 0; s <= t1 - t0; s += 0.5) u.Text(Num.F(s, 1) + " s", at(t0 + s), foot + 7, Theme.Tiny, Theme.Faint, false, 0.5f);
-            u.TextMid("How far you look away from the gap", x + 16, y + h - 16, Theme.Tiny, Theme.Muted);
+            const string none = "–";
+            bool visible = f.HasFlash && !f.Behind;
+            names = new string[] { "Flash", "Angle at pop", "Safe before pop", "Peak turn", "Blind time", "Blind during peek", "Back at the gap", "Time to head hit", "Crosshair height" };
+            vals = new string[] {
+                !f.HasFlash ? "none" : f.Behind ? "behind a wall" : RoundView.ThrowNames[(int)f.Kind],
+                visible ? Num.F(f.AngleDeg, 1) + "°" : none,
+                !visible || !f.Turned ? none : f.AngleDeg >= Flash.SafeDeg ? Num.F(f.AwayMs, 0) + " ms" : f.AwayMs < 0 ? Num.F(-f.AwayMs, 0) + " ms late" : "too close",
+                f.HasFlash ? Num.F(f.TurnDeg, 0) + "°" : none,
+                f.HasFlash ? Num.F(f.BlindMs, 0) + " ms" : none,
+                visible && f.HasEnemy && k.VisibleT < k.EndT ? Num.F(f.EnemyBlindMs, 0) + " ms" : none,
+                f.BackMs > 0 ? Num.F(f.BackMs, 0) + " ms after pop" : none,
+                f.HeadMs > 0 ? Num.F(f.HeadMs, 0) + " ms" : none,
+                !f.HasEnemy || f.End == TryEnd.TooSoon ? none : Math.Abs(f.HeightDeg) < 0.1f ? "at head height" : Num.F(Math.Abs(f.HeightDeg), 1) + "° " + (f.HeightDeg > 0 ? "above" : "below") + " the head" };
         }
 
         /// <summary>Crosshair above (+) or below (-) the head at the moment the enemy shows.</summary>
@@ -289,6 +275,9 @@ namespace AimTrainer.App
                 case TryEnd.Hit: s = "You hit the " + (p.Head ? "head " : "body ") + Num.F(p.HitMs, 0) + " ms after the first part came out."; break;
                 case TryEnd.TooSoon: return "You shot before you could have seen anyone. The wait is random, so let them come.";
                 case TryEnd.Shot: s = p.LateMs > 0 ? "The enemy shot first. You were " + Num.F(p.LateMs / 1000, 2) + " s too late." : "The enemy shot first."; break;
+                case TryEnd.LeftAlone: s = "A friend, and you left them alone."; break;
+                case TryEnd.WrongShot: s = "You shot a friend. Friends are orange, with a mark above the head."; break;
+                case TryEnd.FightOver: s = "You never got to this one: another enemy had already shot you."; break;
                 case TryEnd.TooLate: s = "The enemy was gone again before you shot."; break;
                 default: s = "Your shot missed, and the enemy got away."; break;
             }
@@ -355,14 +344,19 @@ namespace AimTrainer.App
 
         public override void Draw(App a, Ui u)
         {
-            if (u.Header(Scenarios.Get(rec.ScenarioId).Name + (tracking ? ", replay" : flash ? ", every round" : peeks ? ", every peek" : ", every flick"), null)) { back(); return; }
+            if (u.Header(Scenarios.Get(rec.ScenarioId).Name + (tracking ? ", replay" : rooms ? ", every room" : flash || steps ? ", every round" : peeks ? ", every peek" : spray ? ", every spray" : memory ? ", every sequence" : ", every flick"), null)) { back(); return; }
             double dt = lastTime < 0 ? 0 : Math.Min(0.1, a.Time - lastTime);
             lastTime = a.Time;
             if (playing)
             {
                 t += dt * speeds[speed];
-                if (t >= t1) { t = t1; playing = false; }
+                if (t >= t1)
+                {
+                    if (loop) t = t0 + (t - t0) % (t1 - t0);
+                    else { t = t1; playing = false; }
+                }
             }
+            if (!u.In.Down) scrubGraph = 0;
             if (tracking) DrawTracking(a, u); else DrawFlicks(a, u);
         }
 
@@ -370,18 +364,23 @@ namespace AimTrainer.App
         {
             if (u.Button(playing ? "Pause" : "Play", x, y, 96, Theme.Mid, Kind.Primary) || u.In.Space)
             {
+                if (!tracking) View = 0;
                 if (!playing && t >= t1 - 1e-6) t = t0;
                 playing = !playing;
             }
-            speed = u.Segments(speedNames, speed, x + 108, y, 190, Theme.Mid);
+            speed = u.Segments(speedNames, speed, x + 108, y, 244, Theme.Mid);
+            loop = u.Toggle("replayLoop", loop, x + 372, y + 8);
+            u.TextMid("Loop", x + 426, y + 20, Theme.Body, loop ? Theme.Accent : Theme.Muted);
+            if (flash && u.Button("Jump to pop", x + 488, y, 130, Theme.Mid, Kind.Normal, orb != null && an.Flashes[selected].HasFlash))
+                JumpToPop();
+            u.TextMid(Num.F(t - t0, 2) + " s  /  " + Num.F(t1 - t0, 2) + " s", x + Ui.ContentW, y + 20, Theme.Body, Theme.Muted, false, 1);
         }
 
         /// <summary>Lets the play head be dragged inside a graph that spans from..to.</summary>
-        void Scrub(Ui u, float x, float y, float w, float h, double from, double to)
+        void Scrub(Ui u, float x, float y, float w, float h, double from, double to, int graph = 1)
         {
-            if (u.In.Pressed && u.Over(x - 4, y, w + 8, h)) { scrubbing = true; playing = false; }
-            if (!u.In.Down) scrubbing = false;
-            if (scrubbing) t = Math.Max(t0, Math.Min(t1, from + (to - from) * Math.Max(0, Math.Min(1, (u.In.MouseX - x) / w))));
+            if (u.In.Pressed && u.Over(x - 4, y, w + 8, h)) { scrubGraph = graph; playing = false; }
+            if (scrubGraph == graph) t = Math.Max(t0, Math.Min(t1, from + (to - from) * Math.Max(0, Math.Min(1, (u.In.MouseX - x) / w))));
         }
 
         bool Shown(int i) { return filter == 0 || items[i].Class == kinds[filter - 1]; }
@@ -399,6 +398,7 @@ namespace AimTrainer.App
             float fx = x;
             for (int i = 0; i <= 4; i++)
             {
+                if ((memory || spray) && i > 0 && kinds[i - 1] == FlickClass.Overshoot) continue;
                 int n = 0;
                 foreach (FlickResult k in items) if (i == 0 || k.Class == kinds[i - 1]) n++;
                 string s = (i == 0 ? "All" : NameOf(kinds[i - 1])) + "  " + n;
@@ -414,6 +414,8 @@ namespace AimTrainer.App
                 }
                 fx += w + 6;
             }
+            int view = memory || steps || rooms ? 0 : u.Segments(spray ? sprayViews : flash ? flashViews : peeks ? peekViews : flickViews, View, x + Ui.ContentW - 252, 84, 252, Theme.Low);
+            if (View != view) { View = view; playing = false; }
             // Strip: in the order they were played
             float cell = 22, sy = 128;
             int per = (int)(Ui.ContentW / cell), rows = (items.Count + per - 1) / per;
@@ -431,26 +433,42 @@ namespace AimTrainer.App
             if (step != 0) for (int k = selected + step; k >= 0 && k < items.Count; k += step) if (Shown(k)) { Select(k); break; }
 
             float top = sy + rows * 22 + 14;
-            FlickResult f = items[selected];
             float ph = u.H - top - 188;
-            if (flash) FlashView(u, x, top, 690, ph); else PathView(a, u, f, x, top, 690, ph);
+            if (rooms) RoomView(u, x, top, 690, ph);
+            else if (steps) StepView(u, x, top, 690, ph);
+            else if (spray) SprayView(u, x, top, 690, ph);
+            else if (View == 1)
+            {
+                if (flash) FlashRounds(u, x, top, 690, ph);
+                else if (peeks) PeekHeights(u, x, top, 690, ph);
+                else StopMap(u, x, top, 690, ph);
+            }
+            else if (flash) FlashView(u, x, top, 690, ph);
+            else if (memory) SequenceView(u, x, top, 690, ph);
+            else PathView(a, u, items[selected], x, top, 690, ph);
+            FlickResult f = items[selected];
             SpeedView(u, f, x, top + ph + 12, 690, 100);
             Controls(u, x, u.H - 58);
-            u.TextMid("Left and right arrow: other " + (flash ? "rounds" : peeks ? "peeks" : "flicks"), x + 690, u.H - 38, Theme.Small, Theme.Faint, false, 1);
+            u.TextMid("Left / right to switch " + (rooms ? "rooms" : flash || steps ? "rounds" : peeks ? "peeks" : spray ? "sprays" : memory ? "sequences" : "flicks"), x + 730, u.H - 38, Theme.Small, Theme.Faint);
 
             // In words and numbers
             float rx = x + 730, y = top + 2, rw = 390;
+            bool whole = spray && View == 1;
+            if (whole) u.Text("All sprays together", rx, y, Theme.Lead, Theme.Text, true);
+            else
+            {
             u.Marker(f.Class, rx + 7, y + 11, 6.5f, Ui.ClassColor(f.Class));
             u.Text(NameOf(f.Class), rx + 24, y, Theme.Lead, Theme.Text, true);
-            u.Text((flash ? "Round " : peeks ? "Peek " : "Flick ") + (selected + 1) + " of " + items.Count, rx + rw, y + 3, Theme.Small, Theme.Faint, false, 1);
+            u.Text((rooms ? "Room " : flash || steps ? "Round " : peeks ? "Peek " : spray ? "Spray " : memory ? "Sequence " : "Flick ") + (selected + 1) + " of " + items.Count, rx + rw, y + 3, Theme.Small, Theme.Faint, false, 1);
+            }
             y += 36;
-            y += u.Para(sentence, rx, y, rw, Theme.Lead, Theme.Text) + 18;
+            y += u.Para(whole ? ExplainAll() : sentence, rx, y, rw, Theme.Lead, Theme.Text) + 18;
             string[] names = { "Distance", "Reaction", "First movement", "Corrections", "On target before the shot", "Whole time", "Top speed", "Straightness" };
             string[] vals = { Num.F(f.DistanceDeg, 1) + "\u00B0 " + Direction(f.DirectionDeg), Num.F(f.ReactionMs, 0) + " ms", Num.F(f.PrimaryMs, 0) + " ms",
                 f.Corrections + (f.Corrections > 0 ? ", " + Num.F(f.CorrectionMs, 0) + " ms" : ""), Num.F(f.HesitationMs, 0) + " ms", Num.F(f.TotalMs, 0) + " ms",
                 Num.F(f.PeakSpeedDegS, 0) + "\u00B0/s", Num.F(f.PathEfficiency * 100, 0) + "%" };
-            if (flash) FlashNumbers(out names, out vals); else if (peeks) PeekNumbers(f, out names, out vals);
-            for (int i = 0; i < names.Length && y + 32 < u.H - 24; i++)
+            if (rooms) RoomNumbers(out names, out vals); else if (flash) FlashNumbers(out names, out vals); else if (steps) StepNumbers(out names, out vals); else if (peeks) PeekNumbers(f, out names, out vals); else if (spray) SprayNumbers(out names, out vals); else if (memory) SequenceNumbers(out names, out vals);
+            for (int i = 0; i < names.Length && y + 32 < u.H - 64; i++)
             {
                 u.Divider(rx, y, rw);
                 u.TextMid(names[i], rx, y + 16, Theme.Body, Theme.Muted);
@@ -574,7 +592,7 @@ namespace AimTrainer.App
         {
             u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
             float left = x + 16, right = x + w - 16, top = y + 26, bottom = y + h - 12;
-            u.Text("Speed", x + 16, y + 6, Theme.Tiny, Theme.Muted);
+            u.Text(steps || rooms ? "Mouse" : "Speed", x + 16, y + 6, Theme.Tiny, Theme.Muted);
             u.Text("up to " + Num.F(vMax, 0) + "\u00B0/s", left + 44, y + 6, Theme.Tiny, Theme.Faint);
             for (int i = 0; i < N; i++)
             {
@@ -588,6 +606,7 @@ namespace AimTrainer.App
             u.Rect(left, bottom, right - left, 1, Theme.Line);
             u.Rect(px, top - 4, 1, bottom - top + 4, Ui.ClassColor(f.Class));
             u.Marker(f.Class, px, top - 6, 4, Ui.ClassColor(f.Class));
+            if (memory || spray || steps || (rooms && an.Rooms.Rooms[selected].ShotT > 0)) u.Text(steps || rooms ? "first shot" : spray ? "first bullet" : "shoot", px + 6, top - 4, Theme.Tiny, Theme.Muted);
             if (peeks)
             {
                 double seen = Track(f.TargetId).VisibleT;
@@ -639,7 +658,8 @@ namespace AimTrainer.App
             u.Text("The last second around the target", x + 16, y + 10, Theme.Tiny, Theme.Muted);
             u.Text(on ? "On target" : Num.F(ErrorAt(t), 1) + "\u00B0 away", x + vw - 16, y + h - 26, Theme.Small, Theme.Text, false, 1);
 
-            // Left and right over a few seconds
+            View = u.Segments(trackViews, View, x + Ui.ContentW - 246, 32, 246, Theme.Low);
+            // Selected axis over a few seconds
             float wx = x + vw + 16, ww = Ui.ContentW - vw - 16;
             u.Round(wx, y, ww, h, Theme.RoundPanel, Theme.Panel);
             double from = Math.Max(0, Math.Min(t1 - 5, t - 2.5)), to = Math.Min(t1, from + 5);
@@ -650,8 +670,10 @@ namespace AimTrainer.App
             {
                 double at = from + (to - from) * i / (M - 1);
                 float q, z;
-                LiveAt(at).PositionAt(at, out q, out z); lo = Math.Min(lo, q); hi = Math.Max(hi, q);
-                AimAt(at, out q, out z); lo = Math.Min(lo, q); hi = Math.Max(hi, q);
+                LiveAt(at).PositionAt(at, out q, out z);
+                lo = Math.Min(lo, View == 0 ? q : z); hi = Math.Max(hi, View == 0 ? q : z);
+                AimAt(at, out q, out z);
+                lo = Math.Min(lo, View == 0 ? q : z); hi = Math.Max(hi, View == 0 ? q : z);
             }
             lo -= 2; hi += 2;
             u.Clip(wx, y, ww, h);
@@ -663,13 +685,15 @@ namespace AimTrainer.App
                     float q, z;
                     if (pass == 0) LiveAt(at).PositionAt(at, out q, out z); else AimAt(at, out q, out z);
                     pts[i * 2] = l + (rr - l) * i / (M - 1);
-                    pts[i * 2 + 1] = bt - (q - lo) / (hi - lo) * (bt - tp);
+                    pts[i * 2 + 1] = bt - ((View == 0 ? q : z) - lo) / (hi - lo) * (bt - tp);
                 }
                 if (pass == 0) { u.Lines(pts, M, live.RadiusDeg * 2 / (hi - lo) * (bt - tp), Theme.Tint); u.Lines(pts, M, 2, Theme.Muted); }
                 else u.Lines(pts, M, 2, Theme.Accent);
             }
             u.Unclip();
-            u.Text("Left and right", wx + 16, y + 10, Theme.Tiny, Theme.Muted);
+            float delta = View == 0 ? mx - gx : my - gy;
+            string dir = View == 0 ? (delta >= 0 ? "right" : "left") : (delta >= 0 ? "high" : "low");
+            u.Text((View == 0 ? "Horizontal" : "Vertical") + "    " + Num.F(Math.Abs(delta), 2) + "° " + dir, wx + 16, y + 10, Theme.Small, Theme.Muted);
             float kx = Key(u, rr - 210, y + 18, Theme.Muted, "target and its size");
             Key(u, kx, y + 18, Theme.Accent, "you");
             u.Rect(l + (rr - l) * (float)((t - from) / (to - from)), tp - 8, 1.5f, bt - tp + 12, Theme.Text);
@@ -693,8 +717,7 @@ namespace AimTrainer.App
 
             Controls(u, x, u.H - 62);
             if (an.Tracking != null)
-                u.TextMid(TrackWords(an.Tracking), x + 330, u.H - 42, Theme.Body, Theme.Muted);
-            u.TextMid(Num.F(t, 1) + " s", er + 16, u.H - 42, Theme.Small, Theme.Faint, false, 1);
+                u.TextMid(TrackWords(an.Tracking), x + 504, u.H - 42, Theme.Body, Theme.Muted);
         }
 
         static string TrackWords(TrackingResult r)

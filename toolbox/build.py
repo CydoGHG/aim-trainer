@@ -58,6 +58,10 @@ def compiler_args(sources, out, target, manifest=None, icon=None):
         args.append('/win32manifest:"%s"' % manifest)
     if icon:
         args.append('/win32icon:"%s"' % icon)
+    if any(Path(s).name == "Sound.cs" for s in sources):
+        args.append('/resource:"%s",flash.pcm' % (ROOT / "assets" / "flash.pcm"))
+        for cue in sorted((ROOT / "assets" / "flash").glob("*.pcm")):
+            args.append('/resource:"%s",%s' % (cue, cue.name))
     return args + ['"%s"' % s for s in sources]
 
 
@@ -147,8 +151,8 @@ def build_app(root=ROOT):
 def platform_tests(root=ROOT):
     root = Path(root)
     out = root / "build" / "platform"
-    # Of Core only what the drawing must agree with, so work in progress elsewhere cannot break these tests.
-    sources = find_sources(root / "src" / "Platform") + [root / "src/Core/Contracts.cs", root / "src/Core/Hit.cs"]
+    # All of Core: the drawing must agree with the rules, and the rooms come from the drill itself.
+    sources = find_sources(root / "src" / "Platform") + find_sources(root / "src" / "Core")
     sources += find_sources(root / "tests" / "platform")
     exe = out / "PlatformTests.exe"
     compile_cs(sources, exe, "exe", out)

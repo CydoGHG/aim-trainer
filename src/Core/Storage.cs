@@ -21,8 +21,15 @@ namespace AimTrainer.Core
         public bool ScopeToggle;
         /// <summary>Enemies don't shoot back; such runs are not ranked.</summary>
         public bool HoldFire;
-        /// <summary>The flash turns the screen dark grey instead of light grey, for sensitive eyes.</summary>
+        /// <summary>Use a dark flash for sensitive eyes.</summary>
         public bool DarkFlash;
+        /// <summary>
+        /// Keys to walk left, right, forward and back, in the order of MoveKeys: scan codes, so they are the same places on
+        /// every keyboard (A, D, W and S on an English one). 0x100 is added for the extra keys such as the arrows.
+        /// </summary>
+        public int[] MoveKeys = { 0x1E, 0x20, 0x11, 0x1F };
+        /// <summary>Racing: no number that tells how far ahead or behind the player is.</summary>
+        public bool HideRace;
         /// <summary>0 = no limit.</summary>
         public int FrameCap;
         public double Volume = 0.5;
@@ -113,12 +120,12 @@ namespace AimTrainer.Core
                     f.Write(data, 0, data.Length);
                     f.Flush(true);
                 }
-                string old = keepOld ? file + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".unreadable" : null;
+                if (keepOld && File.Exists(file)) CopyAside(file);
                 for (int tries = 0; ; tries++)
                 {
                     try
                     {
-                        if (File.Exists(file)) File.Replace(tmp, file, old, true); else File.Move(tmp, file);
+                        FileSwap.Put(tmp, file);
                         return;
                     }
                     catch (Exception e)
@@ -140,6 +147,21 @@ namespace AimTrainer.Core
                         if (tries >= Tries) break;      // a leftover does no harm, and the first error matters more
                         System.Threading.Thread.Sleep(20 * (tries + 1));
                     }
+                }
+            }
+        }
+
+        /// <summary>The file itself stays where it is until the new one takes its place.</summary>
+        static void CopyAside(string file)
+        {
+            string old = file + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".unreadable";
+            for (int tries = 0; ; tries++)
+            {
+                try { File.Copy(file, old, true); return; }
+                catch (Exception e)
+                {
+                    if (tries >= Tries || !(e is IOException || e is UnauthorizedAccessException)) throw;
+                    System.Threading.Thread.Sleep(20 * (tries + 1));
                 }
             }
         }
@@ -212,9 +234,10 @@ namespace AimTrainer.Core
 
         void WriteJson(string file, object value, bool oldIsFine)
         {
-            string s = Json().Serialize(value);
-            if (s.Length > MaxJson / 2) throw new InvalidDataException("Too much data for one file.");
-            WriteAtomic(file, new UTF8Encoding(false).GetBytes(s), File.Exists(file) && !oldIsFine);
+            byte[] s = new UTF8Encoding(false).GetBytes(Json().Serialize(value));
+            // Whatever ReadJson can read again
+            if (s.Length > MaxJson) throw new InvalidDataException("Too much data for one file.");
+            WriteAtomic(file, s, File.Exists(file) && !oldIsFine);
         }
 
         static bool Finite(double v) { return !double.IsNaN(v) && !double.IsInfinity(v); }
@@ -275,7 +298,7 @@ namespace AimTrainer.Core
         sealed class Seen
         {
             public readonly HashSet<string> Runs, Points;
-            public readonly Dictionary<string, string> Presets = new Dictionary<string, string>();
+            public readonly Dictionary<string, string> Presets = new Dictionary<string, string>(), Drills = new Dictionary<string, string>();
             public readonly string Name, Aim, Style, Scope, Program;
             public readonly bool Balanced;
 
@@ -284,6 +307,7 @@ namespace AimTrainer.Core
                 Runs = new HashSet<string>(Keys(p.History, RunKey));
                 Points = new HashSet<string>(Keys(p.SensPoints, PointKey));
                 foreach (TargetStyle s in p.StylePresets) Presets[s.Name] = Text(s);
+                foreach (OwnDrill d in p.OwnDrills) Drills[d.Id] = d.Name;
                 Name = p.Name; Aim = AimText(p); Style = Text(p.Style); Scope = Text(p.ScopeSens); Program = ProgramText(p);
                 Balanced = p.BalancedTestDone;
             }
@@ -361,6 +385,16 @@ namespace AimTrainer.Core
             foreach (TargetStyle d in disk.StylePresets)
                 if (!p.StylePresets.Exists(delegate(TargetStyle s) { return s.Name == d.Name; }) && (old == null || !old.Presets.ContainsKey(d.Name)))
                     r.StylePresets.Add(d);
+
+            foreach (OwnDrill m in p.OwnDrills)
+            {
+                string was = null;
+                bool unchanged = old != null && old.Drills.TryGetValue(m.Id, out was) && was == m.Name;
+                OwnDrill there = unchanged ? disk.OwnDrills.Find(delegate(OwnDrill d) { return d.Id == m.Id; }) : m;
+                if (there != null) r.OwnDrills.Add(there);          // otherwise deleted in the other copy
+            }
+            foreach (OwnDrill d in disk.OwnDrills)
+                if (!p.OwnDrills.Exists(delegate(OwnDrill m) { return m.Id == d.Id; }) && (old == null || !old.Drills.ContainsKey(d.Id))) r.OwnDrills.Add(d);
             Repair(r);      // the limits
             return r;
         }
@@ -450,9 +484,12 @@ namespace AimTrainer.Core
                     || !Finite(s.PlacementDeg) || !Finite(s.PlacementHeightDeg) || !Finite(s.PlacementUpDeg)
                     || s.Rounds < 0 || s.Won < 0 || s.FalseStarts < 0 || s.WrongShots < 0 || s.Heads < 0 || s.PlacementCount < 0;
             });
+            // Flash dodge got other times: scores from before cannot be compared with those of today.
+            foreach (RunSummary s in p.History) if (s.ScenarioId == "flash" && s.Rules < Flash.Rules) s.Ranked = false;
             foreach (RunSummary s in p.History)
             {
                 if (!ValidId(s.RunId)) s.RunId = null;
+                if (s.Day < 0) s.Day = 0;
                 if (s.OpticId != null && !ValidId(s.OpticId)) s.OpticId = null;
                 s.StartedUtc = Utc(s.StartedUtc);
             }
@@ -469,7 +506,8 @@ namespace AimTrainer.Core
                 s.WhenUtc = Utc(s.WhenUtc);
                 if (s.Mode != "sens" && s.Mode != "refine") s.Mode = null;
                 if (!Enum.IsDefined(typeof(GameId), s.Game)) s.Game = GameId.Valorant;
-                if (s.Parts == null) continue;
+                if (s.Sections != null && !SensScore.Sound(s.Sections)) s.Sections = null;
+                if (s.Parts == null) { s.Sections = null; continue; }
                 foreach (float v in SensScore.List(s.Parts))
                     if (!(v == -1 || (v >= 0 && v <= 100))) { s.Parts = null; break; }
             }
@@ -481,6 +519,13 @@ namespace AimTrainer.Core
             p.StylePresets.RemoveAll(delegate(TargetStyle s) { return s == null; });
             if (p.StylePresets.Count > MaxPresets) p.StylePresets.RemoveRange(MaxPresets, p.StylePresets.Count - MaxPresets);
             foreach (TargetStyle s in p.StylePresets) Repair(s);
+
+            HashSet<string> own = new HashSet<string>();
+            OwnSpec spec;
+            p.OwnDrills = p.OwnDrills ?? new List<OwnDrill>();
+            p.OwnDrills.RemoveAll(delegate(OwnDrill o) { return o == null || !OwnDrills.Read(o.Id, out spec) || !own.Add(o.Id); });
+            if (p.OwnDrills.Count > OwnDrills.Most) p.OwnDrills.RemoveRange(OwnDrills.Most, p.OwnDrills.Count - OwnDrills.Most);
+            foreach (OwnDrill o in p.OwnDrills) o.Name = CleanName(o.Name);
 
             Dictionary<string, double> scope = new Dictionary<string, double>();
             if (p.ScopeSens != null)
@@ -621,6 +666,9 @@ namespace AimTrainer.Core
             s.FrameCap = s.FrameCap <= 0 ? 0 : Math.Max(30, Math.Min(2000, s.FrameCap));
             s.Volume = Within(s.Volume, 0, 1, d.Volume);
             s.CrosshairColor = Color(s.CrosshairColor, d.CrosshairColor);
+            bool good = s.MoveKeys != null && s.MoveKeys.Length == 4;
+            for (int i = 0; good && i < 4; i++) good = s.MoveKeys[i] > 1 && s.MoveKeys[i] < 0x200 && Array.IndexOf(s.MoveKeys, s.MoveKeys[i]) == i;
+            if (!good) s.MoveKeys = d.MoveKeys;
             s.CrosshairSize = Math.Max(1, Math.Min(100, s.CrosshairSize));
         }
 
@@ -668,7 +716,7 @@ namespace AimTrainer.Core
     internal static class RunFile
     {
         public const int MaxFile = 64 * 1024 * 1024;
-        const int Version = 5;      // 2 added walls and VisibleT, 3 rounds and signals, 4 bodies and hits on the head, 5 shooting back and flashes
+        const int Version = 7;      // 2 added walls and VisibleT, 3 rounds and signals, 4 bodies and hits on the head, 5 shooting back and flashes, 6 rules, 7 movement keys
         const int MaxFlashes = 10000, MaxFlashPoints = 1000, MaxWalls = 64, MaxRounds = 10000;
         const int MaxSamples = 4000000, MaxEvents = 200000, MaxTargets = 100000, MaxPoints = 4000000;
 
@@ -683,7 +731,7 @@ namespace AimTrainer.Core
                 w.Write(r.Duration); w.Write(r.Seed); w.Write((int)r.Game);
                 Real(w, r.Dpi); Real(w, r.Sens); Real(w, r.Cm360); Real(w, r.MonitorHz); Real(w, r.PollingHz);
                 Real(w, r.ScopeSensRatio); Real(w, r.SizeScale); Real(w, r.SpeedScale); w.Write(r.Adaptive); Real(w, r.EndDifficulty);
-                w.Write(r.Rounds); w.Write(r.HoldFire);
+                w.Write(r.Rounds); w.Write(r.HoldFire); w.Write(r.Rules);
 
                 w.Write(r.Occluders.Count);
                 foreach (Occluder o in r.Occluders) { w.Write(o.YawLeft); w.Write(o.YawRight); w.Write(o.PitchBottom); w.Write(o.PitchTop); }
@@ -694,6 +742,8 @@ namespace AimTrainer.Core
                     w.Write(f.Points.Count);
                     foreach (TargetPoint p in f.Points) { w.Write(p.T); w.Write(p.Yaw); w.Write(p.Pitch); }
                 }
+                w.Write(r.Keys.Count);
+                foreach (KeyPress k in r.Keys) { w.Write(k.T); w.Write((byte)k.Keys); }
                 w.Write(r.Scope.Count);
                 foreach (ScopeEvent e in r.Scope) { w.Write(e.T); w.Write(e.On); }
                 w.Write(r.Clicks.Count);
@@ -761,6 +811,7 @@ namespace AimTrainer.Core
 
                 r.Rounds = version >= 3 ? Count(d, MaxRounds) : 0;
                 r.HoldFire = version >= 5 && d.ReadBoolean();
+                r.Rules = version >= 6 ? Count(d, 1000) : 0;
                 int n = version >= 2 ? Count(d, MaxWalls) : 0;
                 for (int i = 0; i < n; i++)
                 {
@@ -782,6 +833,15 @@ namespace AimTrainer.Core
                     last = 0;
                     for (int k = 0; k < m; k++) { double at = Later(d.ReadDouble(), ref last); float yaw = Angle(d.ReadSingle()); f.Points.Add(new TargetPoint(at, yaw, Angle(d.ReadSingle()))); }
                     r.Flashes.Add(f);
+                }
+                last = 0;
+                n = version >= 7 ? Count(d, MaxEvents) : 0;
+                for (int i = 0; i < n; i++)
+                {
+                    KeyPress k = new KeyPress();
+                    k.T = Later(d.ReadDouble(), ref last); k.Keys = d.ReadByte();
+                    Check(k.Keys <= MoveKeys.All);
+                    r.Keys.Add(k);
                 }
                 last = 0;
                 n = Count(d, MaxEvents);

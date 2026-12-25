@@ -19,7 +19,7 @@ namespace AimTrainer.Platform
             public float Kind;
         }
 
-        const float Solid = 0, Box = 1, GlyphQuad = 2, Segment = 3, Hole = 4;
+        const float Solid = 0, Box = 1, GlyphQuad = 2, Segment = 3, Hole = 4, Wash = 5;
 
         const string VertexShader = @"#version 330 core
 layout(location=0) in vec2 aPos;
@@ -63,6 +63,10 @@ void main() {
         cover = clamp(0.5 - d, 0.0, 1.0);
     } else if (vKind == 4.0) { // everything outside a circle
         cover = clamp(0.5 + length(vUv) - vP.x, 0.0, 1.0);
+    } else if (vKind == 5.0) { // single flash layer, same opacity across the screen
+        float edge = smoothstep(0.12, 1.42, length(vUv));
+        oColor = vec4(mix(vColor.rgb, vP.rgb * vColor.a, edge), vColor.a);
+        return;
     }
     oColor = vColor * cover;
 }";
@@ -213,6 +217,17 @@ void main() {
             Set(v + 1, width, 0, width - x, -y, r, 0, 0, 0, color, Hole);
             Set(v + 2, width, height, width - x, height - y, r, 0, 0, 0, color, Hole);
             Set(v + 3, 0, height, -x, height - y, r, 0, 0, 0, color, Hole);
+        }
+
+        public void FlashWash(uint centre, uint edge)
+        {
+            Vertex* v = Quad();
+            for (int i = 0; i < 4; i++)
+            {
+                int x = i == 1 || i == 2 ? 1 : 0, y = i >= 2 ? 1 : 0;
+                Set(v + i, width * x, height * y, x * 2 - 1, y * 2 - 1,
+                    (edge >> 16 & 255) / 255f, (edge >> 8 & 255) / 255f, (edge & 255) / 255f, 0, centre, Wash);
+            }
         }
 
         // ---- lines ----

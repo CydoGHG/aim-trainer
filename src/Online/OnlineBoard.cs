@@ -255,7 +255,7 @@ namespace AimTrainer.Online
         {
             if (!Configured || p == null || !Store.ValidId(p.Id)) return;
             ScenarioInfo info = Scenarios.Get(run.ScenarioId);
-            if (info == null || info.IsWarmup || run.ScenarioId == Drills.MixId) return;
+            if (info == null || info.IsWarmup || Drills.IsTest(run.ScenarioId)) return;
             if (!(run.Score > 0) || run.Score > MaxScore || !(run.AccuracyPct >= 0) || run.AccuracyPct > 100) return;
             QueuedScore q = new QueuedScore();
             q.Profile = p.Id;
@@ -390,7 +390,7 @@ namespace AimTrainer.Online
             DateTime day;
             if (Daily.TryDay(id, out day)) return true;
             ScenarioInfo info = Scenarios.Get(id);
-            return info != null && !info.IsWarmup && id != Drills.MixId;
+            return info != null && !info.IsWarmup && !Drills.IsTest(id);
         }
 
         /// <summary>
@@ -1061,6 +1061,8 @@ namespace AimTrainer.Online
         void LoadQueue()
         {
             string file = QueuePath;
+            // Older versions could stop between taking the old file away and putting the new one there
+            if (!File.Exists(file) && File.Exists(file + ".tmp")) File.Move(file + ".tmp", file);
             if (!File.Exists(file)) return;
             QueueFile f = null;
             if (new FileInfo(file).Length <= MaxFile)
@@ -1122,12 +1124,13 @@ namespace AimTrainer.Online
         {
             Directory.CreateDirectory(Path.GetDirectoryName(file));
             string tmp = file + ".tmp";
-            File.WriteAllText(tmp, text, new UTF8Encoding(false));
+            byte[] data = new UTF8Encoding(false).GetBytes(text);
+            using (FileStream f = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None)) { f.Write(data, 0, data.Length); f.Flush(true); }
             for (int tries = 0; ; tries++)
             {
                 try
                 {
-                    if (File.Exists(file)) File.Replace(tmp, file, null, true); else File.Move(tmp, file);
+                    FileSwap.Put(tmp, file);
                     return;
                 }
                 catch (IOException)

@@ -1,58 +1,10 @@
-// The sensitivity finder: which rounds to play, how a round is scored, and what the scores allow us to say.
+// The sensitivity finder: what the scores of the rounds allow us to say.
 using System;
 using System.Collections.Generic;
 
 namespace AimTrainer.Core
 {
-    public class SensRound
-    {
-        public double Cm360;
-        public double Seconds;
-        public int Seed;
-        public string ScenarioId;
-    }
-
-    public class SensTestPlan
-    {
-        public List<SensRound> Rounds = new List<SensRound>();
-
-        /// <summary>Five steps, twice each, 25 s per round: a bit over four minutes of play.</summary>
-        public static SensTestPlan Full(double currentCm360, int seed)
-        {
-            return Build(currentCm360, seed, new double[] { 0.70, 0.84, 1.00, 1.19, 1.41 }, 25);
-        }
-
-        /// <summary>The current value and its neighbours 8 % away, twice each, 20 s per round.</summary>
-        public static SensTestPlan Refine(double currentCm360, int seed)
-        {
-            return Build(currentCm360, seed, new double[] { 1 / 1.08, 1.00, 1.08 }, 20);
-        }
-
-        static SensTestPlan Build(double current, int seed, double[] steps, double seconds)
-        {
-            current = SensFinder.Sane(current);
-            Rng rng = new Rng(seed);
-            for (int i = steps.Length - 1; i > 0; i--)
-            {
-                int j = rng.Int(i + 1);
-                double t = steps[i]; steps[i] = steps[j]; steps[j] = t;
-            }
-            // Mirrored second half: getting warm or tired hits every step equally.
-            SensTestPlan p = new SensTestPlan();
-            for (int i = 0; i < steps.Length * 2; i++)
-            {
-                SensRound r = new SensRound();
-                r.Cm360 = current * steps[i < steps.Length ? i : steps.Length * 2 - 1 - i];
-                r.Seconds = seconds;
-                r.Seed = unchecked((int)(rng.Next() * int.MaxValue));
-                r.ScenarioId = Drills.MixId;
-                p.Rounds.Add(r);
-            }
-            return p;
-        }
-    }
-
-    public static class SensFinder
+    public static partial class SensFinder
     {
         const double HalfLifeDays = 14;
         const double SameSitting = 2;           // hours; a longer break always starts a new test
@@ -84,11 +36,20 @@ namespace AimTrainer.Core
         }
 
         /// <summary>
-        /// Splits the rounds into tests: every value comes twice, the second half mirrors the first. What does not fit in
-        /// that order, or comes after a complete test, belongs to the next one.
+        /// Splits the rounds into tests, each with its own level and trend. Newer rounds carry the part they belong to; one that was
+        /// continued after a longer break counts as two. In older ones every value comes twice, the second half mirrors the first,
+        /// and what does not fit in that order, or comes after a complete test, belongs to the next one.
         /// </summary>
         static int[] Tests(List<SensPoint> l)
         {
+            if (l.Count > 0 && l[0].Sections != null)
+            {
+                int[] part = new int[l.Count];
+                for (int i = 1; i < l.Count; i++)
+                    part[i] = part[i - 1] + (SensTestPlan.Where(l[i].Seed) != SensTestPlan.Where(l[i - 1].Seed)
+                        || (l[i].WhenUtc - l[i - 1].WhenUtc).TotalHours > SameSitting ? 1 : 0);
+                return part;
+            }
             int[] test = new int[l.Count];
             List<double> first = new List<double>();
             int back = 0, id = 0;
@@ -113,6 +74,14 @@ namespace AimTrainer.Core
         /// </summary>
         static Sample Take(List<SensPoint> l, int[] test, double current, DateTime now, Func<SensPoint, double> value)
         {
+            double[] v = new double[l.Count];
+            for (int i = 0; i < v.Length; i++) v[i] = value(l[i]);
+            return Take(l, test, current, now, v, null);
+        }
+
+        /// <summary>share: how much of what is asked each round really measured, null = all.</summary>
+        static Sample Take(List<SensPoint> l, int[] test, double current, DateTime now, double[] value, double[] share)
+        {
             Sample s = new Sample();
             for (int i = 0; i < l.Count; )
             {
@@ -121,7 +90,7 @@ namespace AimTrainer.Core
                 List<double> at = new List<double>();
                 for (; j < l.Count && test[j] == test[i]; j++)
                 {
-                    double y = value(l[j]);
+                    double y = value[j];
                     if (double.IsNaN(y)) continue;
                     Obs o = new Obs();
                     o.P = l[j]; o.Test = test[j]; o.Y = y;
@@ -129,7 +98,7 @@ namespace AimTrainer.Core
                     s.Lo = Math.Min(s.Lo, o.X); s.Hi = Math.Max(s.Hi, o.X);
                     g.Add(o); at.Add(j - i);
                 }
-                double w = Math.Pow(0.5, Math.Max(0, (now - l[j - 1].WhenUtc).TotalDays) / HalfLifeDays);
+                double w = Math.Pow(0.5, Math.Max(0, (now - l[j - 1].WhenUtc).TotalDays) / HalfLifeDays) * (share == null ? 1 : share[i]);
                 i = j;
                 int n = g.Count;
                 if (n == 0) continue;
@@ -219,31 +188,52 @@ namespace AimTrainer.Core
             res.BestCm360 = res.LowCm360 = res.HighCm360 = current;
 
             List<SensPoint> l = new List<SensPoint>();
-            bool parts = false;
             if (points != null)
                 foreach (SensPoint p in points)
                 {
                     if (p == null || !(p.Score >= 0) || p.Score > 100 || !(p.Cm360 >= 5) || p.Cm360 > 500) continue;
                     l.Add(p);
-                    parts |= p.Parts != null && p.Score > 0;
                 }
-            // Scores from before the parts existed are on another scale.
-            if (parts) l.RemoveAll(delegate(SensPoint p) { return p.Parts == null; });
-            l = Sorted(l);
-            int[] test = Tests(l);
-            GameId game = playedGame != null ? playedGame.Value : l.Count > 0 ? l[l.Count - 1].Game : GameId.Valorant;
-            Func<SensPoint, double> score = delegate(SensPoint p)
+            // Three generations of points on three scales, never mixed: the newest that is enough for an answer, or the newest there is.
+            List<SensPoint> every = Sorted(l);
+            for (int scale = 2; scale >= 0; scale--)
             {
-                double v = p.Parts != null ? SensScore.Total(p.Parts, game) : p.Score;
-                return p.Score > 0 && v > 0 ? v : double.NaN;
-            };
-            Sample all = Take(l, test, current, nowUtc, score);
-            res.Steps = Steps(l, test, nowUtc, score);
+                List<SensPoint> own = every.FindAll(delegate(SensPoint p) { return Scale(p) == scale; });
+                if (own.Count == 0) continue;
+                SensResult r = Fit(own, current, nowUtc, playedGame, scale);
+                if (r.HasResult) return r;
+                if (res.Steps.Count == 0) res = r;
+            }
+            if (res.Steps.Count == 0) res.Explanation = NotEnough;
+            return res;
+        }
+
+        const string NotEnough = "Not enough rounds yet. Play the sensitivity test to get a result.";
+
+        static int Scale(SensPoint p) { return !(p.Score > 0) || p.Parts == null ? 0 : p.Sections == null ? 1 : 2; }
+
+        static SensResult Fit(List<SensPoint> l, double current, DateTime nowUtc, GameId? playedGame, int scale)
+        {
+            SensResult res = new SensResult();
+            res.BestCm360 = res.LowCm360 = res.HighCm360 = current;
+            bool parts = scale > 0;
+            int[] test = Tests(l);
+            GameId game = playedGame != null ? playedGame.Value : l[l.Count - 1].Game;
+            Table table = scale == 2 ? new Table(l, test, current, nowUtc, game) : null;
+            Dictionary<SensPoint, double> total = new Dictionary<SensPoint, double>();
+            for (int i = 0; i < l.Count; i++)
+            {
+                double v = table != null ? table.Total[i] : l[i].Parts != null ? SensScore.Total(l[i].Parts, game) : l[i].Score;
+                total[l[i]] = l[i].Score > 0 && v > 0 ? v : double.NaN;
+            }
+            Func<SensPoint, double> score = delegate(SensPoint p) { return total[p]; };
+            Sample all = table != null ? Take(l, test, current, nowUtc, table.Total, table.Share) : Take(l, test, current, nowUtc, score);
+            res.Steps = Steps(l, test, nowUtc, score, delegate(SensPoint p) { return p.Parts; });
 
             Curve q = Parabola(all);
             if (q == null)
             {
-                res.Explanation = "Not enough rounds yet. Play the full sensitivity test to get a result.";
+                res.Explanation = NotEnough;
                 return res;
             }
             if (q.Free < 2)
@@ -253,7 +243,7 @@ namespace AimTrainer.Core
             }
             double b = q.B, c = q.C, lo = q.Lo, hi = q.Hi, best = q.Best;
             res.HasResult = true;
-            if (parts) SplitBySize(res, l, test, current, nowUtc);
+            if (scale == 1) SplitBySize(res, l, test, current, nowUtc);
             double trust = Math.Max(0, Math.Min(1, (-Math.Log10(Math.Max(q.Chance, 1e-12)) - 1) / 3));     // 0.01 -> 0.33, 0.0001 -> 1
             if (q.Chance > 0.05 || q.Gap < WorthIt)
             {
@@ -261,7 +251,9 @@ namespace AimTrainer.Core
                 res.LowCm360 = current * Math.Exp(lo); res.HighCm360 = current * Math.Exp(hi);
                 res.Confidence = Math.Min(0.15, trust);
                 res.Explanation = FindingWriter.F("No clear winner between {0:0} and {1:0} cm/360: the differences are no bigger than "
-                    + "your normal ups and downs. Keep your current sensitivity.", res.LowCm360, res.HighCm360) + (res.SplitNote = SplitText(res));
+                    + "your normal ups and downs. Keep your current sensitivity.", res.LowCm360, res.HighCm360);
+                if (table != null) table.Speak(res, current, game);
+                res.Explanation += res.SplitNote = SplitText(res);
                 return res;
             }
 
@@ -293,6 +285,7 @@ namespace AimTrainer.Core
                     : FindingWriter.F("You play best around {0:0} cm/360, somewhere between {1:0} and {2:0}. Your current value is {3:0}.",
                         res.BestCm360, res.LowCm360, res.HighCm360, current);
             }
+            if (table != null) table.Speak(res, current, game);
             Explain(res, q, l, test, current, nowUtc, parts);
             res.Explanation += res.SplitNote = SplitText(res);
             return res;
@@ -314,7 +307,7 @@ namespace AimTrainer.Core
         // ---- the reasons ----
 
         /// <summary>Averages per tested value. Every test is moved to the common level first, so a good day adds nothing.</summary>
-        static List<SensStep> Steps(List<SensPoint> l, int[] test, DateTime now, Func<SensPoint, double> score)
+        static List<SensStep> Steps(List<SensPoint> l, int[] test, DateTime now, Func<SensPoint, double> score, Func<SensPoint, SensParts> parts)
         {
             Dictionary<int, double[]> level = new Dictionary<int, double[]>();      // sum, count per test
             double sum = 0;
@@ -340,7 +333,7 @@ namespace AimTrainer.Core
             {
                 SensStep s = steps[k];
                 s.Rounds = of[k].Count;
-                double[] v = new double[12], n = new double[12];
+                double[] v = new double[SensScore.Kinds], n = new double[SensScore.Kinds];
                 bool any = false;
                 double shake = 0, wide = 0;
                 int ns = 0, nw = 0;
@@ -352,15 +345,16 @@ namespace AimTrainer.Core
                     s.OvershootPct += p.OvershootPct / s.Rounds; s.UndershootPct += p.UndershootPct / s.Rounds;
                     if (p.ShakeDegS > 0) { shake += p.ShakeDegS; ns++; }
                     if (p.WideMs > 0) { wide += p.WideMs; nw++; }
-                    if (p.Parts == null) continue;
+                    SensParts made = parts(p);
+                    if (made == null) continue;
                     any = true;
-                    float[] f = SensScore.List(p.Parts);
-                    for (int m = 0; m < 12; m++) if (f[m] >= 0) { v[m] += f[m]; n[m]++; }
+                    float[] f = SensScore.List(made);
+                    for (int m = 0; m < SensScore.Kinds; m++) if (f[m] >= 0) { v[m] += f[m]; n[m]++; }
                 }
                 if (ns > 0) s.ShakeDegS = (float)(shake / ns);
                 if (nw > 0) s.WideMs = (float)(wide / nw);
                 if (!any) continue;
-                for (int m = 0; m < 12; m++) v[m] = n[m] > 0 ? v[m] / n[m] : -1;
+                for (int m = 0; m < SensScore.Kinds; m++) v[m] = n[m] > 0 ? v[m] / n[m] : -1;
                 s.Parts = SensScore.Pack(v);
             }
             steps.Sort(delegate(SensStep a, SensStep b) { return a.Cm360.CompareTo(b.Cm360); });
@@ -464,6 +458,7 @@ namespace AimTrainer.Core
 
         static string SplitText(SensResult r)
         {
+            if (r.Aspects.Count > 0) return Table.PullText(r);
             return !r.Split ? "" : FindingWriter.F(" Your small corrections (wrist) go best around {0:0} cm, your wide flicks (arm) around {1:0} cm. {2:0} cm is the compromise.",
                 r.SmallBestCm360, r.WideBestCm360, r.BestCm360);
         }

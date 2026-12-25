@@ -34,11 +34,12 @@ namespace AimTrainer.App
         public const uint Wall = 0xFF131A1E;
         public const uint Grid = 0x70474E52;
         public const uint Cover = 0xFF2C363D;
+        public const uint Smoke = 0xFF4A555C;
 
         /// <summary>A target that does not want to be shot yet: clearly there, clearly not teal.</summary>
         public const uint Waiting = 0xFF6B757B;
-        /// <summary>The flying flash, and what it turns the screen into: a light grey, or a dark one for sensitive eyes.</summary>
-        public const uint Orb = 0xFFF2EFE4, FlashLight = 0xFFBFC5C9, FlashDark = 0xFF353D43;
+        /// <summary>Flash timeline marker, default wash and darker setting.</summary>
+        public const uint Orb = 0xFFFFB46F, FlashLight = 0xFFFFF6E8, FlashDark = 0xFF353D43;
 
         public const uint Accent = 0xFF47CBA8;
         public const uint AccentHover = 0xFF70DBBC;
@@ -94,11 +95,14 @@ namespace AimTrainer.App
         public float Wheel;
         public readonly StringBuilder Typed = new StringBuilder();
         public bool Backspace, Enter, Escape, Tab, Left, Right, Space, Paste;
+        /// <summary>The key pressed since the last frame, see KeyEvent.Scan; 0 = none.</summary>
+        public int Scan;
 
         public void ClearEdges()
         {
             Pressed = Released = Backspace = Enter = Escape = Tab = Left = Right = Space = Paste = false;
             Wheel = 0;
+            Scan = 0;
             Typed.Length = 0;
         }
     }

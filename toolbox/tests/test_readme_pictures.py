@@ -24,10 +24,10 @@ class ReadmePicturesTest(unittest.TestCase):
             rp.finder_errors(LOG.replace("slow arm", "someone else"))
 
     def test_real_weights_add_up(self):
-        rows = rp.weights((rp.ROOT / "src" / "Core" / "SensScore.cs").read_text(encoding="utf-8"))
+        rows = rp.weights((rp.ROOT / "src" / "Core" / "SensScenarios.cs").read_text(encoding="utf-8"))
         for r in rows.values():
             self.assertAlmostEqual(sum(r), 100)
-        self.assertGreater(rows["Following"][2], rows["Precise"][2])
+        self.assertGreater(rows["Tracking"][2], rows["Precise"][2])
 
     def test_makes_everything_the_readme_shows(self):
         with tempfile.TemporaryDirectory(prefix="aim readme ") as d:

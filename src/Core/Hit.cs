@@ -45,19 +45,21 @@ namespace AimTrainer.Core
         const double Floor = 1.7 / 8;
 
         /// <summary>Height of the feet in half edges of the head, below 0. They are on the floor whatever size the head is.</summary>
-        public static double BodyFoot(double headPitch, double radiusDeg)
+        /// <param name="tall">LiveTarget.Tall</param>
+        public static double BodyFoot(double headPitch, double radiusDeg, double tall = 0)
         {
             double p = headPitch * Geo.Rad;
+            if (tall > 0) return Math.Min(BodyShoulder - 1, -tall - Math.Sin(p) / Math.Tan(radiusDeg * Geo.Rad));
             return Math.Min(BodyShoulder - 1, -(Floor * Math.Cos(p) + Math.Sin(p)) / Math.Tan(radiusDeg * Geo.Rad));
         }
 
-        public static bool OnBody(double headYaw, double headPitch, double radiusDeg, double aimYaw, double aimPitch)
+        public static bool OnBody(double headYaw, double headPitch, double radiusDeg, double aimYaw, double aimPitch, double tall = 0)
         {
             double half = Math.Tan(radiusDeg * Geo.Rad), turn = (aimYaw - headYaw) * Geo.Rad, depth = Math.Cos(turn);
             if (depth <= 1e-9 || Math.Abs(aimPitch) > 89.9) return false;
             double far = Math.Cos(headPitch * Geo.Rad);     // to the board, along the floor
             double x = Math.Abs(far * Math.Tan(turn)) / half, y = (far * Math.Tan(aimPitch * Geo.Rad) / depth - Math.Sin(headPitch * Geo.Rad)) / half;
-            double foot = BodyFoot(headPitch, radiusDeg);
+            double foot = BodyFoot(headPitch, radiusDeg, tall);
             if (y > BodyTop || y < foot) return false;
             return y > BodyShoulder ? x <= BodyNeck + (BodyHalf - BodyNeck) * (BodyTop - y) / (BodyTop - BodyShoulder)
                 : x <= BodyHalf + (BodyFootHalf - BodyHalf) * (BodyShoulder - y) / (BodyShoulder - foot);

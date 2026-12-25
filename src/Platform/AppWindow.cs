@@ -9,6 +9,8 @@ namespace AimTrainer.Platform
     {
         /// <summary>VK_ code. 0 for a further character of the same key press (rare, dead keys).</summary>
         public int VirtualKey;
+        /// <summary>Which key on the keyboard, whatever is printed on it: scan code, plus 0x100 for the extra keys such as the arrows.</summary>
+        public int Scan;
         /// <summary>The printable character the key press typed, or '\0'.</summary>
         public char Char;
         public bool Down;
@@ -230,6 +232,7 @@ namespace AimTrainer.Platform
             KeyEvent e = new KeyEvent();
             e.VirtualKey = (int)msg->WParam.ToInt64();
             e.Down = down;
+            e.Scan = (int)(msg->LParam.ToInt64() >> 16) & 0x1FF;
             bool ctrl = Native.GetKeyState(0x11) < 0, alt = Native.GetKeyState(0x12) < 0;
             e.Ctrl = ctrl && !alt;
             e.Shift = Native.GetKeyState(0x10) < 0;
@@ -256,6 +259,14 @@ namespace AimTrainer.Platform
         {
             if (keyHead - keyTail == keys.Length) return;
             keys[keyHead++ & (keys.Length - 1)] = e;
+        }
+
+        /// <summary>What is printed on this key in the player's keyboard layout.</summary>
+        public static string KeyName(int scan)
+        {
+            char* text = stackalloc char[64];
+            int n = Native.GetKeyNameTextW((scan & 0x1FF) << 16, text, 64);
+            return n > 0 ? new string(text, 0, n) : "Key " + scan;
         }
 
         /// <summary>Next key event in order. Unread events are kept for later frames, up to 256.</summary>

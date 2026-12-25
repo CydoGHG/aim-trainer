@@ -27,6 +27,23 @@ namespace AimTrainer.App
         /// <summary>Flash dodge: how far it turns away, and how much later than normal.</summary>
         public double Turn = 105, TurnLate = 0;
 
+        /// <summary>Memory drill: chance to mix up two places of a sequence.</summary>
+        public double MixUp = 0.3;
+        readonly List<int> way = new List<int>(8);
+        bool sure;
+
+        /// <summary>Walking: the shot, in seconds from the moment of standing, and how uneven that is; how long the opposite key is held.</summary>
+        public double ShotAfter = 0.05, ShotSpread = 0.04, Tap = 0.062;
+        double brakeAt, shootAt, backHome, besideX, besideY;
+        int walkKeys, runKey, stepId = -1;
+        bool stepSeen, homeward;
+        static readonly int[] scans = new AppSettings().MoveKeys;
+
+        /// <summary>Sprays: share of the climb and of the swing that it pulls back.</summary>
+        public double Down = 0.88, Sideways = 0.6;
+        double pressed, sprayX, sprayY, strayX, strayY;
+        bool held;
+
         double turnAt, backAt, turnFrom, turnTo, turnStart, turnPitch;
         bool turning, orbSeen;
         int pops;
@@ -55,6 +72,7 @@ namespace AimTrainer.App
             return true;
         }
         public void Clear() { queue.Clear(); }
+        public void Listen(int[] keys) { }
         public long Now { get { return now; } }
         public double PollingHz { get { return 1000; } }
         /// <summary>For the pictures.</summary>
@@ -82,7 +100,9 @@ namespace AimTrainer.App
                 int buttons = 0;
                 bool scoped = s.Run.Info.IsScoped;
                 if (scoped && !rightDown && (track || phase == 2)) { buttons |= InputEvent.RightDown; rightDown = true; }
-                if (s.TargetCount > 0 && track)
+                if (s.Run.Info.Walk > 1) buttons |= Clear(s, t, yaw, pitch, out wantX, out wantY);
+                else if (s.Run.Info.Walk > 0) buttons |= Walk(s, t, yaw, pitch, out wantX, out wantY);
+                else if (s.TargetCount > 0 && track)
                 {
                     // A chasing hand: always some way behind, and not perfectly still.
                     LiveTarget g = s.Targets[0];
@@ -106,11 +126,136 @@ namespace AimTrainer.App
             now = end;
         }
 
+        void Press(int keys)
+        {
+            for (int i = 0; i < 4; i++)
+            {
+                if (((keys ^ walkKeys) >> i & 1) == 0) continue;
+                InputEvent e = new InputEvent();
+                e.Qpc = now; e.Key = scans[i]; e.KeyUp = (keys >> i & 1) == 0;
+                queue.Enqueue(e);
+            }
+            walkKeys = keys;
+        }
+
+        /// <summary>Runs where the arrow points, stops with the opposite key, shoots, and goes back behind the wall if there is one.</summary>
+        int Walk(RunSession s, double t, double yaw, double pitch, out double x, out double y)
+        {
+            x = yaw; y = pitch;
+            bool wall = s.CoverCount > 0;
+            if (s.TargetCount == 0)
+            {
+                stepSeen = homeward = false;
+                Press(wall && Math.Abs(s.Walk.X) > 0.3 ? (s.Walk.X > 0 ? MoveKeys.Left : MoveKeys.Right) : 0);
+                return 0;
+            }
+            LiveTarget g = s.Targets[0];
+            if (g.Id != stepId)
+            {
+                stepId = g.Id; stepSeen = homeward = false;
+                besideX = 0.55 * g.RadiusDeg * Gauss(); besideY = 0.4 * g.RadiusDeg * Gauss();
+                runKey = s.Walk.Arrow > 0 ? MoveKeys.Right : MoveKeys.Left;
+            }
+            double f = 1 - Math.Exp(-0.001 / 0.03);
+            x = yaw + (g.Yaw + besideX - yaw) * f; y = pitch + (g.Pitch + besideY - pitch) * f;
+            int against = MoveKeys.Left + MoveKeys.Right - runKey;
+            if (!stepSeen && (wall ? !s.Hidden(0) : g.State == TargetState.Go))
+            {
+                stepSeen = true;
+                brakeAt = t + Math.Max(0.1, Reaction + 0.02 * Gauss());
+                shootAt = brakeAt + 0.05 + ShotAfter + ShotSpread * Gauss();
+            }
+            if (wall && g.State == TargetState.Waiting)
+            {
+                if (!homeward) { homeward = true; backHome = t + 0.12; }
+                Press(t < backHome ? 0 : against);
+                return 0;
+            }
+            Press(!stepSeen || t < brakeAt ? runKey : t < brakeAt + Tap ? against : 0);
+            if (!stepSeen || t < shootAt) return 0;
+            shootAt = t + 0.28;
+            besideX *= 0.4; besideY *= 0.4;
+            return InputEvent.LeftDown;
+        }
+
+        /// <summary>Rooms: never looks at this kind of corner, or runs straight in and looks at the corners beside the door too late.</summary>
+        public CornerPlace? Blind;
+        public bool RunsIn;
+        int inRoom = -1, corner;
+        double lookSince, goAt;
+
+        /// <summary>Walks through every room by its good way, looks into one corner after the other, stops and shoots.</summary>
+        int Clear(RunSession s, double t, double yaw, double pitch, out double x, out double y)
+        {
+            LiveWalk w = s.Walk;
+            int room = w.Open - 1, keys = 0, buttons = 0;
+            bool busy = s.Run.RoundsDone < w.Open;
+            if (busy && room != inRoom) { inRoom = room; corner = 0; lookSince = 0; stepSeen = false; }
+            double toX = 0, toZ = RoomPlan.Start(w.Open + 1) - 0.8, wantYaw = Math.Atan2(-w.X, toZ + 3 - w.Z) / Geo.Rad, wantPitch = 0;
+            bool enemy = busy && s.TargetCount > 0;
+            if (enemy && Blind != null) foreach (RoomCorner c in w.Plan.CornersOf(room)) enemy &= c.Place != Blind.Value || c.X != s.Targets[0].X || c.Z != s.Targets[0].Z;
+            if (enemy && !stepSeen && Math.Abs(Wrap(s.Targets[0].Yaw - yaw)) > 48) enemy = false;
+            if (enemy)
+            {
+                LiveTarget g = s.Targets[0];
+                if (!stepSeen)
+                {
+                    stepSeen = true;
+                    goAt = t + Math.Max(0.1, Reaction + 0.03 * Gauss());
+                    shootAt = goAt + 0.17 + 0.05 * Gauss();
+                    besideX = 0.9 * Gauss(); besideY = 0.5 * Gauss();
+                }
+                keys = t < goAt ? walkKeys : t < goAt + Tap ? Against(walkKeys, t) : 0;
+                if (t >= goAt) { wantYaw = g.Yaw + besideX * g.RadiusDeg; wantPitch = g.Pitch + besideY * g.RadiusDeg; } else { wantYaw = yaw; wantPitch = pitch; }
+                if (t >= shootAt && Math.Abs(Wrap(wantYaw - yaw)) < 0.5 * g.RadiusDeg + 0.1) { buttons = InputEvent.LeftDown; shootAt = t + 0.3; besideX *= 0.4; besideY *= 0.4; }
+            }
+            else
+            {
+                stepSeen = false; braking = 0;
+                int here = w.Plan.CellAt(w.Z) - 1;
+                if (busy && here == room || busy && w.Z > RoomPlan.Start(room + 1) - 1.5)
+                {
+                    double[] way = w.Plan.WayOf(room);
+                    int to = RunsIn && corner == 0 ? 1 : corner;
+                    toX = way[2 * to]; toZ = way[2 * to + 1];
+                    if (corner < RoomPlan.Corners)
+                    {
+                        RoomCorner c = w.Plan.CornersOf(room)[corner];
+                        bool runs = RunsIn && corner == 0 && w.Z < toZ - 0.3, skip = Blind != null && c.Place == Blind.Value;
+                        wantYaw = runs ? 0 : skip ? yaw : Math.Atan2(c.X - w.X, c.Z - w.Z) / Geo.Rad;
+                        bool there = Math.Abs(toX - w.X) + Math.Abs(toZ - w.Z) < 0.4;
+                        bool looks = skip ? there : !runs && Math.Abs(Wrap(wantYaw - yaw)) < 5 && w.Plan.Free(w.X, w.Z, c.X - w.X, c.Z - w.Z, 1, w.Shut, w.Open) >= 1;
+                        if (!looks) lookSince = t; else if (t - lookSince > 0.15) { corner++; lookSince = t; }
+                    }
+                }
+                else if (here >= 0 && here < w.Open)
+                {
+                    // On to the next door, by the rest of the good way
+                    double[] way = w.Plan.WayOf(here);
+                    for (int i = way.Length - 2; i >= 2; i -= 2) if (way[i + 1] > w.Z + 0.2) { toX = way[i]; toZ = way[i + 1]; }
+                }
+                double dx = toX - w.X, dz = toZ - w.Z;
+                if (dx * dx + dz * dz > 0.03) keys = way8[((int)Math.Round((Math.Atan2(dx, dz) / Geo.Rad - yaw) / 45) % 8 + 8) % 8];
+            }
+            Press(keys);
+            double f = 1 - Math.Exp(-0.001 / 0.06);
+            x = yaw + Wrap(wantYaw - yaw) * f; y = pitch + (wantPitch - pitch) * f;
+            return buttons;
+        }
+        static readonly int[] way8 = { 4, 6, 2, 10, 8, 9, 1, 5 };
+        int braking;
+        static double Wrap(double d) { return d - 360 * Math.Round(d / 360); }
+
+        /// <summary>The keys against the ones that were held when braking began.</summary>
+        int Against(int held, double t)
+        {
+            if (braking == 0) braking = held == 0 ? 16 : (held & 5) << 1 & 10 | (held & 10) >> 1 & 5;
+            return braking & 15;
+        }
+
         static bool IsTrack(RunSession s)
         {
-            if (s.Run.Info.IsTracking) return true;
-            // The sensitivity mix alternates; its tracking targets move between two looks.
-            return s.Run.Info.Id == "sens_mix" && s.Targets[0].RadiusDeg > 1.3f;
+            return s.Run.Current.IsTracking;        // the sensitivity test changes between clicking and following
         }
 
         int Flick(RunSession s, double t, double yaw, double pitch, out double x, out double y)
@@ -127,7 +272,9 @@ namespace AimTrainer.App
                 return InputEvent.LeftDown;
             }
             if (s.Run.Info.IsFlash && Dodge(s, t, yaw, pitch, ref x, ref y)) return 0;
-            if ((s.Run.Info.IsPeek || s.Run.Info.IsFlash) && s.Targets[0].State == TargetState.Waiting)
+            bool nobody = true;
+            for (int i = 0; i < s.TargetCount; i++) nobody &= s.Targets[i].State == TargetState.Waiting;
+            if ((s.Run.Info.IsPeek || s.Run.Info.IsFlash) && nobody)
             {
                 // Nobody there yet: back to the middle between the walls, at head height
                 if (s.Targets[0].Id != waitId) { waitId = s.Targets[0].Id; jumpAt = rng.NextDouble() < Hasty ? t + 0.5 : double.MaxValue; }
@@ -136,6 +283,8 @@ namespace AimTrainer.App
                 jumpAt = double.MaxValue;
                 return InputEvent.LeftDown;
             }
+            if (s.Run.Info.IsSpray && (held || s.Targets[0].State == TargetState.Waiting)) return Spray(s, t, ref x, ref y);
+            if (s.Run.Info.Sequences > 0 && Watch(s)) return 0;
             int at = -1;
             for (int i = 0; i < s.TargetCount; i++) if (s.Targets[i].Id == targetId) at = i;
             if (at < 0)
@@ -147,6 +296,7 @@ namespace AimTrainer.App
                     if (s.Targets[i].State == TargetState.Waiting || s.Targets[i].State == TargetState.Leave) continue;
                     if (s.Hidden(i)) continue;      // nobody can react to what is behind a wall
                     double d = Math.Abs(s.Targets[i].Yaw - yaw) + Math.Abs(s.Targets[i].Pitch - pitch);
+                    if (s.Run.Info.Sequences > 0) d = way.IndexOf(s.Targets[i].Id);
                     if (d < best) { best = d; at = i; }
                 }
                 if (at < 0)
@@ -197,8 +347,42 @@ namespace AimTrainer.App
             if (firedAt == targetId && t - until < 0.15) return 0;
             firedAt = targetId;
             until = t;
+            if (s.Run.Info.IsSpray) { held = true; pressed = t; sprayX = yaw; sprayY = pitch; strayX = strayY = 0; }
             phaseStart = t; holdFor = 0.02;
             return InputEvent.LeftDown;
+        }
+
+        /// <summary>Holds the button and pulls against a pattern it knows by heart, with a hand that strays a little.</summary>
+        int Spray(RunSession s, double t, ref double x, ref double y)
+        {
+            if (s.Targets[0].State == TargetState.Waiting)
+            {
+                if (!held) return 0;
+                held = false;
+                return InputEvent.LeftUp;
+            }
+            Pattern p = Drills.Get(s.Run.Info.Id).Spray;
+            double i = Math.Max(0, Math.Min(p.Length - 1.001, (t - pressed - 0.05) / p.Gap));
+            int k = (int)i;
+            strayX += -strayX * 0.004 + 0.035 * Gauss(); strayY += -strayY * 0.004 + 0.035 * Gauss();
+            x = sprayX - Sideways * (p.X[k] + (p.X[k + 1] - p.X[k]) * (i - k)) + strayX;
+            y = sprayY - Down * (p.Y[k] + (p.Y[k + 1] - p.Y[k]) * (i - k)) + strayY;
+            return 0;
+        }
+
+        /// <summary>Learns the order while the targets light up. True until they may be shot.</summary>
+        bool Watch(RunSession s)
+        {
+            if (s.Targets[0].State != TargetState.Waiting)
+            {
+                if (sure) return false;
+                sure = true;
+                if (way.Count > 2 && rng.NextDouble() < MixUp) { int k = 1 + rng.Next(way.Count - 2), x = way[k]; way[k] = way[k + 1]; way[k + 1] = x; }
+                return false;
+            }
+            if (sure) { sure = false; way.Clear(); }
+            for (int i = 0; i < s.TargetCount; i++) if (s.Targets[i].Hot && !way.Contains(s.Targets[i].Id)) way.Add(s.Targets[i].Id);
+            return true;
         }
 
         /// <summary>Away from an orb it can see, back after it went off. True while that is all it does.</summary>
@@ -234,6 +418,8 @@ namespace AimTrainer.App
         void Forget()
         {
             targetId = waitId = -1; phase = 0; rightDown = false;
+            way.Clear(); sure = false; held = false;
+            stepId = -1; walkKeys = 0; stepSeen = homeward = false;
             turnAt = backAt = 0; turning = orbSeen = false; pops = 0;
         }
 

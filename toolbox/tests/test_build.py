@@ -51,11 +51,13 @@ class BuildTest(unittest.TestCase):
             self.run_build()
 
     def test_builds_while_a_copy_is_running(self):
-        self.write("src/App/P.cs", "class P { static int Main() { System.Threading.Thread.Sleep(20000); return 0; } }")
+        self.write("src/App/P.cs", "class P { static int Main() { System.Console.WriteLine(1); System.Threading.Thread.Sleep(60000); return 0; } }")
         self.assertEqual(self.run_build()[0], 0)
         exes = [self.root / d / "AimTrainer.exe" for d in ("build", "dist")]
-        running = [subprocess.Popen([str(e)]) for e in exes]
+        running = [subprocess.Popen([str(e)], stdout=subprocess.PIPE) for e in exes]
         try:
+            for p in running:
+                p.stdout.readline()     # Windows reads the file while starting; renaming it sooner is another case
             self.write("src/App/P.cs", MAIN)
             self.assertEqual(self.run_build()[0], 0)
             self.assertEqual([p.poll() for p in running], [None, None])
@@ -64,6 +66,7 @@ class BuildTest(unittest.TestCase):
             for p in running:
                 p.kill()
                 p.wait()
+                p.stdout.close()
         self.assertEqual(self.run_build()[0], 0)
         self.assertEqual(list(self.root.rglob("*.old-*")), [])
 

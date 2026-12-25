@@ -1,4 +1,4 @@
-// The parts of a sensitivity round: fixed scales, and how much each counts in which game.
+// The parts of a sensitivity round: fixed scales, and how much each counted in rounds from before the scenarios (SensScenarios.cs).
 using System;
 using System.Collections.Generic;
 
@@ -7,6 +7,7 @@ namespace AimTrainer.Core
     internal static class SensScore
     {
         public const double SmallDeg = 8, WideDeg = 18;
+        public const int Kinds = 13;
         const int MinFlicks = 4, MinGroup = 3;
 
         /// <summary>
@@ -33,7 +34,7 @@ namespace AimTrainer.Core
         internal static float[] List(SensParts p)
         {
             return new float[] { p.Speed, p.FirstShot, p.Landing, p.Corrections, p.Balance, p.Straight, p.Steady,
-                p.OnTarget, p.TrackError, p.Lag, p.Shake, p.Turns };
+                p.OnTarget, p.TrackError, p.Lag, p.Shake, p.Turns, p.Line };
         }
 
         internal static SensParts Pack(double[] v)
@@ -41,7 +42,7 @@ namespace AimTrainer.Core
             SensParts p = new SensParts();
             p.Speed = (float)v[0]; p.FirstShot = (float)v[1]; p.Landing = (float)v[2]; p.Corrections = (float)v[3];
             p.Balance = (float)v[4]; p.Straight = (float)v[5]; p.Steady = (float)v[6];
-            p.OnTarget = (float)v[7]; p.TrackError = (float)v[8]; p.Lag = (float)v[9]; p.Shake = (float)v[10]; p.Turns = (float)v[11];
+            p.OnTarget = (float)v[7]; p.TrackError = (float)v[8]; p.Lag = (float)v[9]; p.Shake = (float)v[10]; p.Turns = (float)v[11]; p.Line = (float)v[12];
             return p;
         }
 
@@ -51,8 +52,49 @@ namespace AimTrainer.Core
             double[] w = Weights(game);
             float[] v = List(p);
             double sum = 0, all = 0;
-            for (int i = 0; i < v.Length; i++) if (v[i] >= 0) { sum += w[i] * v[i]; all += w[i]; }
+            for (int i = 0; i < w.Length; i++) if (v[i] >= 0) { sum += w[i] * v[i]; all += w[i]; }
             return all > 0 ? sum / all : 0;
+        }
+
+        /// <summary>The same with the weights of one scenario.</summary>
+        public static double Total(SensParts p, double[] w)
+        {
+            float[] v = List(p);
+            double sum = 0, all = 0;
+            for (int i = 0; i < w.Length; i++) if (v[i] >= 0 && w[i] > 0) { sum += w[i] * v[i]; all += w[i]; }
+            return all > 0 ? sum / all : 0;
+        }
+
+        /// <summary>A round on its own. Fit does the same, but also fills what one round lacks from the other rounds of its test.</summary>
+        public static double Total(SensPoint p, GameId game)
+        {
+            if (p.Sections == null) return p.Parts == null ? p.Score : Total(p.Parts, game);
+            double[] w = SensScenarios.Weights(game);
+            double sum = 0, all = 0;
+            for (int j = 0; j < SensScenarios.All.Length; j++)
+            {
+                SensParts q = Find(p, SensScenarios.All[j].Id);
+                double v = q == null ? 0 : Total(q, SensScenarios.All[j].Parts);
+                if (v > 0) { sum += w[j] * v; all += w[j]; }
+            }
+            return all > 0 ? sum / all : 0;
+        }
+
+        public static SensParts Find(SensPoint p, string id)
+        {
+            foreach (SensSection s in p.Sections) if (s.Id == id) return s.Parts;
+            return null;
+        }
+
+        /// <summary>For files: every number on its scale. Scenarios of a newer version may be in it.</summary>
+        public static bool Sound(List<SensSection> l)
+        {
+            foreach (SensSection s in l)
+            {
+                if (s == null || s.Id == null || s.Parts == null) return false;
+                foreach (float v in List(s.Parts)) if (!(v == -1 || (v >= 0 && v <= 100))) return false;
+            }
+            return l.Count > 0;
         }
 
         /// <summary>100 at nothing, 50 at half, 25 at twice that.</summary>
@@ -73,21 +115,59 @@ namespace AimTrainer.Core
             p.WideScore = Part(a.Flicks.FindAll(delegate(FlickResult f) { return f.DistanceDeg > WideDeg; }), run.Game);
             List<FlickResult> wide = a.Flicks.FindAll(delegate(FlickResult f) { return f.DistanceDeg > WideDeg && f.Killed; });
             if (wide.Count >= MinGroup) { double s = 0; foreach (FlickResult f in wide) s += f.PrimaryMs; p.WideMs = (float)(s / wide.Count); }
-            TrackingResult t = a.Tracking;
-            if (t != null && t.MeanErrorDeg > 0)
-            {
-                double r = 0;
-                int n = 0;
-                foreach (TargetTrack k in run.Targets) if (k.Points.Count > 1) { r += k.RadiusDeg; n++; }
-                p.ShakeDegS = t.ShakeDegS;
-                p.Parts.OnTarget = (float)Scoring.TrackSkill(0.5, t.OnTargetPct);
-                if (n > 0) p.Parts.TrackError = (float)Fall(t.MeanErrorDeg / (r / n), 1);
-                if (t.LagMs != 0) p.Parts.Lag = (float)Fall(Math.Abs(t.LagMs), 150);
-                if (t.ShakeDegS > 0) p.Parts.Shake = (float)Fall(t.ShakeDegS, 10);
-                if (t.TurnReactionMs > 0) p.Parts.Turns = (float)Fall(t.TurnReactionMs, 250);
-            }
+            if (a.Tracking != null) p.ShakeDegS = a.Tracking.ShakeDegS;
+            Tracking(run, a.Tracking, p.Parts);
             p.Score = Total(p.Parts, run.Game);
+            List<RunRecord> cut = SensScenarios.Cut(run);
+            if (cut.Count == 0) return p;
+            p.Seed = run.Seed;
+            p.Sections = new List<SensSection>();
+            foreach (RunRecord r in cut)
+            {
+                SensSection s = new SensSection();
+                s.Id = r.ScenarioId.Substring(r.ScenarioId.IndexOf('_') + 1);
+                s.Parts = new SensParts();
+                RunAnalysis b = Analyzer.Analyze(r);
+                if (b.Tracking == null) Flicks(b.Flicks, s.Parts, 2);
+                else
+                {
+                    Tracking(r, b.Tracking, s.Parts);
+                    if (s.Id == "head") s.Parts.Line = OffLine(r);
+                }
+                p.Sections.Add(s);
+            }
+            p.Score = Total(p, run.Game);
             return p;
+        }
+
+        static void Tracking(RunRecord run, TrackingResult t, SensParts p)
+        {
+            if (t == null || !(t.MeanErrorDeg > 0)) return;
+            double r = 0;
+            int n = 0;
+            foreach (TargetTrack k in run.Targets) if (k.Points.Count > 1) { r += k.RadiusDeg; n++; }
+            p.OnTarget = (float)Scoring.TrackSkill(0.5, t.OnTargetPct);
+            if (n > 0) p.TrackError = (float)Fall(t.MeanErrorDeg / (r / n), 1);
+            if (t.LagMs != 0) p.Lag = (float)Fall(Math.Abs(t.LagMs), 150);
+            if (t.ShakeDegS > 0) p.Shake = (float)Fall(t.ShakeDegS, 10);
+            if (t.TurnReactionMs > 0) p.Turns = (float)Fall(t.TurnReactionMs, 250);
+        }
+
+        /// <summary>How well the aim keeps the height of the head: 50 when it is half a head off on average.</summary>
+        static float OffLine(RunRecord r)
+        {
+            double sum = 0;
+            int n = 0, j = 0;
+            TargetTrack t = r.Targets.Count > 0 ? r.Targets[0] : null;
+            if (t == null) return -1;
+            foreach (TargetPoint p in t.Points)
+            {
+                if (p.T < 0.5) continue;        // getting there
+                while (j + 1 < r.Samples.Count && r.Samples[j + 1].T <= p.T) j++;
+                sum += Math.Abs(r.Samples[j].Pitch - p.Pitch) / t.RadiusDeg;
+                n++;
+            }
+            return n == 0 ? -1 : (float)Fall(sum / n, 0.5);
         }
 
         static float Part(List<FlickResult> l, GameId game)

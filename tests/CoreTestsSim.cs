@@ -36,6 +36,7 @@ public class SimPlayer
     public double BodyShare;                               // enemies with a body: share aimed at the chest instead of the head
     public double SlowLeftMs;                              // hesitates this much longer when the target is to the left
     public List<double> Answers = new List<double>();      // reaction test: ms from the first moment it showed to the click
+    public Action<ScenarioInfo> OnPart;                    // optional: told what is played next, to change the player's habits
     public List<double[]> Script;                          // optional: every input as {kind, t, yaw, pitch}
 
     readonly Random dice;
@@ -47,6 +48,8 @@ public class SimPlayer
 
     public RunRecord Play(IScenarioRun run)
     {
+        if (run.Info.Walk == 2) return Clearer.Of(ReactionMs > 300 ? 0 : 1, dice.Next()).Play(run);
+        if (run.Info.Walk > 0) return Strafer.Of(ReactionMs > 300 ? 0 : 1, dice.Next()).Play(run);
         LiveTarget[] live = new LiveTarget[4];
         double yaw = 0, pitch = 0;                          // where the hand is
         long cx = 0, cy = 0;                                // counts sent
@@ -55,6 +58,7 @@ public class SimPlayer
         bool fresh = run.Info.Rounds > 0 || run.Info.Id == "one_tap", holds = run.Info.Id == "angle_hold" || run.Info.IsPeek, presses = run.Info.Id == "react_simple";
         Dictionary<int, bool> fooled = new Dictionary<int, bool>();
         int waiting = -1;
+        ScenarioInfo part = null;
         double press = -1, answer = -1, restAt = -1;
         double edge = holds && walls.Length == 1 ? (walls[0].YawRight < 30 ? walls[0].YawRight + 1 : walls[0].YawLeft - 1) : 0;
         // What is left of the last movement when it was shot on the way: the hand cannot stop dead.
@@ -83,7 +87,13 @@ public class SimPlayer
                 if (all) { waiting = live[0].Id; if (dice.NextDouble() < FalseStart) press = t + R(0.2, 0.7); }
             }
             // A target behind a wall is not there for the player until some part of it shows.
-            if (run.GetOccluders(walls) > 0 && n > 0 && live[0].Id != seen) { if (Shows(live[0], walls)) seen = live[0].Id; else n = 0; }
+            if (run.Info.Fight > 0)
+            {
+                int shown = 0;
+                for (int i = 0; i < n; i++) if (live[i].State != TargetState.Waiting && Shows(live[i], walls)) live[shown++] = live[i];
+                n = shown;
+            }
+            else if (run.GetOccluders(walls) > 0 && n > 0 && live[0].Id != seen) { if (Shows(live[0], walls)) seen = live[0].Id; else n = 0; }
             // Only what may be shot is worth moving to, or what fools the player.
             int keep = 0;
             for (int i = 0; i < n; i++)
@@ -115,7 +125,8 @@ public class SimPlayer
             }
             int at = -1;
             for (int i = 0; i < n; i++) if (live[i].Id == plan) at = i;
-            bool moving = n > 0 && (run.Info.IsTracking || (run.Info.Id == "sens_mix" && Math.Abs(live[0].RadiusDeg - 1.1f) > 1e-3));
+            bool moving = n > 0 && (run.Info.IsTracking || run.Current.IsTracking);
+            if (OnPart != null && part != run.Current) { part = run.Current; OnPart(part); }
             if (run.Info.IsScoped && !scoped && scopeAt < 0) scopeAt = t + 0.05;
             if (scopeAt > 0 && t >= scopeAt) { scoped = true; scopeAt = -1; run.OnScope(t, true); Log(4, t, 0, 0); }
 

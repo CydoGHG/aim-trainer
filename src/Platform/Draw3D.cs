@@ -1,4 +1,4 @@
-// The practice room, targets and cover, seen from a fixed eye point.
+// The practice room, targets and cover, seen from the player's eye.
 using System;
 using System.Runtime.InteropServices;
 using AimTrainer.Core;
@@ -10,13 +10,13 @@ namespace AimTrainer.Platform
     /// y is up, z is yaw 180; yaw 0 looks along -z. Targets sit at distance 1 from the eye.
     /// Order: Begin, Room, then Target and Occluder in any order (cover always ends up in front), then End.
     /// </summary>
-    public sealed unsafe class Draw3D : IDisposable
+    public sealed unsafe partial class Draw3D : IDisposable
     {
         struct Vertex
         {
             public float X, Y, Z;       // view space: right, up, forward
-            public float Cx, Cy, Cz;    // ball: its direction
-            public float Radius;        // ball: radians; 0 = flat colour
+            public float Cx, Cy, Cz;    // ball direction or local coordinates for the flash shader
+            public float Radius;        // ball: radians; 0 = vertex colour
             public float OutlinePx;
             public uint Color, Outline;
         }
@@ -26,6 +26,7 @@ namespace AimTrainer.Platform
             public double X, Y, Z;
             public V3(double x, double y, double z) { X = x; Y = y; Z = z; }
             public static V3 operator +(V3 a, V3 b) { return new V3(a.X + b.X, a.Y + b.Y, a.Z + b.Z); }
+            public static V3 operator -(V3 a, V3 b) { return new V3(a.X - b.X, a.Y - b.Y, a.Z - b.Z); }
             public static V3 operator *(V3 a, double k) { return new V3(a.X * k, a.Y * k, a.Z * k); }
             public double Dot(V3 b) { return X * b.X + Y * b.Y + Z * b.Z; }
             public V3 Cross(V3 b) { return new V3(Y * b.Z - Z * b.Y, Z * b.X - X * b.Z, X * b.Y - Y * b.X); }
@@ -42,7 +43,7 @@ uniform vec2 uLens;
 out vec3 vRay;
 flat out vec3 vCentre;
 flat out vec2 vSize;
-flat out vec4 vColor;
+out vec4 vColor;
 flat out vec4 vOutline;
 void main() {
     gl_Position = vec4(aPos.xy * uLens, 0.0, aPos.z);
@@ -58,7 +59,7 @@ void main() {
 in vec3 vRay;
 flat in vec3 vCentre;
 flat in vec2 vSize;
-flat in vec4 vColor;
+in vec4 vColor;
 flat in vec4 vOutline;
 uniform vec3 uWorldUp;
 out vec4 oColor;
@@ -84,16 +85,18 @@ void main() {
 
         const string RoomVertex = @"#version 330 core
 layout(location=0) in vec3 aPos;
-layout(location=1) in vec3 aGrid; // place on the grid, then 0 floor, 1 wall, 2 ceiling
+layout(location=1) in vec3 aGrid; // place on the grid, then 0 floor, 1 wall, 2 ceiling, 3 to 5 see Draw3DRooms
 uniform vec2 uLens;
 uniform vec3 uRight;
 uniform vec3 uUp;
 uniform vec3 uForward;
+uniform vec3 uEye;
 out vec3 vPos;
 out vec2 vGrid;
 flat out float vKind;
 void main() {
-    gl_Position = vec4(dot(aPos, uRight) * uLens.x, dot(aPos, uUp) * uLens.y, 0.0, dot(aPos, uForward));
+    vec3 p = aPos - uEye;
+    gl_Position = vec4(dot(p, uRight) * uLens.x, dot(p, uUp) * uLens.y, 0.0, dot(p, uForward));
     vPos = aPos;
     vGrid = aGrid.xy;
     vKind = aGrid.z;
@@ -125,7 +128,7 @@ float finer(vec2 at, vec2 pixel, float n) {
 }
 void main() {
     vec2 pixel = max(sqrt(dFdx(vGrid) * dFdx(vGrid) + dFdy(vGrid) * dFdy(vGrid)), 1e-7);
-    vec3 base = vKind < 0.5 ? uFloor.rgb : vKind < 1.5 ? uWall.rgb : shade(uWall.rgb, 0.8);
+    vec3 base = vKind < 0.5 ? uFloor.rgb : vKind < 1.5 ? uWall.rgb : shade(uWall.rgb, vKind < 2.5 ? 0.8 : vKind < 3.5 ? 0.8 : vKind < 4.5 ? 1.35 : 2.0);
     vec3 q = max(uHalf - abs(vPos - uCentre), 0.0);
     float corner = max(min(q.x, q.y), min(max(q.x, q.y), q.z)); // distance to the nearest edge of this face
     // Soft light in the middle of every face. Of the three axes one is the face's own normal and always 0.
@@ -147,7 +150,7 @@ void main() {
         readonly Vertex* targets, covers;
         readonly QuadStream stream;
         readonly uint program, roomProgram, roomVao, roomVbo;
-        readonly int uLens, uWorldUp, rLens, rRight, rUp, rForward, rFloor, rWall, rGrid, rLine, rCentre, rHalf;
+        readonly int uLens, uWorldUp, rLens, rRight, rUp, rForward, rEye, rFloor, rWall, rGrid, rLine, rCentre, rHalf;
         int targetQuads, coverQuads, width, height;
         double tanX, tanY, outlinePx;
         V3 right, up, forward;
@@ -159,6 +162,10 @@ void main() {
             program = Gl.Program("target", TargetVertex, TargetFragment);
             uLens = Gl.Uniform(program, "uLens");
             uWorldUp = Gl.Uniform(program, "uWorldUp");
+            flashProgram = Gl.Program("flash", FlashVertex, FlashFragment);
+            flashLens = Gl.Uniform(flashProgram, "uLens");
+            flashModel = Gl.Uniform(flashProgram, "uModel");
+            flashTrail = Gl.Uniform(flashProgram, "uTrail");
             int stride = sizeof(Vertex);
             stream = new QuadStream(stride, 8192);
             Gl.Attrib(0, 3, Gl.FLOAT, false, stride, 0);
@@ -172,6 +179,7 @@ void main() {
             rRight = Gl.Uniform(roomProgram, "uRight");
             rUp = Gl.Uniform(roomProgram, "uUp");
             rForward = Gl.Uniform(roomProgram, "uForward");
+            rEye = Gl.Uniform(roomProgram, "uEye");
             rFloor = Gl.Uniform(roomProgram, "uFloor");
             rWall = Gl.Uniform(roomProgram, "uWall");
             rGrid = Gl.Uniform(roomProgram, "uGrid");
@@ -240,14 +248,18 @@ void main() {
             Gl.glBlendFunc(Gl.ONE, Gl.ONE_MINUS_SRC_ALPHA);
         }
 
-        /// <summary>Fills the whole view, so no Clear is needed. The alpha of grid sets how strong the lines are.</summary>
-        public void Room(uint floor, uint wall, uint grid)
+        /// <summary>
+        /// Fills the whole view, so no Clear is needed. The alpha of grid sets how strong the lines are. eyeX: metres the
+        /// player walked to the right; must stay inside the room.
+        /// </summary>
+        public void Room(uint floor, uint wall, uint grid, float eyeX = 0)
         {
             Gl.UseProgram(roomProgram);
             Gl.Uniform2f(rLens, (float)(1 / tanX), (float)(1 / tanY));
             Uniform(rRight, right);
             Uniform(rUp, up);
             Uniform(rForward, forward);
+            Gl.Uniform3f(rEye, eyeX, 0, 0);
             Color(rFloor, floor);
             Color(rWall, wall);
             Color(rGrid, grid);
@@ -345,8 +357,8 @@ void main() {
             for (int i = 0; i < 4; i++) Put(v + i, p[i], color);
         }
 
-        /// <summary>The body under a head with this centre and radius, exactly the shape of Hit.OnBody. Draw it before the head.</summary>
-        public void Body(float yawDeg, float pitchDeg, float radiusDeg, uint color, bool outline, uint outlineColor)
+        /// <summary>The body under a head with this centre and radius, exactly the shape of Hit.OnBody. Draw it before the head. tall: LiveTarget.Tall.</summary>
+        public void Body(float yawDeg, float pitchDeg, float radiusDeg, uint color, bool outline, uint outlineColor, float tall = 0)
         {
             double r = Math.Min(radiusDeg * Deg, MaxRadius);
             if (!(r > 0)) return;
@@ -355,7 +367,7 @@ void main() {
             double* half = stackalloc double[3];
             double* at = stackalloc double[3];
             half[0] = Hit.BodyNeck * h; half[1] = Hit.BodyHalf * h; half[2] = Hit.BodyFootHalf * h;
-            at[0] = Hit.BodyTop * h; at[1] = Hit.BodyShoulder * h; at[2] = Hit.BodyFoot(pitchDeg, radiusDeg) * h;
+            at[0] = Hit.BodyTop * h; at[1] = Hit.BodyShoulder * h; at[2] = Hit.BodyFoot(pitchDeg, radiusDeg, tall) * h;
             if (outline)
             {
                 V3* p = stackalloc V3[6];
@@ -471,6 +483,68 @@ void main() {
             }
         }
 
+        /// <summary>
+        /// A cloud with the reach of the wall it stands for: its soft bumps end 0.25 degrees beside the sides, so nobody looks
+        /// hidden who is not, or the other way round.
+        /// </summary>
+        public void Smoke(float yawLeftDeg, float yawRightDeg, float pitchBottomDeg, float pitchTopDeg, uint color)
+        {
+            const double over = 0.25;
+            // A thin haze around it. Whoever stands in it can be seen and hit.
+            uint haze = (color & 0xFFFFFF) | 0x30000000;
+            for (int side = -1; side <= 1; side += 2)
+                for (int i = 0; pitchTopDeg - 1.5 - 3.1 * i > pitchBottomDeg; i++)
+                    Puff((side < 0 ? yawLeftDeg : yawRightDeg) - side * 1.6, pitchTopDeg - 1.5 - 3.1 * i, 2.5 + 0.5 * Math.Sin(2.1 * i + side), haze);
+            Occluder(yawLeftDeg, yawRightDeg, pitchBottomDeg, pitchTopDeg, color);
+            double wide = yawRightDeg - (double)yawLeftDeg;
+            for (int side = -1; side <= 1; side += 2)
+                for (int i = 0; pitchTopDeg - 0.4 - 1.5 * i > pitchBottomDeg; i++)
+                {
+                    double r = 1.5 + 0.45 * Math.Sin(2.4 * i + side);
+                    Puff((side < 0 ? yawLeftDeg : yawRightDeg) - side * (r - over), pitchTopDeg - 0.4 - 1.5 * i, r, color);
+                }
+            int top = (int)Math.Ceiling(wide / 1.7);
+            for (int i = 1; i < top; i++) Puff(yawLeftDeg + wide * i / top, pitchTopDeg - 0.5, 1.5 + 0.5 * Math.Sin(1.9 * i), color);
+            // Lighter from above, uneven inside. Always the same, so nothing in it moves.
+            uint light = (Shade(color, 1.5) & 0xFFFFFF) | 0x24000000, dark = (Shade(color, 0.6) & 0xFFFFFF) | 0x22000000;
+            for (int i = 0; i < 40; i++)
+            {
+                double a = i * 0.618034 % 1, r = 1.4 + 1.3 * (i * 0.381966 % 1), y = pitchTopDeg - r - (pitchTopDeg - pitchBottomDeg - 2 * r) * i / 40;
+                Puff(yawLeftDeg + r + (wide - 2 * r) * a, y, r, i % 3 == 2 ? dark : light);
+                Puff(yawLeftDeg + r + (wide - 2 * r) * a, y + 0.25 * r, 0.62 * r, i % 3 == 2 ? dark : light);
+            }
+        }
+
+        /// <summary>A flat round spot among the covers.</summary>
+        void Puff(double yaw, double pitch, double r, uint color)
+        {
+            const int n = 12;
+            V3 middle = View(Direction(yaw, pitch));
+            for (int i = 0; i < n; i++)
+            {
+                if (coverQuads == Capacity) throw new InvalidOperationException("Too many occluders in one frame");
+                Vertex* v = covers + 4 * coverQuads++;
+                Put(v, middle, color);
+                for (int k = 0; k < 3; k++)
+                {
+                    double a = -Math.PI * (2 * i + k) / n;
+                    Put(v + 1 + k, View(Direction(yaw + r * Math.Cos(a), pitch + r * Math.Sin(a))), color);
+                }
+            }
+        }
+
+        /// <summary>A small diamond above a head, for friends.</summary>
+        public void Mark(float yawDeg, float pitchDeg, float radiusDeg, uint color)
+        {
+            double r = Math.Min(radiusDeg * Deg, MaxRadius), size = 0.5 * Math.Tan(r);
+            V3 d = Direction(yawDeg, pitchDeg) + new V3(0, 2.1 * Math.Tan(r), 0), level = RightOf(yawDeg);
+            Vertex* v = TargetQuad();
+            Put(v, View(d + new V3(0, size, 0)), color);
+            Put(v + 1, View(d + level * size), color);
+            Put(v + 2, View(d + new V3(0, -size, 0)), color);
+            Put(v + 3, View(d + level * -size), color);
+        }
+
         V3 View(V3 world) { return new V3(world.Dot(right), world.Dot(up), world.Dot(forward)); }
 
         static uint Shade(uint c, double f)
@@ -514,10 +588,12 @@ void main() {
         public void Dispose()
         {
             stream.Dispose();
+            if (wallStream != null) wallStream.Dispose();
             uint a = roomVao, b = roomVbo;
             Gl.DeleteVertexArrays(1, &a);
             Gl.DeleteBuffers(1, &b);
             Gl.DeleteProgram(program);
+            Gl.DeleteProgram(flashProgram);
             Gl.DeleteProgram(roomProgram);
             Marshal.FreeHGlobal(new IntPtr(targets));
             Marshal.FreeHGlobal(new IntPtr(covers));

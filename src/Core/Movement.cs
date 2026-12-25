@@ -97,7 +97,7 @@ namespace AimTrainer.Core
         public static bool Fits(string scenarioId)
         {
             Drill d = Drills.Get(scenarioId);
-            return d != null && d != Drills.Mix && !d.Info.IsTracking && !d.Moves && !d.AnyClick;
+            return d != null && !Drills.IsTest(scenarioId) && !d.Info.IsTracking && !d.Moves && !d.AnyClick;
         }
 
         // ---- one run ----

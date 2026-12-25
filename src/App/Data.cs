@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using AimTrainer.Core;
+using AimTrainer.Online;
 using AimTrainer.Platform;
 
 namespace AimTrainer.App
@@ -14,6 +15,10 @@ namespace AimTrainer.App
         public RunSummary Summary;
         /// <summary>Best ranked score before this run, or null.</summary>
         public RunSummary BestBefore;
+        /// <summary>The score at each second, for races. Null when the run is not ranked.</summary>
+        public int[] Course;
+        /// <summary>A try of the daily challenge: the best one before it, or null.</summary>
+        public RunSummary BestTryBefore;
         public List<Suggestion> Next = new List<Suggestion>();
     }
 
@@ -54,6 +59,7 @@ namespace AimTrainer.App
             foreach (TargetStyle s in p.StylePresets) c.StylePresets.Add(CopyStyle(s, s.Name));
             c.ScopeSens = new Dictionary<string, double>(p.ScopeSens);
             c.ProgramId = p.ProgramId; c.ProgramStartedUtc = p.ProgramStartedUtc;
+            foreach (OwnDrill o in p.OwnDrills) { OwnDrill d = new OwnDrill(); d.Id = o.Id; d.Name = o.Name; c.OwnDrills.Add(d); }
             return c;
         }
 
@@ -65,11 +71,12 @@ namespace AimTrainer.App
             return c;
         }
 
-        /// <summary>Best ranked run of a drill, or null.</summary>
+        /// <summary>Best ranked run of a drill, or null. Own drills are never ranked, there it is the best full run.</summary>
         public RunSummary Best(string scenarioId)
         {
             RunSummary b = null;
             if (P == null) return null;
+            if (OwnDrills.Is(scenarioId)) return OwnDrills.Best(P, scenarioId);
             foreach (RunSummary s in P.History)
                 if (s.ScenarioId == scenarioId && s.Ranked && (b == null || s.Score > b.Score)) b = s;
             return b;
@@ -120,6 +127,9 @@ namespace AimTrainer.App
                 RunAnalysis a = Analyzer.Analyze(r);
                 RunSummary s = Analyzer.Summarize(r, a);
                 List<Suggestion> next = Coach.AfterRound(snapshot, a);
+                s.Day = DailyLog.DayOf(r, s.Ranked);
+                if (s.Day > 0) res.BestTryBefore = new DailyLog(snapshot, r.StartedUtc).Best;
+                if (s.Ranked) res.Course = Course.Of(r, s.Score);
                 if (counts)
                 {
                     try { Data.SaveRun(r); }
@@ -142,7 +152,7 @@ namespace AimTrainer.App
                         owner.History.Add(res.Summary);
                         if (r.Mode == "sens" || r.Mode == "refine") owner.SensPoints.Add(SensFinder.ScoreRound(r, res.Analysis));
                         SaveProfile(owner);
-                        SendOnline(owner, res.Summary);
+                        SendOnline(owner, res);
                     }
                 }
                 onReady(res);

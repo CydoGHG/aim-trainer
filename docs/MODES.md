@@ -49,9 +49,12 @@ used as if they were official.
 ## 3. Playing with friends
 
 - **Daily challenge**: one drill a day, same drill and same seed for everyone, its own ranking. Changes at 00:00 UTC.
-- **Race**: while playing, a thin line shows how far ahead or behind a friend's best run you are at this second.
-- **Ranks**: Bronze to Diamond for every skill, from the 0 to 100 skill value. Ranks are ours and say nothing about the rank in a game.
-- **Own drills**: number of targets, size, speed, distance, movement and time, shared as a code. Never ranked globally.
+- **Race**: while playing, one small number shows how far ahead or behind the other run you are, once a second. It can be switched off.
+- **Ranks**: Bronze to Diamond for every skill, from the best 3 of the last 20 ranked runs. Every drill has a fixed scale (`src\Core\Ranks.cs`),
+  made with four simulated players, so an easy drill gives no better rank than a hard one. A new drill gets an average scale until its
+  line is added; `python toolbox\test.py --filter "ranks: the"` prints it. Ranks are ours and say nothing about the rank in a game.
+- **Own drills**: number of targets, size, speed, distance, movement, time and shape, shared as a code. Never ranked, own best on this
+  PC only. All numbers are in the drill's id (`src\Core\OwnDrills.cs`), and `OwnDrills.Read` refuses everything outside the limits.
 
 ## First bullet
 

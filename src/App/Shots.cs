@@ -8,7 +8,7 @@ using AimTrainer.Platform;
 
 namespace AimTrainer.App
 {
-    public static class Shots
+    public static partial class Shots
     {
         static App a;
         static string outDir;
@@ -119,87 +119,6 @@ namespace AimTrainer.App
             a.P.History.Sort(delegate(RunSummary x, RunSummary y) { return x.StartedUtc.CompareTo(y.StartedUtc); });
         }
 
-        static List<SensPoint> Points(double top, double depth, double noise, int rounds)
-        {
-            Random r = new Random(5);
-            List<SensPoint> l = new List<SensPoint>();
-            SensTestPlan plan = SensTestPlan.Full(a.Cm360, 11);
-            for (int i = 0; i < plan.Rounds.Count && i < rounds; i++)
-            {
-                SensPoint p = new SensPoint();
-                p.Cm360 = plan.Rounds[i].Cm360;
-                p.WhenUtc = now.AddMinutes(-30 + i * 0.5);
-                double x = Math.Log(p.Cm360 / top);
-                p.Score = 63 - depth * x * x + noise * (r.NextDouble() - 0.5);
-                l.Add(p);
-            }
-            return l;
-        }
-
-        /// <summary>
-        /// A test with all parts, best at top. side: 1 = flies past when fast and stops short when slow, 0 = no difference,
-        /// -1 = the other way round. apart: how far small and wide flicks want different values (log).
-        /// </summary>
-        static List<SensPoint> Full(double top, double side, double apart, double depth = 60)
-        {
-            Random r = new Random(4);
-            List<SensPoint> l = Points(top, 60, 0, 10);
-            foreach (SensPoint p in l)
-            {
-                double x = Math.Log(p.Cm360 / top), n = r.NextDouble() - 0.5, drop = depth * x * x;
-                Func<double, float> at = delegate(double v) { return (float)Math.Max(3, Math.Min(97, v + n + r.NextDouble() - 0.5)); };
-                p.Mode = "sens"; p.Game = a.P.Game;
-                p.OvershootPct = at(20 - 40 * side * x); p.UndershootPct = at(18 + 32 * side * x);
-                p.ShakeDegS = at(9 - 5 * side * x); p.WideMs = 270 + (float)(90 * side * x + 4 * n);
-                p.SmallScore = at(64 - 60 * (x + apart) * (x + apart)); p.WideScore = at(60 - 60 * (x - apart) * (x - apart));
-                SensParts s = p.Parts = new SensParts();
-                s.Speed = at(58 - drop); s.FirstShot = at(81 - drop); s.Landing = at(63 - drop); s.Corrections = at(55 - drop);
-                s.Balance = at(84 - drop); s.Straight = at(77 - drop); s.Steady = at(61);
-                s.OnTarget = at(66 - drop); s.TrackError = at(57 - drop); s.Lag = at(62 - drop - 14 * x); s.Shake = at(52 - drop + 14 * x); s.Turns = at(48);
-                p.Score = SensScore.Total(s, p.Game);
-            }
-            return l;
-        }
-
-        static void SensShots(Profile p)
-        {
-            GameId game = p.Game;
-            double sens = p.Sens, cm = a.Cm360;
-            p.SensPoints = Full(cm * 1.12, 1, 0);
-            Show("70_sens_result", new SensScreen());
-            SensScreen s = (SensScreen)a.Current;
-            s.ShowDetails(-1);
-            Shot("70_sens_details");
-            s.ShowDetails(0);
-            Shot("70_sens_details_fast");
-            p.SensPoints = Full(cm * 1.05, -1, 0.3);
-            Show("71_sens_split_against", new SensScreen());
-            p.SensPoints = Full(cm * 2, 1, 0);
-            Show("71_sens_edge", new SensScreen());
-            p.SensPoints = Points(cm * 1.12, 70, 1.5, 10);
-            Show("71_sens_old_points", new SensScreen());
-            ((SensScreen)a.Current).ShowDetails(-1);
-            Shot("71_sens_old_details");
-            p.SensPoints = Full(cm, 0, 0, 0);
-            Show("71_sens_flat", new SensScreen());
-            p.SensPoints = Full(cm, 1, 0).GetRange(0, 3);
-            Show("72_sens_unfinished", new SensScreen());
-
-            a.Go(new SettingsScreen());
-            a.Frame();
-            a.U.In.MouseX = a.U.X0 + 380; a.U.In.MouseY = 244; a.U.In.Pressed = true;     // Rainbow Six
-            a.Frame();
-            Shot("73_settings_other_game");
-
-            p.Game = GameId.R6; p.Sens = 6;
-            p.SensPoints = Full(a.Cm360 * 1.1, 1, 0);
-            Show("74_sens_rainbow", new SensScreen());
-            ((SensScreen)a.Current).ShowExact();
-            Shot("74_sens_rainbow_exact");
-            p.Game = game; p.Sens = sens;
-            p.SensPoints = Full(cm, 1, 0);
-        }
-
         // ---- every state ----
 
         static void Moves()
@@ -292,7 +211,7 @@ namespace AimTrainer.App
             Shot("20_play_ready");
             sim.Absolute = true;
             Shot("20_play_ready_inexact");
-            Flows.Sens(a, false);
+            Flows.Sens(a, SensKind.Quick);
             Shot("31_sens_start_inexact");
             sim.Absolute = false;
             a.LastOptic = "operator_1";
@@ -351,6 +270,7 @@ namespace AimTrainer.App
             Flows.Drill(a, "flash", null);
             Shot("36_flash_ready_calm");
             a.Settings.HoldFire = false;
+            SituationShots();
             Playing("29_play_range", "range_easy", null, 3, false);
             Playing("29_play_hold", "angle_hold", null, 2, false);
             Playing("29_play_corners", "site_clear", null, 3, false);
@@ -361,7 +281,7 @@ namespace AimTrainer.App
             SequenceScreen q = new SequenceScreen("Find your weak spot", steps, false, null);
             q.JumpTo(2);
             Show("30_sequence", q);
-            Flows.Sens(a, false);
+            Flows.Sens(a, SensKind.Quick);
             ((SequenceScreen)a.Current).JumpTo(4);
             Shot("31_sens_break");
             Show("32_warm_done", new WarmScreen());
@@ -398,10 +318,13 @@ namespace AimTrainer.App
             below.Low = 3;
             Result("45_result_peek_low", Record("react_peek", 60, "train", now, below, 57, null));
             FlashShots();
+            SituationResults(now);
             ReplayScreen each = new ReplayScreen(peeking, Analyzer.Analyze(peeking), a.Home);
             Show("55_replay_peek_enemy", each);
             each.Seek(0.6);
             Shot("55_replay_peek_enemy_half");
+            each.View = 1;
+            Shot("55_replay_peek_map");
             Show("61_progress_peek", new ProgressScreen("react_peek"));
             a.Go(new ResultScreen(Flows.Spec("react_simple", 60, "train", null), Record("react_simple", 60, "other", now, soon, 55, null)));
             Shot("45_result_reaction_hover", null, a.U.X0 + 200, 250);
@@ -412,6 +335,9 @@ namespace AimTrainer.App
 
             ReplayScreen rep = new ReplayScreen(flicks, Analyzer.Analyze(flicks), a.Home);
             Show("50_replay_flick", rep);
+            rep.View = 1;
+            Shot("50_replay_stops");
+            rep.View = 0;
             rep.Seek(0.55);
             rep.SetFilter(1);
             Shot("51_replay_half_filter");
@@ -422,6 +348,8 @@ namespace AimTrainer.App
             ReplayScreen tr = new ReplayScreen(track, Analyzer.Analyze(track), a.Home);
             tr.Seek(0.4);
             Show("53_replay_tracking", tr);
+            tr.View = 1;
+            Shot("53_replay_vertical");
 
             Show("60_progress", new ProgressScreen("wide_flick"));
             Shot("61_progress_hover", null, a.U.X0 + 560, 280);
@@ -433,6 +361,7 @@ namespace AimTrainer.App
             Show("64_leaderboard", new LeaderboardScreen("wide_flick"));
 
             OnlineShots();
+            FriendShots();
 
             SensShots(p);
             Moves();
@@ -483,6 +412,10 @@ namespace AimTrainer.App
             Result("45_result_flash_good", Record("flash", 60, "train", now, good, 82, null));
             ReplayScreen p = new ReplayScreen(r, Analyzer.Analyze(r), a.Home);
             Show("55_replay_flash", p);
+            p.View = 1;
+            Shot("55_replay_flash_compare");
+            p.JumpToPop();
+            Shot("55_replay_flash_pop");
             p.SetFilter(3);
             p.Seek(0.7);
             Shot("55_replay_flash_part");
@@ -606,7 +539,7 @@ namespace AimTrainer.App
             if (who != null) { sim = who; a.Input = who; who.Wait(usual.Now > who.Now ? Clock.Seconds(usual.Now - who.Now) : 0); }
             PlayScreen p = Start(id, o);
             int frames = 0;     // a run takes about 7500
-            while (!p.IsRunning || p.Session.Now < seconds || (p.Session.AllHidden && !Has(p.Session, TargetState.Waiting)) || !when(p.Session))
+            while (!p.IsRunning || p.Session.Now < seconds || (p.Session.AllHidden && p.Session.Run.Info.Walk == 0 && !Has(p.Session, TargetState.Waiting)) || !when(p.Session))
             {
                 if (++frames > 20000) throw new InvalidOperationException("Picture " + name + ": the moment it waits for never came in " + id + ".");
                 if (p.IsRunning) sim.Play(p.Session, 0.008); else sim.Wait(0.05);
@@ -618,6 +551,87 @@ namespace AimTrainer.App
             if (who == null) return;
             usual.Wait(Math.Max(0, Clock.Seconds(who.Now - usual.Now)));
             sim = usual; a.Input = usual;
+        }
+
+        /// <summary>Enemies and friends that are out in the open.</summary>
+        static int InOpen(RunSession s)
+        {
+            int n = 0;
+            for (int i = 0; i < s.TargetCount; i++)
+            {
+                LiveTarget t = s.Targets[i];
+                bool covered = t.State == TargetState.Waiting;
+                for (int k = 0; k < s.CoverCount; k++) covered |= t.Yaw + t.RadiusDeg > s.Covers[k].YawLeft && t.Yaw - t.RadiusDeg < s.Covers[k].YawRight;
+                if (!covered) n++;
+            }
+            return n;
+        }
+
+        static SimPlayer Rusher() { SimPlayer p = new SimPlayer(64); p.RunsIn = true; p.Reaction = 0.5; return p; }
+
+        static void SituationShots()
+        {
+            Playing("37_clutch_two", "clutch", null, 1, false, delegate(RunSession r) { return InOpen(r) == 2; }, Asleep);
+            Playing("37_clutch_shot", "clutch", null, 1, false, delegate(RunSession r) { return Shot(r, 0.15); }, Asleep);
+            Playing("37_clutch_late", "clutch", null, 1, false, delegate(RunSession r) { return r.Run.LastLateMs > 60 && InOpen(r) == 0; }, Made(0.95, 105, 0));
+            Count("37_clutch_hint", "clutch");
+            Playing("38_friend", "friend_foe", null, 1, false, delegate(RunSession r) { return InOpen(r) == 1 && r.Targets[0].State == TargetState.Leave; });
+            Playing("38_enemy", "friend_foe", null, 1, false, delegate(RunSession r) { return InOpen(r) == 1 && r.Targets[0].State == TargetState.Go; });
+            Playing("38_friend_left", "friend_foe", null, 1, false, delegate(RunSession r) { return r.Run.RoundsDone > 0 && r.Run.LastEnd == TryEnd.LeftAlone; });
+            Playing("39_smoke_wait", "smoke", null, 0.6, false, TargetState.Waiting);
+            Playing("39_smoke_out", "smoke", null, 1, false, delegate(RunSession r) { return InOpen(r) == 1; });
+            Playing("39_turn_mark", "turn_around", null, 1, false, delegate(RunSession r) { return r.TargetCount > 0; }, Asleep);
+            Playing("39_turn_enemy", "turn_around", null, 1, false, delegate(RunSession r) { return r.TargetCount > 0 && Math.Abs(r.Targets[0].Yaw - r.Yaw) < 20; });
+            Playing("39_survival", "survival", null, 25, false, delegate(RunSession r) { return InOpen(r) == 1 && r.Run.RoundsDone > RoundView.Hits(r.Run.LiveScore); }, Made(0.4, 105, 0));
+            Count("39_survival_hint", "survival");
+            Playing("39_memory_light", "memory", null, 1.4, false, delegate(RunSession r) { return Array.Exists(r.Targets, delegate(LiveTarget t) { return t.Hot; }); });
+            Playing("39_memory_shoot", "memory", null, 14, false, delegate(RunSession r) { return r.TargetCount == 3 && r.Targets[0].State == TargetState.Normal; });
+            Playing("39_memory_wrong", "memory", null, 1, false, delegate(RunSession r) { return r.TargetCount == 0 && r.Run.LastEnd == TryEnd.WrongShot; });
+            Count("39_memory_hint", "memory");
+            Playing("39_spray_half", "spray_heavy", null, 1, false, delegate(RunSession r) { return r.Run.BulletsFired % 30 == 14; });
+            Playing("39_spray_done", "spray_heavy", null, 1, false, delegate(RunSession r) { return r.MarkCount == 30; });
+            Count("39_spray_hint", "spray_light");
+            Playing("39_strafe_run", "counter_strafe", null, 1, false, delegate(RunSession r) { return r.TargetCount > 0 && r.Targets[0].State == TargetState.Waiting && Math.Abs(r.Walk.X) > 1; });
+            Playing("39_strafe_go", "counter_strafe", null, 1, false, delegate(RunSession r) { return r.TargetCount > 0 && r.Targets[0].State == TargetState.Go; });
+            Playing("39_strafe_moving", "counter_strafe", null, 1, false, delegate(RunSession r) { return r.Walk.MovedShot && r.TargetCount == 0; });
+            Playing("39_step_hidden", "peek_out", null, 0.3, false, delegate(RunSession r) { return r.TargetCount > 0 && r.Hidden(0); });
+            Playing("39_step_open", "peek_out", null, 1, false, delegate(RunSession r) { return r.TargetCount > 0 && !r.Hidden(0) && r.Targets[0].State == TargetState.Normal; });
+            Playing("39_step_back", "peek_out", null, 1, false, delegate(RunSession r) { return r.TargetCount > 0 && r.Targets[0].State == TargetState.Waiting; });
+            Count("39_strafe_hint", "counter_strafe");
+            Playing("39_rooms_door", "rooms", null, 0.2, false, delegate(RunSession r) { return r.Walk.Open == 1 && r.Walk.Z > -0.9; });
+            Playing("39_rooms_inside", "rooms", null, 3, false, delegate(RunSession r) { return r.TargetCount == 0 && r.Run.RoundsDone < r.Walk.Open && r.Walk.Z - RoomPlan.Start(r.Walk.Open) > 2.5; });
+            Playing("39_rooms_enemy", "rooms", null, 1, false, delegate(RunSession r) { return r.TargetCount > 0 && Math.Abs(r.Targets[0].Yaw - r.Yaw) < 8; });
+            Playing("39_rooms_turn", "rooms", null, 1, false, delegate(RunSession r) { return r.Walk.Arrow != 0; });
+            Playing("39_rooms_lost", "rooms", null, 1, false, delegate(RunSession r) { return r.Run.RoundsDone > 0 && r.Run.LastEnd == TryEnd.Shot; }, Rusher());
+            Count("39_rooms_hint", "rooms");
+            foreach (string id in new string[] { "clutch", "friend_foe", "smoke", "turn_around", "survival", "memory", "spray_heavy", "counter_strafe", "peek_out", "rooms" }) { Flows.Drill(a, id, null); Shot("37_ready_" + id); }
+        }
+
+        static void SituationResults(DateTime now)
+        {
+            SimPlayer slow = new SimPlayer(61);
+            slow.Reaction = 0.42; slow.MixUp = 0.7; slow.Blind = CornerPlace.Box;
+            foreach (string id in new string[] { "clutch", "friend_foe", "smoke", "turn_around", "survival", "memory", "spray_heavy", "spray_light", "counter_strafe", "peek_out", "rooms" })
+            {
+                for (int i = 4; i > 0; i--)
+                {
+                    RunRecord past = Record(id, 60, "train", now.AddDays(-i), new SimPlayer(70 + i), 70 + i, null);
+                    a.P.History.Add(Analyzer.Summarize(past, Analyzer.Analyze(past)));
+                }
+                RunRecord r = Record(id, 60, "train", now, slow, 61, null);
+                Result("45_result_" + id, r);
+                ReplayScreen p = new ReplayScreen(r, Analyzer.Analyze(r), a.Home);
+                Show("55_replay_" + id, p);
+                if (id == "spray_heavy") { p.View = 0; p.Select(2); p.Seek(0.7); Shot("55_replay_spray_one"); }
+                if (id == "rooms")
+                {
+                    r = Record(id, 60, "train", now, Rusher(), 62, null);
+                    p = new ReplayScreen(r, Analyzer.Analyze(r), a.Home);
+                    p.Seek(0.8);
+                    Show("55_replay_rooms_wide", p);
+                }
+                Show("61_progress_" + id, new ProgressScreen(id));
+            }
         }
 
         static bool Has(RunSession s, TargetState state)

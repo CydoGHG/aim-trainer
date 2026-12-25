@@ -57,7 +57,7 @@ public static partial class CoreTests
                 if (f.Flying) { lastX = f.Yaw; lastY = f.Pitch; }
                 if (orb && !flew) { orbs++; turnAt = t + Wait() + Late; away = f.Yaw > 0 ? -Turn : Turn; }
                 flew = f.Flying && (flew || orb);
-                if (turnAt > 0 && t >= turnAt) { turnAt = -1; seen = -1; shot = -1; if (Turn > 0) { Go(out fx, out fy, x, y, out from, t); tx = away + R(-4, 4); ty = -Low; secs = Time(Math.Abs(tx - x)); moving = true; } }
+                if (turnAt > 0 && t >= turnAt) { turnAt = -1; seen = -1; shot = -1; if (Turn > 0) { Go(out fx, out fy, x, y, out from, t); tx = away + R(-4, 4); ty = -Low; secs = Time(Math.Abs(tx - x)); moving = true; if (backAt > 0) backAt = Math.Max(backAt, t + secs + 0.05); } }     // nobody stays turned away
                 if (d == null && f.Flying) { d = new Did(); Log.Add(d); path.Clear(); }
                 if (f.Pops > pops) { pops = f.Pops; backAt = t + BackAfter + R(-0.02, 0.02); if (turnAt > 0 && turnAt + 0.02 > backAt) backAt = turnAt + Time(Turn) + 0.05; else if (moving) backAt = Math.Max(backAt, from + secs); }
                 if (backAt > 0 && t >= backAt && turnAt < 0) { backAt = -1; if (Math.Abs(x) > 20) { Go(out fx, out fy, x, y, out from, t); tx = R(-1, 1); ty = -Low + R(-0.3, 0.3); secs = Time(Math.Abs(x)); moving = true; } }
@@ -116,12 +116,16 @@ public static partial class CoreTests
 
     static void FlashLight()
     {
-        Near(Flash.BlindSeconds(0, false), Flash.MaxBlind, 1e-9, "looking at it");
-        Near(Flash.BlindSeconds(80, false), 0, 1e-9, "turned away"); Near(Flash.BlindSeconds(170, false), 0, 0, "behind you"); Near(Flash.BlindSeconds(0, true), 0, 0, "a wall between");
-        for (int a = 1; a <= 180; a++) True(Flash.BlindSeconds(a, false) <= Flash.BlindSeconds(a - 1, false), "further away is never worse");
+        foreach (FlashKind kind in new FlashKind[] { FlashKind.Quick, FlashKind.Curve, FlashKind.High })
+        {
+            Near(Flash.BlindSeconds(0, false, kind), kind == FlashKind.Curve ? 1.5 : 2.25, 1e-9, "looking at it");
+            Near(Flash.BlindSeconds(0, false, kind, 0), 1.7, 1e-9, "before the new times");
+            Near(Flash.BlindSeconds(80, false, kind), 0, 1e-9, "turned away"); Near(Flash.BlindSeconds(170, false, kind), 0, 0, "behind you"); Near(Flash.BlindSeconds(0, true, kind), 0, 0, "a wall between");
+            for (int a = 1; a <= 180; a++) True(Flash.BlindSeconds(a, false, kind) <= Flash.BlindSeconds(a - 1, false, kind), "further away is never worse");
+        }
         // Safe for sensitive eyes: up once, down once, and no jump between two pictures of a 60 Hz screen.
         double jump = 0;
-        for (double b = 0.05; b <= 1.75; b += 0.05)
+        for (double b = 0.05; b <= 2.3; b += 0.05)
         {
             double last = 0; bool falling = false;
             for (double s = 0; s < 2.5; s += 0.001)
@@ -140,8 +144,31 @@ public static partial class CoreTests
         IScenarioRun run = Scenarios.Create("flash", 60, 3, GameId.Valorant, null);
         LiveFlash f;
         double most = 0;
-        int pops = 0;
-        for (int k = 1; !run.Finished; k++) { run.Advance(k * 0.001); run.GetFlash(out f); most = Math.Max(most, f.Cover); pops = f.Pops; }
+        int pops = 0, muffled = 0;
+        HashSet<FlashModel> models = new HashSet<FlashModel>();
+        FlashModel flying = default(FlashModel);
+        for (int k = 1; !run.Finished; k++)
+        {
+            run.Advance(k * 0.001);
+            run.GetFlash(out f);
+            if (f.Flying)
+            {
+                True(f.Fuse >= 0 && f.Fuse <= 1, "flash animation in range");
+                True(f.UntilPop > 0 && f.UntilPop < 3, "sound has a finite fuse");
+                models.Add(f.Model);
+                flying = f.Model;
+            }
+            if (f.Pops > pops)
+            {
+                True(f.PoppedModel == flying, "wash matches the model that popped");
+                if (f.PoppedBehind) muffled++;
+                Near(f.BlindSeconds, f.PoppedBehind ? 0 : f.BlindSeconds < 2 ? 1.5 : 2.25, 1e-5, "sound matches the exposure");
+            }
+            most = Math.Max(most, f.Cover);
+            pops = f.Pops;
+        }
+        True(models.Count == 8, "all eight flash models in one set");
+        True(muffled == 2, "two muffled detonations");
         True(most > 0.9 && pops == 14, "staring at 14 flashes: cover {0}, {1} pops", most, pops);
         run = New("wide_flick", 5, 1); run.Advance(2); run.GetFlash(out f);
         True(!f.Flying && f.Cover == 0 && f.Pops == 0, "other drills have none");
@@ -149,6 +176,7 @@ public static partial class CoreTests
 
     static void FlashMix()
     {
+        double[] seenMin = { 9, 9, 9 }, seenMax = new double[3];
         double closest = 99, shortest = 99, longest = 0, wmin = 9, wmax = 0;
         HashSet<string> orders = new HashSet<string>();
         foreach (double speed in new double[] { 0.4, 1, 2.5 })
@@ -170,8 +198,11 @@ public static partial class CoreTests
                     True(open && Hit.Covered(r.Occluders, x, y), "comes out from behind a wall");
                     f.PositionAt(f.PopT, out x, out y);
                     if (Hit.Covered(r.Occluders, x, y)) { behind++; Near(f.BlindS, 0, 0, "through the wall"); }
-                    else { True(f.BlindS > 1.5, "staring blinds"); if (speed == 1) { wmin = Math.Min(wmin, f.PopT - first); wmax = Math.Max(wmax, f.PopT - first); } }
+                    else { True(f.BlindS > 1.45, "staring blinds"); if (speed == 1) { wmin = Math.Min(wmin, f.PopT - first); wmax = Math.Max(wmax, f.PopT - first); seenMin[(int)f.Kind] = Math.Min(seenMin[(int)f.Kind], f.PopT - first); seenMax[(int)f.Kind] = Math.Max(seenMax[(int)f.Kind], f.PopT - first); } }
                     kinds[(int)f.Kind]++;
+                    if (speed != 1) continue;
+                    double wind = f.PopT - f.SpawnT;
+                    True(Math.Abs(wind - (f.Kind == FlashKind.Quick ? 0.5 : f.Kind == FlashKind.Curve ? 0.6 : wind < 1.3 ? 1 : 1.6)) < 1e-6, "always the same time, not {0}", wind);
                 }
                 foreach (TargetTrack t in r.Targets)
                 {
@@ -186,7 +217,9 @@ public static partial class CoreTests
             }
         Note("flashes at least {0:0.00} s apart; seen for {1:0.00} to {2:0.00} s; the enemy shows {3:0.00} to {4:0.00} s after it; {5} different orders in 40 runs", closest, wmin, wmax, shortest, longest, orders.Count);
         True(closest >= 4, "too close for sensitive eyes: {0}", closest);
-        True(wmin > 0.35 && wmax < 1.5 && shortest > 0.3 && longest < 1.2 && orders.Count >= 38, "times");
+        for (int i = 0; i < 3; i++) Note("{0}: in view for {1:0.00} to {2:0.00} s before the pop", (FlashKind)i, seenMin[i], seenMax[i]);
+        True(seenMin[0] > 0.42 && seenMin[1] > 0.5 && seenMin[2] > 0.8, "in view for too short");
+        True(wmin > 0.35 && wmax < 1.6 && shortest > 0.3 && longest < 1.2 && orders.Count >= 38, "times");
     }
 
     static void FlashTruth()
@@ -201,6 +234,15 @@ public static partial class CoreTests
                 RunRecord r = p.Play(New("flash", 60, seed));
                 RunAnalysis a = Analyzer.Analyze(r);
                 True(a.Flashes.Count == 16 && p.Log.Count == r.Flashes.Count, "{0} rounds, {1} flashes seen of {2}", a.Flashes.Count, p.Log.Count, r.Flashes.Count);
+                int count = 0, dodged = 0;
+                double total = 0;
+                foreach (ThrowSummary path in a.Flash.ByKind)
+                {
+                    count += path.Count; dodged += path.Dodged; total += path.TotalBlindMs;
+                    True(path.Count == 0 || a.Flashes[path.WorstRound].BlindMs >= path.TotalBlindMs / path.Count, "review the worst throw");
+                }
+                True(count == a.Flash.Flashes && dodged == a.Flash.Dodged, "throw counts exclude covered flashes");
+                Near(total / count, a.Flash.BlindMs, 0.001, "throw averages");
                 for (int i = 0; i < r.Flashes.Count; i++)
                 {
                     FlashTrack f = r.Flashes[i];
@@ -209,6 +251,9 @@ public static partial class CoreTests
                     if (f.PopT == 0) continue;
                     Near(d.Pop, f.PopT, 0.0011, "pop");
                     Near(q.BlindMs, 1000 * f.BlindS, 0.01, "the analysis and the live run agree on the blindness");
+                    TargetTrack target = r.Targets.Find(delegate(TargetTrack z) { return z.Id == f.TargetId; });
+                    double visible = q.HasEnemy ? Math.Max(0, Math.Min(target.EndT, f.PopT + f.BlindS) - Math.Max(target.VisibleT, f.PopT)) : 0;
+                    Near(q.EnemyBlindMs, 1000 * visible, 0.01, "blind while the enemy was visible");
                     if (!q.Turned || d.Far < 32) continue;
                     if (d.Back < 0 || q.BackMs == 0 || d.Safe < 0) continue;
                     n++;
@@ -291,6 +336,7 @@ public static partial class CoreTests
         foreach (PeekResult p in a.Peeks) if (p.End == TryEnd.Hit) speed += 1 - p.HitMs / 1300;
         True(a.Rounds.Hit == heads && a.Rounds.Bodies == bodies && a.Rounds.Won == heads + nobody && nobody == 2 && heads == 7 && bodies == 7, "{0} heads, {1} bodies, {2} left", heads, bodies, nobody);
         Near(a.Score, 50 * heads + 50 * speed + 25 * bodies + 50 * nobody, 0.06, "score"); Near(a.Score, live0, 0, "live score");
+        True(a.Rounds.Won == heads + nobody, "won");
         Near(Scenarios.Get("flash").MaxScore, 1500, 0, "limit"); True(Scenarios.IsRanked(r), "ranked");
 
         run = New("flash", 60, 5);
@@ -369,6 +415,21 @@ public static partial class CoreTests
             True(x.Score == y.Score && x.Flash.BlindMs == y.Flash.BlindMs && x.Flash.BackMs == y.Flash.BackMs, "same analysis");
             RunSummary m = Analyzer.Summarize(r, x);
             True(m.Flashes == x.Flash.Flashes && m.Dodged == x.Flash.Dodged && m.BlindMs == x.Flash.BlindMs && m.BackMs == x.Flash.BackMs, "summary");
+            // From before the new times: read as it was, but no longer in the rankings
+            r.Rules = 0; r.Id = "rflashold";
+            foreach (FlashTrack f in r.Flashes) f.BlindS = (float)Flash.BlindSeconds(f.AngleDeg, f.BlindS == 0, f.Kind, 0);
+            s.SaveRun(r);
+            q = s.LoadRun(r.Id);
+            y = Analyzer.Analyze(q);
+            True(q.Rules == 0 && !Scenarios.IsRanked(q), "not ranked");
+            foreach (FlashResult f in y.Flashes) if (f.HasFlash) Near(f.BlindMs, 1000 * r.Flashes.Find(delegate(FlashTrack z) { return z.TargetId == f.TargetId; }).BlindS, 0.01, "as blind as it was then");
+            Profile p = s.CreateProfile("Old");
+            RunSummary before = Analyzer.Summarize(q, y), today = m;
+            before.Ranked = today.Ranked = true;
+            p.History.Add(before); p.History.Add(today);
+            s.SaveProfile(p);
+            p = s.LoadProfiles().Find(delegate(Profile z) { return z.Name == "Old"; });
+            True(p.History.Count == 2 && !p.History[0].Ranked && p.History[1].Ranked, "old scores stay in the history, but are not compared");
             // A run that was left early, and one whose flash never went off
             foreach (double stop in new double[] { 0.5, 2, 2.5, 9 }) { IScenarioRun run = New("flash", 60, 4); run.Advance(stop); Analyzer.Analyze(run.Finish()); }
         }

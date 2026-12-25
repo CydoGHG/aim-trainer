@@ -15,6 +15,8 @@ namespace AimTrainer.App
         public PeekResult Peek;
         /// <summary>Only for the flash drill.</summary>
         public FlashResult Flash;
+        /// <summary>Only for the memory drill, both from 1.</summary>
+        public int Sequence, Place;
         public bool Won { get { return End == TryEnd.Hit || End == TryEnd.LeftAlone; } }
     }
 
@@ -26,7 +28,7 @@ namespace AimTrainer.App
         /// <summary>The score in the drill's own words. ms = the median, for the reaction test.</summary>
         public static string Score(ScenarioInfo info, double score, double ms)
         {
-            if (info.ScoreRule == ScoreRule.Count) return Hits(score) + " of " + info.Rounds;
+            if (info.ScoreRule == ScoreRule.Count) return info.Lives > 0 ? Hits(score) + " hits" : Hits(score) + " of " + info.Rounds;
             if (info.ScoreRule == ScoreRule.Reaction) return ms > 0 ? Num.F(ms, 0) + " ms" : "\u2013";
             return Num.Score(score);
         }
@@ -34,7 +36,22 @@ namespace AimTrainer.App
 
         public static string Length(ScenarioInfo info, double seconds)
         {
-            return info.Rounds > 0 ? info.Rounds + (info.IsPeek ? " peeks" : info.ScoreRule == ScoreRule.Reaction ? " tries" : " rounds") : Num.F(seconds, 0) + " s";
+            if (info.Lives > 0) return "until the third miss";
+            if (info.IsSpray) return info.Rounds / info.Magazine + " sprays";
+            if (info.Sequences > 0) return info.Sequences + " sequences";
+            return info.Fight > 0 ? info.Rounds / info.Fight + " fights" : info.Rounds > 0 ? info.Rounds + (info.IsBehind ? " enemies" : info.Walk > 1 ? " rooms" : info.IsPeek ? " peeks" : info.ScoreRule == ScoreRule.Reaction ? " tries" : " rounds") : Num.F(seconds, 0) + " s";
+        }
+
+        /// <summary>Memory drill: finished sequences.</summary>
+        public static int Sequence(IScenarioRun run) { int first; return Memory.Of(Drills.Get(run.Info.Id), run.RoundsDone, out first); }
+
+        /// <summary>How fast the flashes were, compared with a real match.</summary>
+        public static string Speed(RunRecord r)
+        {
+            if (r.Rules < Flash.Rules) return ", older flash times";
+            double s = r.SpeedScale * (r.Adaptive ? Math.Pow(r.EndDifficulty, 0.4) : 1);
+            string much = Math.Abs(s - 1) < 0.005 ? "real speed" : Num.F(s, 2) + "x real speed";
+            return r.Adaptive ? ", at the end " + much : ", " + much;
         }
 
         /// <summary>What to do, for the countdown. Null when the drill explains itself.</summary>
@@ -46,7 +63,17 @@ namespace AimTrainer.App
                 case "react_gonogo": return "Shoot teal, leave orange. They also have different shapes.";
                 case "react_choice": return "Shoot the one that turns teal.";
                 case "react_peek": return "Someone peeks out, left or right. Shoot when you see them.";
-                case "flash": return "See the orb, look away, come back, hit the head.";
+                case "flash": return "Spot the flash, look away, turn back and hit the head.";
+                case "clutch": return "Three against you. One hit from them and the fight is lost.";
+                case "friend_foe": return "Shoot teal. Friends are orange, with a mark above the head.";
+                case "smoke": return "Someone steps out, left or right. Keep the crosshair at head height.";
+                case "survival": return "Every enemy is faster. Three misses end the run.";
+                case "turn_around": return "The arrow shows the side. Turn, stop, shoot.";
+                case "spray_light": case "spray_heavy": case "spray_quick": return "Press, hold, and pull down against the recoil until it is empty.";
+                case "counter_strafe": return "Run where the arrow points. When it lights up: stop, then one shot.";
+                case "peek_out": return "Step out, stand, shoot, and get back behind the wall.";
+                case "rooms": return "Look into one corner after the other. When you see someone: stop, then shoot.";
+                case "memory": return "Watch the order. When they all change colour, shoot them in the same order.";
                 case "one_tap": return "Only the first shot counts.";
                 case "angle_hold": return "Keep the crosshair at head height beside the edge.";
             }
@@ -76,7 +103,15 @@ namespace AimTrainer.App
             Dictionary<int, double> end = new Dictionary<int, double>();
             foreach (TargetTrack t in r.Targets) end[t.Id] = t.EndT;
             HashSet<int> shot = new HashSet<int>(), fired = new HashSet<int>(), head = new HashSet<int>();     // ended by a wrong or early click / shot at / hit on the head
-            bool only = Drills.Get(r.ScenarioId).HeadOnly;
+            Drill drill = Drills.Get(r.ScenarioId);
+            if (drill.Spray != null)
+            {
+                foreach (ClickEvent c in r.Clicks) { Try b = new Try(); b.End = c.Hit ? TryEnd.Hit : TryEnd.Missed; l.Add(b); }
+                while (l.Count < a.Rounds.Played) { Try b = new Try(); b.End = TryEnd.TooLate; l.Add(b); }
+                return l;
+            }
+            bool only = drill.HeadOnly;
+            HashSet<int> lost = Tally.LostBefore(r, drill);
             foreach (ClickEvent c in r.Clicks)
             {
                 double e;
@@ -88,11 +123,12 @@ namespace AimTrainer.App
             foreach (TargetTrack t in r.Targets)
             {
                 if (l.Count >= a.Rounds.Played) break;
-                if (t.Kind == TargetState.Waiting) continue;
+                if (t.Kind == TargetState.Waiting || Tally.Open(r, drill, t)) continue;
                 Try x = new Try();
                 if (t.Killed && only && !head.Contains(t.Id)) x.End = TryEnd.Body;
                 else if (t.Killed) { x.End = TryEnd.Hit; x.Ms = 1000 * (t.EndT - Scoring.Start(t)); }
-                else x.End = Tally.EndOf(t, shot.Contains(t.Id), fired.Contains(t.Id));
+                else x.End = Tally.EndOf(drill, t, shot.Contains(t.Id), fired.Contains(t.Id), lost.Contains(t.Id));
+                if (drill.Order != null) { int first; x.Sequence = Memory.Of(drill, l.Count, out first) + 1; x.Place = l.Count - first + 1; }
                 if (l.Count < a.Flashes.Count) x.Flash = a.Flashes[l.Count];
                 if (l.Count < a.Peeks.Count) x.Peek = a.Peeks[l.Count];
                 l.Add(x);
@@ -110,9 +146,50 @@ namespace AimTrainer.App
                 n.Add("fastest"); v.Add(Ms(r.BestMs));
                 n.Add("reaction"); v.Add(Ms(r.ReactionMs));
                 n.Add("spread"); v.Add(r.Hit < 2 ? "\u2013" : "\u00B1" + Num.F(r.SpreadMs, 0) + " ms");
-                n.Add("too soon"); v.Add(r.FalseStarts.ToString(Num.Inv));
+                if (info.Fight > 0) { n.Add("fights won"); v.Add(r.FightsWon + " of " + r.Fights); }
+                else if (info.HasFriends) { n.Add("friends shot"); v.Add(r.WrongShots + " of " + r.LeaveShown); }
+                else if (info.IsBehind) { n.Add("shot by them"); v.Add(r.ShotFirst.ToString(Num.Inv)); }
+                else { n.Add("too soon"); v.Add(r.FalseStarts.ToString(Num.Inv)); }
                 n.Add("missed"); v.Add(r.TooLate.ToString(Num.Inv));
                 n.Add("on the head"); v.Add(r.Heads + " of " + r.Hit);
+            }
+            else if (a.Spray != null)
+            {
+                SpraySummary s = a.Spray;
+                n.Add("first " + SpraySummary.First + " bullets"); v.Add(s.FirstHits + " of " + s.FirstShots);
+                n.Add("later bullets"); v.Add(s.RestHits + " of " + s.RestShots);
+                n.Add("pulled down"); v.Add(s.Fired > 0 ? Num.F(s.PullPct, 0) + "%" : "\u2013");
+                n.Add("to the sides"); v.Add(s.Fired > 0 ? Num.F(s.SidePct, 0) + "%" : "\u2013");
+            }
+            else if (a.Rooms != null)
+            {
+                RoomSummary s = a.Rooms;
+                n.Add("rooms won"); v.Add(r.Won + " of " + r.Played);
+                n.Add("corners checked"); v.Add(s.Corners - s.LeftOpen + " of " + s.Corners);
+                n.Add("opened too wide"); v.Add(s.Wide.ToString(Num.Inv));
+                n.Add("until you looked"); v.Add(s.LookMs > 0 ? Num.F(s.LookMs, 0) + " ms" : "\u2013");
+                n.Add("until the hit"); v.Add(Ms(r.MedianMs));
+                n.Add("stood at first shot"); v.Add(s.Shots - s.Moving + " of " + s.Shots);
+            }
+            else if (a.Steps != null)
+            {
+                StepSummary s = a.Steps;
+                if (info.ScoreRule != ScoreRule.Count) { n.Add("won"); v.Add(r.Won + " of " + r.Played); }
+                n.Add("stood at first shot"); v.Add(s.Standing + " of " + s.Shots);
+                n.Add("stood before it"); v.Add(s.Standing > 0 ? Num.F(s.LateMs, 0) + " ms" : "\u2013");
+                n.Add("opposite key used"); v.Add(s.Counter + " of " + s.Stops);
+                if (s.BackMs > 0) { n.Add("back after the hit"); v.Add(Ms(s.BackMs)); }
+                else { n.Add("until the hit"); v.Add(Ms(r.MedianMs)); }
+            }
+            else if (info.Sequences > 0)
+            {
+                int right = 0, longest = 0;
+                foreach (SequenceResult q in a.Sequences) if (q.End == TryEnd.Hit) { right++; longest = Math.Max(longest, q.Length); }
+                n.Add("sequences right"); v.Add(right + " of " + a.Sequences.Count);
+                n.Add("longest right"); v.Add(longest > 0 ? longest + " targets" : "\u2013");
+                n.Add("wrong target"); v.Add(r.WrongShots.ToString(Num.Inv));
+                n.Add("per target"); v.Add(Ms(r.MedianMs));
+                n.Add("accuracy"); v.Add(Num.F(a.AccuracyPct, 0) + "%");
             }
             else if (a.Flash != null)
             {
@@ -145,8 +222,37 @@ namespace AimTrainer.App
 
         static string Ms(double v) { return v > 0 ? Num.F(v, 0) + " ms" : "\u2013"; }
 
-        /// <summary>One bar per try, as high as it took long. Lost tries are a cross, targets rightly left alone a dot.</summary>
-        public static void Chart(Ui u, List<Try> l, RoundsResult all, float x, float y, float w, float h)
+        internal static readonly string[] ThrowNames = { "Quick", "Curve", "High" };
+
+        /// <summary>Whole-set dodge rates. Click to inspect the longest blindness on that path.</summary>
+        public static int Throws(Ui u, FlashSummary summary, float x, float y, float w, float h)
+        {
+            float width = (w - 24) / 3;
+            int selected = -1;
+            for (int i = 0; i < summary.ByKind.Length; i++)
+            {
+                ThrowSummary row = summary.ByKind[i];
+                float left = x + i * (width + 12), right = left + width;
+                bool over = row.Count > 0 && u.Over(left, y, width, h);
+                u.Round(left, y, width, h, Theme.RoundControl, over ? Theme.Hover : width < 300 ? Theme.Raised : Theme.Panel);
+                u.TextMid(ThrowNames[i], left + 14, y + 18, Theme.Body, Theme.Text, true);
+                u.TextMid(row.Count == 0 ? "No throws" : row.Dodged + " / " + row.Count + " dodged", right - 14, y + 18, Theme.Small, Theme.Muted, false, 1);
+                float bar = width - 28;
+                u.Round(left + 14, y + 34, bar, 6, 3, Theme.Alpha(Theme.Text, 0.1f));
+                if (row.Count == 0) continue;
+                if (row.Dodged > 0) u.Round(left + 14, y + 34, bar * row.Dodged / row.Count, 6, 3, Theme.Accent);
+                string text = Num.F(row.TotalBlindMs / row.Count, 0) + " ms blind on average";
+                if (over) text = "Review round " + (row.WorstRound + 1);
+                u.TextMid(text, left + 14, y + 55, Theme.Small, over ? Theme.Accent : Theme.Muted);
+                u.Line(right - 21, y + 51, right - 17, y + 55, 1.5f, Theme.Muted);
+                u.Line(right - 21, y + 59, right - 17, y + 55, 1.5f, Theme.Muted);
+                if (over && u.In.Pressed) selected = row.WorstRound;
+            }
+            return selected;
+        }
+
+        /// <summary>Returns the clicked replay index for a peek, a flash round or a target of a sequence.</summary>
+        public static int Chart(Ui u, List<Try> l, RoundsResult all, float x, float y, float w, float h)
         {
             double top = 0;
             bool lost = false, left = false, heads = false, bodies = false;
@@ -193,8 +299,8 @@ namespace AimTrainer.App
             {
                 Try t = l[over];
                 string s = t.End == TryEnd.Hit ? Num.F(t.Ms, 0) + " ms" : t.End == TryEnd.LeftAlone ? "Rightly left alone" : t.End == TryEnd.TooSoon ? "Clicked too soon"
-                    : t.End == TryEnd.WrongShot ? (t.Flash != null ? "Shot at nobody" : "Shot the one to leave") : t.End == TryEnd.Body ? "Hit the body, not the head"
-                    : t.End == TryEnd.Shot ? (t.Peek != null && t.Peek.LateMs > 0 ? Num.F(t.Peek.LateMs / 1000, 2) + " s too late, they shot first" : "They shot first") : t.End == TryEnd.Missed ? "Missed" : "Not hit in time";
+                    : t.End == TryEnd.WrongShot ? (t.Sequence > 0 ? "Another one was next" : t.Flash != null ? "Shot at nobody" : t.Peek != null ? "Shot a friend" : "Shot the one to leave") : t.End == TryEnd.Body ? "Hit the body, not the head"
+                    : t.End == TryEnd.Shot ? (t.Peek != null && t.Peek.LateMs > 0 ? Num.F(t.Peek.LateMs / 1000, 2) + " s too late, they shot first" : "They shot first") : t.End == TryEnd.Missed ? "Missed" : t.End == TryEnd.FightOver ? t.Sequence > 0 ? "The sequence was already over" : "The fight was already lost" : "Not hit in time";
                 string[] tip = { "Round " + (over + 1), s };
                 if (t.Flash != null)
                 {
@@ -208,8 +314,50 @@ namespace AimTrainer.App
                     if (t.Peek.Head) tip[1] += ", head";
                     if (t.Peek.ReactionMs > 0) tip = new string[] { tip[0], tip[1], "Reaction " + Num.F(t.Peek.ReactionMs, 0) + " ms" };
                 }
+                if (t.Sequence > 0)
+                {
+                    if (u.In.Pressed) return t.Sequence - 1;
+                    tip[0] = "Sequence " + t.Sequence + ", target " + t.Place + "    Click to replay";
+                }
+                if (t.Peek != null)
+                {
+                    if (u.In.Pressed) return over;
+                    tip[0] += "    Click to replay";
+                }
                 u.Tooltip(tip, px + (over + 0.5f) * cell, y);
             }
+            return -1;
+        }
+
+        /// <summary>Share of hits for every bullet of the magazine, the first ones on their own.</summary>
+        public static void Bullets(Ui u, SpraySummary s, float x, float y, float w, float h)
+        {
+            const float axis = 50;
+            float px = x + axis, pw = w - axis, foot = y + h, cell = pw / s.Magazine, bw = Math.Min(30, cell * 0.66f);
+            u.TextMid("100%", px - 8, y, Theme.Tiny, Theme.Faint, false, 1);
+            u.Rect(px, y, pw, 1, Theme.Line);
+            u.Rect(px, foot, pw, 1, Theme.Line);
+            u.Rect(px + SpraySummary.First * cell, y, 1, h, Theme.Line);
+            int over = -1;
+            for (int i = 0; i < s.Magazine; i++)
+            {
+                float cx = px + (i + 0.5f) * cell;
+                if (u.Over(px + i * cell, y - 8, cell, h + 28)) over = i;
+                bool drift = i + 1 >= s.DriftFrom && i < s.DriftTo;
+                float bh = Math.Max(3, h * s.Hits[i] / Math.Max(1, s.Sprays.Count));
+                u.Round(cx - bw / 2, foot - bh, bw, bh, 3, drift ? Theme.Over : over == i ? Theme.AccentHover : Theme.Accent);
+                u.Text((i + 1).ToString(Num.Inv), cx, foot + 5, Theme.Tiny, Theme.Faint, false, 0.5f);
+            }
+            float ly = foot + 34;
+            u.Round(px, ly - 5, 10, 10, 3, Theme.Accent);
+            u.TextMid("sprays in which this bullet hit", px + 18, ly, Theme.Tiny, Theme.Muted);
+            if (s.DriftFrom > 0)
+            {
+                float lx = px + 38 + u.TextW("sprays in which this bullet hit", Theme.Tiny, false);
+                u.Round(lx, ly - 5, 10, 10, 3, Theme.Over);
+                u.TextMid("where it drifts away most", lx + 18, ly, Theme.Tiny, Theme.Muted);
+            }
+            if (over >= 0) u.Tooltip(new string[] { "Bullet " + (over + 1), s.Hits[over] + " of " + s.Sprays.Count + " hit" }, px + (over + 0.5f) * cell, y);
         }
 
         /// <summary>A head to scale and the height at which the crosshair waited.</summary>

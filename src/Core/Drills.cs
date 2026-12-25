@@ -33,6 +33,12 @@ namespace AimTrainer.Core
         public double SpeedMin, SpeedMax, TurnMin, TurnMax, RiseMax;
         /// <summary>Glide only: how far it swings.</summary>
         public double Swing = 1;
+        /// <summary>Strafe only: this share of the turns is a stop.</summary>
+        public double Stops;
+        /// <summary>A round of the sensitivity test: these in turn, see SensScenarios.cs.</summary>
+        public Drill[] Parts;
+        /// <summary>Clicking and following in one run.</summary>
+        public bool Mixed { get { return Parts != null || this == Drills.Mix; } }
         /// <summary>The shot only counts when scoped in after the target appeared.</summary>
         public bool FreshScope;
         /// <summary>Peek: number of walls; 1 = one long wall with a single edge to hold.</summary>
@@ -63,6 +69,26 @@ namespace AimTrainer.Core
         /// rounds of 16 have no flash and two no enemy.
         /// </summary>
         public bool Flash;
+        /// <summary>
+        /// Figure: above 0, so many enemies belong to one fight. They come from different walls, sometimes two at once, and stay
+        /// out until one of them has shot the player.
+        /// </summary>
+        public int Fight;
+        /// <summary>Above 0: speed and life of every round are this many times those of the round before.</summary>
+        public double Ramp;
+        /// <summary>Figure: the enemy stands beside or behind the player, without any wall.</summary>
+        public bool Behind;
+        /// <summary>Figure: they step out of both edges of one cloud in the middle.</summary>
+        public bool Smoke;
+        /// <summary>Not null: holding the button fires this pattern. Life is then the time until the first bullet.</summary>
+        public Pattern Spray;
+        /// <summary>
+        /// Info.Walk: metres the player can go to each side. The run-up before the target lights up is SignalMin to SignalMax
+        /// seconds at full speed. With Fire above 0 there is a wall to step out from, see WalkRun.
+        /// </summary>
+        public double Lane;
+        /// <summary>Not null: how many targets light up in each sequence, to be hit in the same order. See Memory.</summary>
+        public int[] Order;
         /// <summary>Points rule: a hit on the body gets 25 points and is no win.</summary>
         public bool HeadOnly;
         /// <summary>Above 0: an enemy that has been visible this long shoots the player.</summary>
@@ -206,6 +232,53 @@ namespace AimTrainer.Core
             flash.Info.Group = "Situations";
             d.Add(ByCount(flash, 16, ScoreRule.Points, 80));
 
+            Drill clutch = Enemies("clutch", "Clutch, 1 against 3", "Three enemies a fight, from different walls, sometimes two at once. If one of them hits you, the fight is lost.",
+                24, 0.8, 2.8, 1.25, 0.53, 30);
+            clutch.Fight = clutch.Info.Fight = 3; clutch.Walls = 4; clutch.GapMin = 0.9; clutch.GapMax = 1.5;
+            d.Add(clutch);
+            Drill friend = Signal(Enemies("friend_foe", "Friend or enemy", "Shoot the teal ones. Friends are orange, have another head and a mark above it: leave them alone.",
+                18, 0.8, 1.5, 1.1, 0.64, 55), 0.6, 2.2);
+            friend.Leaves = 6; friend.Info.HasFriends = true;
+            d.Add(friend);
+            Drill smoke = Signal(Enemies("smoke", "Smoke", "Someone steps out of the smoke for a short moment, left or right. Be ready at head height.",
+                16, 0.8, 1.3, 0.85, 0.47, 55), 0.8, 3.0);
+            smoke.Smoke = smoke.Info.IsSmoke = true; smoke.Walls = 1;
+            d.Add(smoke);
+            Drill behind = Enemies("turn_around", "Turn around", "Enemies beside and behind you. A small mark shows the side: turn, stop, shoot.",
+                14, 0.8, 2.4, 1.4, 0.54, 36);
+            behind.Behind = behind.Info.IsBehind = true; behind.Motion = Motion.None; behind.Layout = Layout.Free; behind.GapMin = 0.8; behind.GapMax = 2.2;
+            d.Add(behind);
+
+            Drill survival = Signal(Enemies("survival", "Survival", "Every enemy is faster than the one before. The third one you miss ends the run. How far do you get?",
+                60, 0.8, 2.2, 1.6, 0.35, 60), 0.5, 1.8);
+            survival.Info.Lives = 3; survival.Ramp = 1.035; survival.Info.CanAdapt = false; survival.Info.ScoreRule = ScoreRule.Count;
+            d.Add(survival);
+
+            Drill memory = Brief(With(Flick("memory", "Memory", "Targets light up one after the other. Then hit them in the same order. It starts with three and goes up to six.",
+                Skill.Switching, 1.6, 0, 0, 24, 10, 0.82), Layout.Free, Motion.None), 3, 0.8, 1.2);
+            memory.Order = new int[] { 3, 3, 4, 4, 5, 5, 6 }; memory.SlowAt = 1.5;
+            memory.Info.Sequences = memory.Order.Length; memory.Info.Group = "Situations";
+            d.Add(ByCount(memory, 30, ScoreRule.Count, 50));
+
+            // Spray
+            d.Add(Sprays("spray_light", "Light rifle spray", "Hold the button and pull against the recoil: down first, then a little to the sides. An approximate pattern, always the same.", Pattern.Light, 8, 0.6));
+            d.Add(Sprays("spray_heavy", "Heavy rifle spray", "Climbs fast, then swings far to the right and to the left. Hold the button and pull against it. An approximate pattern, always the same.", Pattern.Heavy, 8, 0.42));
+            d.Add(Sprays("spray_quick", "Machine pistol spray", "Very fast bullets that snake from side to side. Hold the button and pull against it. An approximate pattern, always the same.", Pattern.Quick, 8, 0.65));
+
+            // Movement
+            Drill strafe = Signal(Walking("counter_strafe", "Counter-strafe", "Run to the side of the arrow. When the target lights up, stop and shoot once. Only a shot while you stand is exact, and the opposite key stops you fastest.",
+                Skill.Timing, 1.3, 6, 7, 0.9, 0.5, 0.8, 30, 0.72, 55), 0.12, 0.6);
+            d.Add(strafe);
+            Drill step = Walking("peek_out", "Peek and shoot", "Step out to the side of the arrow, stand, shoot, and get back behind the wall before they shoot at you.",
+                Skill.Timing, 0.9, 0, 7, 0, 0.4, 0.8, 20, 0.64, 40);
+            step.Fire = step.SlowAt = 1.4; step.Pitch = 0.05; step.Info.ScoreRule = ScoreRule.Points;
+            d.Add(step);
+
+            Drill rooms = Walking("rooms", "Clear the rooms", "One enemy hides in every room. Walk in, open one corner after the other, look at each, then stop and shoot before they do.",
+                Skill.Timing, 0.9, 0, 0, 0, 0.5, 0.8, 16, 0.6, 45);
+            rooms.Fire = rooms.SlowAt = 1.4; rooms.Pitch = 0.05; rooms.Info.ScoreRule = ScoreRule.Points; rooms.Info.Walk = 2;
+            d.Add(rooms);
+
             // Warm-up
             d.Add(Warm(Flick("warm_flick", "Easy flicks", "Large targets, short way. Loosen up, no hurry.",
                 Skill.Flicking, 2.6, 6, 20, 24, 10, 60)));
@@ -234,8 +307,14 @@ namespace AimTrainer.Core
         public static Drill Get(string id)
         {
             for (int i = 0; i < All.Length; i++) if (All[i].Info.Id == id) return All[i];
-            return id == MixId ? Mix : null;
+            return id == MixId ? Mix : OwnDrills.Is(id) ? OwnDrills.Get(id) : SensScenarios.Get(id);
         }
+
+        /// <summary>
+        /// Never ranked, never on a leaderboard, and nothing the coach looks at: rounds of the sensitivity test and the
+        /// player's own drills.
+        /// </summary>
+        public static bool IsTest(string id) { return id == MixId || OwnDrills.Is(id) || SensScenarios.Get(id) != null; }
 
         static Drill Flick(string id, string name, string blurb, Skill skill, double r, double min, double max,
             double yaw, double pitch, double mid)
@@ -280,6 +359,20 @@ namespace AimTrainer.Core
             d.Info.Rounds = rounds; d.Info.ScoreRule = rule; d.Info.DefaultSeconds = seconds;
             return d;
         }
+        static Drill Sprays(string id, string name, string blurb, Pattern p, int sprays, double mid)
+        {
+            Drill d = Brief(With(Flick(id, name, blurb, Skill.Tracking, 1.3, 4, 18, 16, 1.5, mid), Layout.Level, Motion.None), 4, 1.0, 1.4);
+            d.Spray = p; d.Info.Magazine = p.Length; d.Info.Group = "Spray and movement";
+            return ByCount(d, sprays * p.Length, ScoreRule.Count, Math.Round(sprays * (1.8 + p.Length * p.Gap)));
+        }
+        /// <summary>yaw: metres to each side of the likely stop. life: seconds from the light on.</summary>
+        static Drill Walking(string id, string name, string blurb, Skill skill, double r, double yaw, double lane, double life, double gapMin, double gapMax, int rounds, double mid, double seconds)
+        {
+            Drill d = Brief(Flick(id, name, blurb, skill, r, 0, 0, yaw / 2, 0.3, mid), life, gapMin, gapMax);
+            d.Lane = lane; d.SlowAt = life;
+            d.Info.Walk = 1; d.Info.Group = "Spray and movement";
+            return ByCount(d, rounds, ScoreRule.Count, seconds);
+        }
         static Drill Signal(Drill d, double min, double max) { d.SignalMin = min; d.SignalMax = max; return d; }
         static Drill Tactical(Drill d) { d.Info.Group = "Tactical"; d.Level = true; return d; }
         static Drill Range(string id, string name, string blurb, double lifeMin, double life, double mid)
@@ -289,6 +382,15 @@ namespace AimTrainer.Core
             return ByCount(d, 30, ScoreRule.Count, 40);
         }
         static Drill Scoped(Drill d) { d.Info.IsScoped = true; return d; }
+        /// <summary>Situations with figures that shoot back. fire: seconds until they do; it is also the time after which speed counts nothing.</summary>
+        static Drill Enemies(string id, string name, string blurb, int enemies, double r, double life, double fire, double mid, double seconds)
+        {
+            Drill d = Brief(With(Flick(id, name, blurb, Skill.Reaction, r, 0, 0, 12, 0.3, mid), Layout.Peek, Motion.Peek), life, 0.5, 0.8);
+            d.Figure = d.Level = d.Info.IsPeek = d.Info.CanAdapt = true;
+            d.Fire = d.SlowAt = fire;
+            d.Info.Group = "Situations";
+            return ByCount(d, enemies, ScoreRule.Points, seconds);
+        }
         static Drill Warm(Drill d) { d.Info.IsWarmup = true; return d; }
     }
 
@@ -326,7 +428,7 @@ namespace AimTrainer.Core
 
         Drill d;
         readonly Rng rng = new Rng(0);      // its own dice: targets may be moved in any order
-        double x0, y0, vx, vy, left, time, slide, life;
+        double x0, y0, vx, vy, left, time, slide, life, way;
         readonly double[] amp = new double[5], freq = new double[5];
 
         public double X, Y;
@@ -348,7 +450,7 @@ namespace AimTrainer.Core
                     Sine(3, 5.5, 0.13, 0.19); Sine(4, 2.5, 0.33, 0.45);
                     break;
                 case Motion.Strafe:
-                    vx = rng.Next() < 0.5 ? -1 : 1;
+                    way = vx = rng.Next() < 0.5 ? -1 : 1;
                     break;
                 case Motion.Air:
                     vx = (rng.Next() < 0.5 ? -1 : 1) * rng.Range(d.SpeedMin, d.SpeedMax);
@@ -430,10 +532,16 @@ namespace AimTrainer.Core
         {
             double secs = rng.Range(d.TurnMin, d.TurnMax), speed = rng.Range(d.SpeedMin, d.SpeedMax);
             left = secs;
+            if (d.Stops > 0)
+            {
+                if (vx != 0 && time > secs && rng.Next() < d.Stops) { vx = vy = 0; left = rng.Range(0.2, 0.5); return; }
+                if (vx == 0) vx = way;
+            }
             // Mostly a full turn, sometimes only a change of speed, so it cannot be guessed.
             double dir = rng.Next() < 0.75 ? -Math.Sign(vx) : Math.Sign(vx);
             if (Math.Abs(X + dir * speed * secs) > d.Yaw) dir = X > 0 ? -1 : 1;
             vx = dir * speed;
+            way = dir;
             vy = rng.Range(-d.RiseMax, d.RiseMax);
             if (Math.Abs(Y + vy * secs) > d.Pitch) vy = Y > 0 ? -Math.Abs(vy) : Math.Abs(vy);
         }

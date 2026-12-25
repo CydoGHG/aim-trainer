@@ -34,8 +34,58 @@ namespace AimTrainer.App
 
         public static void Again(App a, PlaySpec old)
         {
+            if (old.Race != null) { Race(a, old.Race, a.Home); return; }
+            if (old.Daily) { Daily(a); return; }
+            if (OwnDrills.Is(old.ScenarioId)) { Own(a, old.ScenarioId); return; }
             PlaySpec s = Spec(old.ScenarioId, old.Seconds, "train", old.Options);
             a.Go(new PlayScreen(s, delegate(RunRecord r) { a.Go(new ResultScreen(s, r)); }, a.Home));
+        }
+
+        /// <summary>The drill as it is ranked, in the player's own colours.</summary>
+        static PlaySpec Fair(App a, string id)
+        {
+            ScenarioInfo info = Scenarios.Get(id);
+            PlaySpec s = Spec(id, info.DefaultSeconds, "train", null);
+            s.Options.Style = App.CopyStyle(a.P.Style, a.P.Style.Name);
+            s.Options.Style.SizeScale = s.Options.Style.SpeedScale = 1;
+            if (info.IsScoped && a.LastOptic != null && Optics.Get(a.P.Game, a.LastOptic) != null) s.Options.OpticId = a.LastOptic;
+            s.AutoStart = true;
+            return s;
+        }
+
+        public static void Own(App a, OwnDrill o) { OwnDrills.Name(o.Id, o.Name); Own(a, o.Id); }
+
+        static void Own(App a, string id)
+        {
+            PlaySpec s = Fair(a, id);
+            OwnSpec own;
+            if (OwnDrills.Read(id, out own) && own.Shape > 0) s.Options.Style.Shape = (TargetShape)(own.Shape - 1);
+            a.Go(new PlayScreen(s, delegate(RunRecord r) { a.Go(new ResultScreen(s, r)); }, delegate { a.Go(new OwnDrillsScreen()); }));
+        }
+
+        /// <summary>A try of today's challenge.</summary>
+        public static void Daily(App a)
+        {
+            PlaySpec s = Fair(a, AimTrainer.Online.Daily.DrillId(a.UtcNow));
+            s.Seed = AimTrainer.Online.Daily.Seed(a.UtcNow);
+            s.Daily = true;
+            Action back = delegate { a.Go(new DailyScreen()); };
+            a.Go(new PlayScreen(s, delegate(RunRecord r) { a.Go(new ResultScreen(s, r)); }, back));
+        }
+
+        public static void Race(App a, Race race, Action back)
+        {
+            int today = AimTrainer.Online.Daily.DayNumber(a.UtcNow);
+            if (race.Day > 0 && race.Day != today)
+            {
+                a.Go(new DailyScreen());
+                a.Tell("The day is over, there is a new challenge.");
+                return;
+            }
+            PlaySpec s = Fair(a, race.ScenarioId);
+            s.Race = race;
+            if (race.Day > 0) { s.Seed = AimTrainer.Online.Daily.Seed(a.UtcNow); s.Daily = true; }
+            a.Go(new PlayScreen(s, delegate(RunRecord r) { a.Go(new ResultScreen(s, r)); }, back));
         }
 
         public static void Balanced(App a)
@@ -92,11 +142,21 @@ namespace AimTrainer.App
             return o;
         }
 
-        public static void Sens(App a, bool refine)
+        /// <summary>A new test. of: for the refinement, the result to refine.</summary>
+        public static void Sens(App a, SensKind kind, SensResult of = null)
         {
-            SensTestPlan plan = refine ? SensTestPlan.Refine(a.Cm360, a.NextSeed()) : SensTestPlan.Full(a.Cm360, a.NextSeed());
+            Sens(a, kind == SensKind.Refine ? SensTestPlan.Refine(of.HasResult && !of.Flat ? of.BestCm360 : a.Cm360, a.NextSeed(), SensFinder.Unsure(of))
+                : kind == SensKind.Full ? SensTestPlan.Full(a.Cm360, a.NextSeed()) : SensTestPlan.Quick(a.Cm360, a.NextSeed()));
+        }
+
+        /// <summary>Plays a test up to its next break. The rest follows from the saved rounds, see SensTestPlan.Open.</summary>
+        public static void Sens(App a, SensTestPlan plan)
+        {
+            bool refine = plan.Kind == SensKind.Refine;
+            int now = Math.Min(plan.Rounds.Count, refine ? plan.Total : SensTestPlan.PartRounds - plan.Done % SensTestPlan.PartRounds);
+            string title = plan.Kind == SensKind.Full ? "Sensitivity test, part " + (plan.Done / SensTestPlan.PartRounds + 1) + " of " + SensTestPlan.Parts : "Sensitivity test";
             List<PlaySpec> l = new List<PlaySpec>();
-            foreach (SensRound r in plan.Rounds)
+            foreach (SensRound r in plan.Rounds.GetRange(0, now))
             {
                 PlaySpec s = Spec(r.ScenarioId, r.Seconds, refine ? "refine" : "sens", null);
                 s.Options.Style = App.CopyStyle(a.P.Style, a.P.Style.Name);
@@ -106,7 +166,7 @@ namespace AimTrainer.App
                 s.Blind = true;
                 l.Add(s);
             }
-            a.Go(new SequenceScreen("Sensitivity test", l, false, delegate(int played) { a.Go(new SensScreen()); }));
+            a.Go(new SequenceScreen(title, l, false, delegate(int played) { a.Go(new SensScreen()); }));
         }
     }
 
@@ -176,11 +236,11 @@ namespace AimTrainer.App
             u.Text(s.Step + ", about " + Duration(left) + " left", x, 172, Theme.Small, Theme.Faint);
             u.Text(s.Blind ? (index == 0 ? "Ready?" : "Short break") : info.Name, x, 206, Theme.Hero, Theme.Text, true);
             string text = s.Blind
-                ? (index == 0 ? "Flicks and tracking in turn. Every round feels a little different, and that is the point. Just play normally."
+                ? (index == 0 ? "Every kind of aiming in turn, a few seconds each: click the targets that stand still, stay on those that move. Every round feels a little different, and that is the point."
                     : "Shake out your hand and put the mouse back in the middle of the pad.")
                 : info.Blurb;
             u.Para(text, x, 268, 600, Theme.Lead, Theme.Muted);
-            if (info.IsFlash) u.Text("The screen turns grey, softly and at least 4 seconds apart. Settings has a darker flash for sensitive eyes.", x, 330, Theme.Body, Theme.Muted);
+            if (info.IsFlash) u.Text("Flashes are at least 4 seconds apart. Settings has a darker flash for sensitive eyes.", x, 330, Theme.Body, Theme.Muted);
             if (info.IsScoped) u.Text("The right mouse button scopes in.", x, 330, Theme.Body, Theme.Muted);
             PlayScreen.InexactNote(a, u, x, 442, 0);
             double wait = AutoSeconds - (a.Time - shownAt);
@@ -263,6 +323,14 @@ namespace AimTrainer.App
         public ResultScreen(PlaySpec spec, RunRecord r) { this.spec = spec; record = r; }
         public PlayedRun Run { get { return run; } }
 
+        void Review(App a, int round, bool atPop)
+        {
+            ReplayScreen replay = new ReplayScreen(record, run.Analysis, delegate { a.Go(this); });
+            replay.Select(round);
+            if (atPop) replay.JumpToPop();
+            a.Go(replay);
+        }
+
         public override void Enter(App a)
         {
             if (sent) return;
@@ -274,7 +342,7 @@ namespace AimTrainer.App
         {
             ScenarioInfo info = Scenarios.Get(record.ScenarioId);
             float x = u.X0, right = x + Ui.ContentW;
-            if (u.Header(info.Name, Num.F(record.Duration, 0) + " s, " + Num.F(record.Cm360, 1) + " cm/360")) { a.Home(); return; }
+            if (u.Header(info.Name, Num.F(record.Duration, 0) + " s, " + Num.F(record.Cm360, 1) + " cm/360" + (info.IsFlash ? RoundView.Speed(record) : ""))) { a.Home(); return; }
             if (run == null) { u.Text("One moment, looking at every movement", u.W / 2, u.H / 2 - 20, Theme.Lead, Theme.Muted, false, 0.5f); return; }
             if (run.Analysis == null)
             {
@@ -289,12 +357,14 @@ namespace AimTrainer.App
             RunSummary before = run.BestBefore;
             string vs;
             bool best = false;
-            if (!run.Summary.Ranked) vs = before == null ? "Not ranked" : "Not ranked, best " + RoundView.Score(info, before);
+            if (!run.Summary.Ranked && !(OwnDrills.Is(info.Id) && record.Duration > info.DefaultSeconds - 0.01)) vs = before == null ? "Not ranked" : "Not ranked, best " + RoundView.Score(info, before);
             else if (before == null) vs = "Your first score here";
             else if (an.Score > before.Score) { vs = info.ScoreRule == ScoreRule.Count && run.Summary.Won == before.Won ? "New best, as many but faster"
                 : info.ScoreRule == ScoreRule.Reaction || info.ScoreRule == ScoreRule.Count ? "New best, before " + RoundView.Score(info, before) : "New best, +" + Num.Score(an.Score - before.Score); best = true; }
             else if (info.ScoreRule == ScoreRule.Reaction && run.Summary.MedianMs < before.MedianMs) vs = "Best stays " + RoundView.Score(info, before) + ", lost tries count too";
             else vs = "Best " + RoundView.Score(info, before);
+            if (spec.Race != null) { vs = spec.Race.Outcome(info, an.Score); best = Race.Ahead(info, an.Score, spec.Race.Score) > 0; }
+            else if (spec.Daily) vs = DailyLine(info, out best);
             u.Text(vs, x, 150, Theme.Body, best ? Theme.Accent : Theme.Muted);
             string[] names, vals;
             Numbers(an, info, out names, out vals);
@@ -308,9 +378,17 @@ namespace AimTrainer.App
             if (an.Rounds != null)
             {
                 bool height = (info.Id == "angle_hold" || info.IsPeek || info.IsFlash) && an.PlacementCount > 0;
-                RoundView.Chart(u, tries, an.Rounds, x, y, Ui.ContentW - (height ? 320 : 0), 84);
+                if (an.Spray != null) RoundView.Bullets(u, an.Spray, x, y, Ui.ContentW, 84);
+                int clicked = an.Spray != null ? -1 : RoundView.Chart(u, tries, an.Rounds, x, y, Ui.ContentW - (height ? 320 : 0), 84);
+                if (clicked >= 0) { Review(a, clicked, false); return; }
                 if (height) RoundView.Height(u, an, record.Targets[0].RadiusDeg, right - 290, y - 4, 290, 112);
                 y += 140;
+                if (an.Flash != null && an.Flash.Flashes > 0)
+                {
+                    int round = RoundView.Throws(u, an.Flash, x, y + 4, Ui.ContentW, 74);
+                    if (round >= 0) { Review(a, round, true); return; }
+                    y += 98;
+                }
             }
             else if (!info.IsTracking) { u.ShareBar(an.OvershootPct, an.CleanPct, an.UndershootPct, an.OffAxisPct, x, y, Ui.ContentW); y += 98; }
 
@@ -357,15 +435,30 @@ namespace AimTrainer.App
             if (u.ButtonAuto("Play again", bx, by, Theme.Mid, Kind.Normal, out w) || u.In.Space) { Flows.Again(a, spec); return; }
             bx += w + 10;
             w = -10;
-            if (ReplayScreen.Has(record, an) && u.ButtonAuto(info.IsTracking ? "Watch the replay" : info.IsPeek ? "Look at every peek" : info.IsFlash ? "Look at every round" : "Look at every flick", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new ReplayScreen(record, an, delegate { a.Go(this); })); return; }
+            if (ReplayScreen.Has(record, an) && u.ButtonAuto(info.IsTracking ? "Watch the replay" : info.Fight > 0 || info.IsBehind ? "Look at every enemy" : info.IsPeek ? "Look at every peek" : info.IsFlash ? "Look at every round" : info.Walk > 1 ? "Look at every room" : info.Walk > 0 ? "Look at every round" : info.IsSpray ? "Look at every spray" : info.Sequences > 0 ? "Look at every sequence" : "Look at every flick", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new ReplayScreen(record, an, delegate { a.Go(this); })); return; }
             bx += w + 10;
             w = -10;
             if (an.Flicks.Count > 0 && u.ButtonAuto("Movement", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new MovementScreen(record, an, delegate { a.Go(this); })); return; }
             bx += w + 10;
-            if (u.ButtonAuto("Progress", bx, by, Theme.Mid, Kind.Quiet, out w)) { a.Go(new ProgressScreen(info.Id)); return; }
+            if (spec.Race != null && spec.Race.Points != null && run.Course != null)
+            {
+                if (u.ButtonAuto("The race", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new RaceScreen(spec.Race, delegate { a.Go(this); }, run.Course, an.Score)); return; }
+            }
+            else if (spec.Daily) { if (u.ButtonAuto("Daily challenge", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new DailyScreen()); return; } }
+            else if (OwnDrills.Is(info.Id)) { if (u.ButtonAuto("Own drills", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new OwnDrillsScreen()); return; } }
+            else if (u.ButtonAuto("Progress", bx, by, Theme.Mid, Kind.Quiet, out w)) { a.Go(new ProgressScreen(info.Id)); return; }
             bx += w + 10;
             if (u.ButtonAuto("Home", bx, by, Theme.Mid, Kind.Quiet, out w)) a.Home();
             if (record.Adaptive) u.TextMid("Difficulty reached: " + Num.F(record.EndDifficulty * 100, 0) + "%", right, by + 20, Theme.Small, Theme.Muted, false, 1);
+        }
+
+        /// <summary>The best try of the day counts, so a try is compared with that.</summary>
+        string DailyLine(ScenarioInfo info, out bool best)
+        {
+            RunSummary before = run.BestTryBefore;
+            best = run.Summary.Day > 0 && (before == null || run.Summary.Score > before.Score);
+            if (run.Summary.Day == 0) return "Not a try of today's challenge";
+            return before == null ? "Your first try today" : best ? "Your best try today, before " + RoundView.Score(info, before) : "Your best try today stays " + RoundView.Score(info, before);
         }
 
         static Finding Find(RunAnalysis a, string id)

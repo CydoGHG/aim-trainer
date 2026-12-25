@@ -1,4 +1,4 @@
-// Raw mouse reports, stamped on arrival by their own thread.
+// Raw mouse reports, and the movement keys in drills that need them, stamped on arrival by their own thread.
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -17,6 +17,9 @@ namespace AimTrainer.Platform
         public int Buttons;
         /// <summary>120 per notch, away from the player positive.</summary>
         public int Wheel;
+        /// <summary>0, or a movement key that changed: scan code, plus 0x100 for the extra keys such as the arrows.</summary>
+        public int Key;
+        public bool KeyUp;
     }
 
     /// <summary>
@@ -147,6 +150,8 @@ namespace AimTrainer.Platform
                 this.activation = activation;
                 for (int i = 0; i < last.Length; i++) last[i].Known = false;
             }
+            e.Key = 0;
+            e.KeyUp = false;
             e.Qpc = now;
             e.Dx = raw.LastX;
             e.Dy = raw.LastY;
@@ -217,6 +222,7 @@ namespace AimTrainer.Platform
         public volatile bool AbsoluteDevice;
 
         volatile bool active;
+        volatile int[] keys;
         volatile int activation;
         readonly MouseDecoder decoder = new MouseDecoder();
 
@@ -245,6 +251,28 @@ namespace AimTrainer.Platform
                 if (startError != null) { t.Join(); throw new PlatformException(startError); }
                 thread = t;
             }
+        }
+
+        /// <summary>
+        /// The keys to record from now on, null for none. Without any, the program does not listen to the keyboard here at
+        /// all; other keys are never recorded.
+        /// </summary>
+        public void Listen(int[] scanCodes)
+        {
+            keys = scanCodes;
+            if (thread != null) Native.PostThreadMessageW(threadId, KeysChanged, IntPtr.Zero, IntPtr.Zero);
+        }
+
+        const uint KeysChanged = 0x8001;
+
+        static unsafe void Keyboard(IntPtr hwnd, bool on)
+        {
+            RAWINPUTDEVICE d;
+            d.UsagePage = 1;
+            d.Usage = 6;
+            d.Flags = on ? 0x100u : 1u;
+            d.Target = on ? hwnd : IntPtr.Zero;
+            Native.RegisterRawInputDevices(&d, 1, (uint)sizeof(RAWINPUTDEVICE));
         }
 
         /// <summary>Next report in arrival order. Call from one thread only.</summary>
@@ -277,15 +305,23 @@ namespace AimTrainer.Platform
                 return;
             }
             ready.Set();
+            bool listening = keys != null;
+            if (listening) Keyboard(hwnd, true);
 
             while (Native.GetMessageW(&msg, IntPtr.Zero, 0, 0) > 0)
             {
+                if (msg.Message == KeysChanged && msg.Hwnd == IntPtr.Zero)
+                {
+                    if (listening != (keys != null)) { listening = !listening; Keyboard(hwnd, listening); }
+                    continue;
+                }
                 if (msg.Message != Native.WM_INPUT) { Native.DispatchMessageW(&msg); continue; }
                 long now = Clock.Now;
                 if (Active) Record(msg.LParam, now);
                 Native.DefWindowProcW(msg.Hwnd, msg.Message, msg.WParam, msg.LParam); // frees the report
             }
 
+            if (listening) Keyboard(hwnd, false);
             device.Flags = Remove;
             device.Target = IntPtr.Zero;
             Native.RegisterRawInputDevices(&device, 1, (uint)sizeof(RAWINPUTDEVICE));
@@ -298,13 +334,32 @@ namespace AimTrainer.Platform
             RAWMOUSEINPUT raw;
             uint size = (uint)sizeof(RAWMOUSEINPUT);
             uint got = Native.GetRawInputData(handle, Input, &raw, &size, 24);
-            if (got == uint.MaxValue || got == 0 || raw.Type != 0) return;
-
+            if (got == uint.MaxValue || got == 0) return;
             InputEvent e;
+            if (raw.Type == 1)
+            {
+                if (KeyOf(ref raw, now, keys, out e)) ring.Write(ref e);
+                return;
+            }
+            if (raw.Type != 0) return;
             if (!decoder.Decode(ref raw, now, activation, out e)) return;
             AbsoluteDevice = decoder.Absolute;
             if (e.Dx != 0 || e.Dy != 0) meter.AddMoving(now);
             ring.Write(ref e);
+        }
+
+        /// <summary>False for every key that is not one of these.</summary>
+        internal static bool KeyOf(ref RAWMOUSEINPUT raw, long now, int[] keys, out InputEvent e)
+        {
+            e = default(InputEvent);
+            // 4: the odd first half of the Pause key
+            if (keys == null || (raw.KeyFlags & 4) != 0) return false;
+            int code = raw.MakeCode & 0xFF | ((raw.KeyFlags & 2) != 0 ? 0x100 : 0);
+            if (Array.IndexOf(keys, code) < 0) return false;
+            e.Qpc = now;
+            e.Key = code;
+            e.KeyUp = (raw.KeyFlags & 1) != 0;
+            return true;
         }
 
         public void Dispose()

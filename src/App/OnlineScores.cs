@@ -16,6 +16,7 @@ namespace AimTrainer.App
         /// <summary>For pictures: this is shown and nothing is ever connected.</summary>
         public BoardState DemoBoard;
         public string DemoProblem;
+        public CourseState DemoCourse;
 
         /// <summary>address null = there is no online leaderboard and nothing about it is shown.</summary>
         public void SetOnline(string address)
@@ -68,6 +69,9 @@ namespace AimTrainer.App
 
         public BoardState OnlineRows(string scenarioId) { return DemoBoard ?? board.Get(scenarioId); }
         public void RefreshOnline(string scenarioId) { if (board != null) board.Refresh(scenarioId); }
+        /// <summary>The run behind a row, to race against it. See OnlineBoard.GetCourse.</summary>
+        public CourseState CourseOf(string boardId, string profileId) { return DemoCourse ?? (board == null ? new CourseState() : board.GetCourse(boardId, profileId)); }
+        public void RefreshCourse(string boardId, string profileId) { if (board != null) board.RefreshCourse(boardId, profileId); }
         public string OnlineProblem { get { return DemoProblem ?? (board == null ? null : board.LastError); } }
         public bool OnlineDeletePending { get { return board != null && board.DeletePending; } }
 
@@ -81,7 +85,12 @@ namespace AimTrainer.App
         void NameChanged() { if (board != null && OnlineOn) board.Rename(P); }
 
         /// <summary>After saving. Only takes a short lock; the board sends in its own thread and only ranked runs.</summary>
-        void SendOnline(Profile owner, RunSummary s) { if (board != null && s.Ranked && owner == P && OnlineOn) board.Submit(P, s); }
+        void SendOnline(Profile owner, PlayedRun run)
+        {
+            if (board == null || !run.Summary.Ranked || owner != P || !OnlineOn) return;
+            board.Submit(P, run.Summary, run.Course);
+            if (run.Summary.Day > 0) board.SubmitDaily(P, run.Summary, run.Record.Seed, run.Course);
+        }
 
         /// <summary>From the settings page: saves the new name and passes it on.</summary>
         public void SaveNewName() { SaveProfile(); NameChanged(); }

@@ -34,7 +34,7 @@ public static partial class CoreTests
 
     static void Plans()
     {
-        SensTestPlan p = SensTestPlan.Full(43, 5);
+        SensTestPlan p = SensTestPlan.Quick(43, 5);
         True(p.Rounds.Count == 10, "{0} rounds", p.Rounds.Count);
         for (int i = 0; i < 5; i++) Near(p.Rounds[i].Cm360, p.Rounds[9 - i].Cm360, 0, "mirrored");
         List<double> c = new List<double>();
@@ -43,11 +43,11 @@ public static partial class CoreTests
         double[] want = { 30.1, 36.12, 43, 51.17, 60.63 };
         for (int i = 0; i < 5; i++) Near(c[i], want[i], 0.001, "step");
         bool shuffled = false;
-        for (int s = 0; s < 5; s++) if (SensTestPlan.Full(43, s).Rounds[0].Cm360 != p.Rounds[0].Cm360) shuffled = true;
+        for (int s = 0; s < 5; s++) if (SensTestPlan.Quick(43, s).Rounds[0].Cm360 != p.Rounds[0].Cm360) shuffled = true;
         True(shuffled, "always the same order");
-        True(p.Rounds[0].ScenarioId == "sens_mix" && p.Rounds[0].Seconds == 25 && p.Rounds[0].Seed != p.Rounds[9].Seed, "round");
-        True(SensTestPlan.Refine(43, 1).Rounds.Count == 6, "refine");
-        bool forty = SensTestPlan.Full(double.NaN, 1).Rounds.Exists(delegate(SensRound r) { return Math.Abs(r.Cm360 - 40) < 1e-9; });
+        True(p.Rounds[0].ScenarioId == "sens_1ff" && p.Rounds[0].Seconds == SensTestPlan.RoundSeconds && p.Rounds[0].Seed != p.Rounds[9].Seed, "round");
+        True(SensTestPlan.Refine(43, 1, 0).Rounds.Count == 6, "refine");
+        bool forty = SensTestPlan.Quick(double.NaN, 1).Rounds.Exists(delegate(SensRound r) { return Math.Abs(r.Cm360 - 40) < 1e-9; });
         True(forty, "40 cm when unknown");
     }
 
@@ -80,7 +80,7 @@ public static partial class CoreTests
             {
                 Random r = new Random(s);
                 double peak = 43 * Math.Exp(0.4 * r.NextDouble() - 0.2);        // 35 to 53 cm
-                SensResult f = SensFinder.Fit(Sitting(SensTestPlan.Full(43, s), peak, 12, noise, 0.3, 60, Noon, r), 43, Noon);
+                SensResult f = SensFinder.Fit(Sitting(SensTestPlan.Quick(43, s), peak, 12, noise, 0.3, 60, Noon, r), 43, Noon);
                 True(f.HasResult, "no result");
                 conf += f.Confidence;
                 if (f.Flat) continue;
@@ -110,9 +110,9 @@ public static partial class CoreTests
             for (int s = 0; s < n; s++)
             {
                 Random r = new Random(s + 50000);
-                List<SensPoint> l = Sitting(SensTestPlan.Full(43, s), 43, 0, 3, 0.3, 60, Noon, r);
+                List<SensPoint> l = Sitting(SensTestPlan.Quick(43, s), 43, 0, 3, 0.3, 60, Noon, r);
                 if (kind != "one test")
-                    for (int k = 1; k <= 3; k++) l.AddRange(Sitting(SensTestPlan.Refine(43, s + k), 43, 0, 3, 0.3, 60 + 5 * Gauss(r), Noon.AddDays(5 * k), r));
+                    for (int k = 1; k <= 3; k++) l.AddRange(Sitting(SensTestPlan.Refine(43, s + k, 0), 43, 0, 3, 0.3, 60 + 5 * Gauss(r), Noon.AddDays(5 * k), r));
                 SensResult f = SensFinder.Fit(l, 43, Noon.AddDays(16));
                 if (f.Flat) { flat++; Near(f.BestCm360, 43, 1e-9, "flat keeps the current value"); }
                 if (f.Confidence >= 0.33) third++;
@@ -125,7 +125,7 @@ public static partial class CoreTests
             True(third <= 0.01 * n && sure <= 0.002 * n, "confident without reason: {0}, {1}", third, sure);
         }
         True(!SensFinder.Fit(null, 43, Noon).HasResult && !SensFinder.Fit(new List<SensPoint>(), 43, Noon).HasResult, "no points");
-        List<SensPoint> three = Sitting(SensTestPlan.Full(43, 1), 43, 20, 0, 0, 60, Noon, new Random(1)).GetRange(0, 3);
+        List<SensPoint> three = Sitting(SensTestPlan.Quick(43, 1), 43, 20, 0, 0, 60, Noon, new Random(1)).GetRange(0, 3);
         True(!SensFinder.Fit(three, 43, Noon).HasResult, "three points");
     }
 
@@ -137,10 +137,10 @@ public static partial class CoreTests
         for (int s = 0; s < n; s++)
         {
             Random r = new Random(s);
-            List<SensPoint> l = Sitting(SensTestPlan.Full(43, s), 50, 12, 2, 0, 50, Noon.AddDays(-10), r);
+            List<SensPoint> l = Sitting(SensTestPlan.Quick(43, s), 50, 12, 2, 0, 50, Noon.AddDays(-10), r);
             SensResult a = SensFinder.Fit(l, 43, Noon.AddDays(-10));
-            l.AddRange(Sitting(SensTestPlan.Refine(50, s), 50, 12, 2, 0, 65, Noon, r));
-            l.AddRange(Sitting(SensTestPlan.Full(43, s + 999), 50, 12, 2, 0, 65, Noon.AddDays(-1), r));
+            l.AddRange(Sitting(SensTestPlan.Refine(50, s, 0), 50, 12, 2, 0, 65, Noon, r));
+            l.AddRange(Sitting(SensTestPlan.Quick(43, s + 999), 50, 12, 2, 0, 65, Noon.AddDays(-1), r));
             SensResult b = SensFinder.Fit(l, 43, Noon);
             single += Math.Abs(Math.Log(a.BestCm360 / 50)) / n; off += Math.Abs(Math.Log(b.BestCm360 / 50)) / n;
             conf1 += a.Confidence / n; conf += b.Confidence / n;
@@ -148,10 +148,10 @@ public static partial class CoreTests
         Note("one test: off by {0:0.0} %, confidence {1:0.00}; pooled: {2:0.0} %, {3:0.00}", 100 * single, conf1, 100 * off, conf);
         True(off < single && off < 0.05 && conf > conf1, "pooling must help");
 
-        SensResult edge = SensFinder.Fit(Sitting(SensTestPlan.Full(43, 2), 120, 3, 0.5, 0, 90, Noon, new Random(2)), 43, Noon);
+        SensResult edge = SensFinder.Fit(Sitting(SensTestPlan.Quick(43, 2), 120, 3, 0.5, 0, 90, Noon, new Random(2)), 43, Noon);
         True(edge.HasResult && !edge.Flat && edge.Confidence <= 0.4, "peak outside: confidence {0}", edge.Confidence);
         Near(edge.BestCm360, 43 * 1.41, 0.1, "clamped to the tested range");
-        SensResult old = SensFinder.Fit(Sitting(SensTestPlan.Full(43, 2), 50, 12, 1, 0, 60, Noon, new Random(2)), 43, Noon.AddDays(365));
+        SensResult old = SensFinder.Fit(Sitting(SensTestPlan.Quick(43, 2), 50, 12, 1, 0, 60, Noon, new Random(2)), 43, Noon.AddDays(365));
         True(!double.IsNaN(old.Confidence), "a year later");
     }
 
@@ -161,12 +161,12 @@ public static partial class CoreTests
         for (int s = 0; s < good.Length; s++)
         {
             SimPlayer p = new SimPlayer(s);
-            RunRecord r = p.Play(New("sens_mix", 25, s));
+            RunRecord r = p.Play(New("sens_1ff", 33, s));
             r.Cm360 = 43;
             good[s] = SensFinder.ScoreRound(r, Analyzer.Analyze(r)).Score;
             SimPlayer q = new SimPlayer(s);
             q.Over = 0.4; q.Slow = 1.3; q.LagMs = 170;
-            r = q.Play(New("sens_mix", 25, s));
+            r = q.Play(New("sens_1ff", 33, s));
             r.Cm360 = 43;
             bad[s] = SensFinder.ScoreRound(r, Analyzer.Analyze(r)).Score;
         }
@@ -265,7 +265,10 @@ public static partial class CoreTests
     {
         string[] ids = { "overshoot", "undershoot", "off_axis", "slow_reaction", "hesitation", "many_corrections", "curved_path", "low_accuracy",
             "vanished", "early_click", "late_click", "low_tracking", "tracking_lag", "tracking_ahead", "shaky_tracking", "slow_turns",
-            "false_start", "wrong_target", "uneven_reaction", "crosshair_height", "peek_missed", "peek_late", "one_side", "flash_late", "flash_far", "flash_back", "flash_head" };
+            "false_start", "wrong_target", "uneven_reaction", "crosshair_height", "peek_missed", "peek_late", "one_side", "flash_late", "flash_far", "flash_back", "flash_head", "slow_turn", "order_lost", "order_slow",
+            "spray_start", "spray_high", "spray_low", "spray_side", "spray_uneven", "spray_short",
+            "step_early", "step_again", "step_late", "step_slide", "step_beside", "step_stay", "step_out",
+            "room_open", "room_wide", "room_moving", "room_beside", "room_late" };
         foreach (string id in ids)
         {
             Lesson l = Lessons.Get(id);

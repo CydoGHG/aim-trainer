@@ -200,6 +200,17 @@ class WorkerTest(unittest.TestCase):
         raw = b'{"drill":"wide_flick","score":1e999,"accuracy":90,"achieved":%d,"name":"a"}' % NOW
         self.refused(self.rig.ask("POST", "/v1/scores", keys(1), raw), 400, "bad_score")
 
+    def test_own_drills(self):
+        """Drills that players make themselves (src/Core/OwnDrills.cs) have no board, whatever a changed client sends."""
+        self.at(TODAY)
+        for own in ["own_AQEMGQAAAAQA", "own_AQMMGQEMDwQC", "own_wide_flick", "own_" + daily_drill(TODAY)]:
+            with self.subTest(own):
+                self.refused(self.submit(1, drill=own, name="Wide flicks"), 400, "unknown_drill")
+                self.refused(self.submit(1, 500, own, accuracy=100, day=date(TODAY), achieved=TODAY * DAY + 5), 400, "unknown_drill")
+                self.assertGreaterEqual(self.rig.ask("GET", "/v1/boards/" + own).status, 400)
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM players"), [(0,)])
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM scores"), [(0,)])
+
     def test_good_edges(self):
         self.assertEqual(self.submit(1, 22000, accuracy=100).status, 200)
         self.assertEqual(self.submit(1, 25, accuracy=20.0).status, 200)     # 100 hits, 399 misses, rounded

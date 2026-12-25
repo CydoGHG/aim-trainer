@@ -13,17 +13,17 @@ namespace AimTrainer.App
         [STAThread]
         public static int Main(string[] args)
         {
-            string shots = null;
+            string shots = null, server = null;
             bool test = false;
             for (int i = 0; i < args.Length; i++)
             {
                 if (args[i] == "--shots" && i + 1 < args.Length) shots = args[++i];
-                else if (args[i] == "--selftest") test = true;
+                else if (args[i] == "--selftest") { test = true; if (i + 1 < args.Length) server = args[++i]; }     // the address of a test server, see toolbox/server_test.py --app
                 else { Console.Error.WriteLine("Usage: AimTrainer.exe [--shots <folder> | --selftest]"); return 2; }
             }
             if (shots != null || test)
             {
-                try { return test ? SelfTest.Run() : Shots.Run(Path.GetFullPath(shots)); }
+                try { return test ? SelfTest.Run(server) : Shots.Run(Path.GetFullPath(shots)); }
                 catch (Exception e) { Console.Error.WriteLine(e.ToString()); return 1; }
             }
             return Start();

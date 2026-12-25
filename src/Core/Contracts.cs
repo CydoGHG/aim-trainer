@@ -17,11 +17,13 @@ namespace AimTrainer.Core
     /// <summary>
     /// How a round ended. TooSoon: a click before the target could be seen or shot, or so soon after that it was a guess.
     /// Missed: it was shot at, but never hit. TooLate: gone before any shot at it. Shot: the enemy fired first.
-    /// Body: hit, but not on the head, in drills where only the head is a clean win.
+    /// Body: hit, but not on the head, in drills where only the head is a clean win. FightOver: another enemy of the same
+    /// fight had already shot the player.
     /// </summary>
-    public enum TryEnd { Hit, LeftAlone, TooSoon, WrongShot, Missed, TooLate, Shot, Body }
+    public enum TryEnd { Hit, LeftAlone, TooSoon, WrongShot, Missed, TooLate, Shot, Body, FightOver }
     /// <summary>How a flash flies: low and close, a slow curve, or a high throw. Made by hand, not taken from a game.</summary>
     public enum FlashKind { Quick, Curve, High }
+    public enum FlashModel { Kite, Shadow, Iris, Jelly, Shard, Ember, Capsule, Flare }
     /// <summary>
     /// How a drill is scored. Hits: 100 per hit, 25 off per miss. Tracking: 100 per second on the target. Count: 100 per
     /// target hit plus up to 99.9 for a short average time, so equal hits are told apart; see Scenarios.HitsFromScore. Points: up to 100 per round, half for the hit and half for speed, 25 off per miss. Reaction: 1000 minus
@@ -41,6 +43,7 @@ namespace AimTrainer.Core
     public struct ClickEvent
     {
         public double T;
+        /// <summary>Where the shot went. That is the aim, but in spray drills (ScenarioInfo.IsSpray) the bullet, away from the aim by its place in the pattern.</summary>
         public float Yaw;
         public float Pitch;
         public bool Hit;
@@ -99,6 +102,19 @@ namespace AimTrainer.Core
     public struct Occluder
     {
         public float YawLeft, YawRight, PitchBottom, PitchTop;
+    }
+
+    /// <summary>Movement keys, as bits. Which key on the keyboard is which is up to the player, see AppSettings.MoveKeys.</summary>
+    public static class MoveKeys
+    {
+        public const int Left = 1, Right = 2, Forward = 4, Back = 8, All = 15;
+    }
+
+    /// <summary>From this moment on exactly these movement keys were held.</summary>
+    public struct KeyPress
+    {
+        public double T;
+        public int Keys;
     }
 
     public struct ScopeEvent
@@ -171,9 +187,18 @@ namespace AimTrainer.Core
     /// <summary>The flash as the renderer needs it.</summary>
     public struct LiveFlash
     {
-        /// <summary>An orb is in the air; walls can hide it.</summary>
-        public bool Flying;
+        /// <summary>A projectile is in the air. Walls can hide it.</summary>
+        public bool Flying, Hidden;
+        public double UntilPop;
+        /// <summary>Last detonation, retained even after a new projectile has spawned.</summary>
+        public bool PoppedBehind;
+        public float PopYaw, BlindSeconds;
+        public FlashModel Model, PoppedModel;
         public float Yaw, Pitch;
+        /// <summary>Two earlier positions for the curved light trail.</summary>
+        public float TrailYaw, TrailPitch, MidYaw, MidPitch;
+        /// <summary>0..1: progress from spawning to the pop.</summary>
+        public float Fuse;
         /// <summary>0..1: how much of the view the last flash still covers. Changes softly, once up and once down.</summary>
         public double Cover;
         /// <summary>Flashes that went off so far, for the sound.</summary>
@@ -210,7 +235,11 @@ namespace AimTrainer.Core
         public bool HoldFire;
         /// <summary>Finished rounds in drills that end by count (ScenarioInfo.Rounds), otherwise 0.</summary>
         public int Rounds;
+        /// <summary>Which rules the drill had, where they have changed. Flash dodge: Flash.Rules, 0 = the times before that. Sprays: Pattern.Rules. Walking: WalkRun.Rules and RoomsRun.Rules.</summary>
+        public int Rules;
         public List<ScopeEvent> Scope = new List<ScopeEvent>();
+        /// <summary>Walking drills: every change of the movement keys. The way follows from them, see WalkPath.</summary>
+        public List<KeyPress> Keys = new List<KeyPress>();
         /// <summary>Walls. They stand still for the whole run.</summary>
         public List<Occluder> Occluders = new List<Occluder>();
         public List<FlashTrack> Flashes = new List<FlashTrack>();
@@ -300,8 +329,138 @@ namespace AimTrainer.Core
         public int ReactionCount;
         /// <summary>Hits on the body in drills where only the head is a clean win. They are not in Hit or Won.</summary>
         public int Bodies;
+        /// <summary>Drills with fights (ScenarioInfo.Fight): fights played, and those in which nobody shot the player.</summary>
+        public int Fights, FightsWon;
+        /// <summary>Enemies the player never got to, because the fight was already lost. They are in no other number but Played.</summary>
+        public int OverBefore;
         /// <summary>Median time to hit by the side they came from. Both 0 unless the difference is clear.</summary>
         public float LeftMs, RightMs;
+    }
+
+    /// <summary>One held trigger in a spray drill. X, Y: where each bullet went, in degrees right of and above the middle of the target.</summary>
+    public class SprayResult
+    {
+        public int TargetId, Fired, Hits;
+        public double StartT, EndT;
+        public List<float> X = new List<float>(30), Y = new List<float>(30);
+    }
+
+    /// <summary>
+    /// All sprays of a run on top of each other. Arrays have one place for each bullet of the magazine. Off = where it went on
+    /// average, Hand = where the crosshair was, both from the middle of the target; Pattern = where it goes without any pull.
+    /// </summary>
+    public class SpraySummary
+    {
+        /// <summary>The first bullets are counted on their own: they say how the spray started, the others how it was held.</summary>
+        public const int First = 5;
+        public int Magazine, Fired;
+        public double PerMinute;
+        public float RadiusDeg;
+        public int[] Shots, Hits;
+        public float[] OffX, OffY, HandX, HandY, PatternX, PatternY;
+        public int FirstShots, FirstHits, RestShots, RestHits;
+        /// <summary>Sprays that ended before the magazine was empty.</summary>
+        public int LetGo;
+        /// <summary>How much of the recoil was pulled back, up/down and to the sides. 100 = exactly.</summary>
+        public float PullPct, SidePct;
+        /// <summary>The worst stretch: from this bullet to that one (counted from 1, 0 = none) they were this far off on average.</summary>
+        public int DriftFrom, DriftTo;
+        public float DriftX, DriftY;
+        public List<SprayResult> Sprays = new List<SprayResult>();
+    }
+
+    /// <summary>One round of a walking drill, seen from the first shot in it. Times are seconds of the run, 0 = never.</summary>
+    public class StepResult
+    {
+        public int TargetId;
+        public TryEnd End;
+        /// <summary>Which way the player ran, or to which side they stepped out.</summary>
+        public bool ToRight;
+        /// <summary>The target lit up, or the enemy could be seen, in the last peek of the round.</summary>
+        public double GoT;
+        /// <summary>The key was let go, the player stood, the first shot, the first hit, and the end.</summary>
+        public double BrakeT, StillT, ShotT, HitT, EndT;
+        /// <summary>The opposite key was used to stop.</summary>
+        public bool Counter;
+        /// <summary>At the first shot, in metres per second. Moving: too fast for an exact shot.</summary>
+        public float Speed;
+        public bool Moving, FirstHit;
+        /// <summary>The player had already stood and was moving again.</summary>
+        public bool Again;
+        /// <summary>First shot: how long the player had been standing; below 0: how much too early it came. 0 when Again.</summary>
+        public float SlackMs;
+        /// <summary>peek_out: from the hit until the player was behind the wall. 0 without both.</summary>
+        public float BackMs;
+    }
+
+    public class StepSummary
+    {
+        public List<StepResult> Rounds = new List<StepResult>();
+        /// <summary>Rounds with a shot. Of those first shots: too early, moving again, and standing but beside the target.</summary>
+        public int Shots, Early, Again, Beside;
+        /// <summary>Times the player stopped, and how often with the opposite key.</summary>
+        public int Stops, Counter;
+        /// <summary>Medians: standing before the shot, too early by, from letting go until standing, from the hit to cover.</summary>
+        public float LateMs, EarlyMs, StopMs, BackMs;
+        public int Standing { get { return Shots - Early - Again; } }
+    }
+
+    /// <summary>Clear the rooms: where a corner is, seen when coming in.</summary>
+    public enum CornerPlace { Left, Right, Box, Wall }
+
+    /// <summary>One place in a room where somebody could have stood. Times are seconds of the run, 0 = never.</summary>
+    public class CornerResult
+    {
+        public CornerPlace Place;
+        /// <summary>Metres, as LiveWalk.</summary>
+        public double X, Z;
+        /// <summary>The enemy stood here.</summary>
+        public bool Enemy;
+        /// <summary>It came into view, and the player looked at it.</summary>
+        public double OpenT, SeenT;
+        /// <summary>Never looked at, or only after more than a second. A late look after Wide does not count here.</summary>
+        public bool LeftOpen;
+        /// <summary>It came into view while another corner in view was not checked yet: the step was too wide.</summary>
+        public bool Wide;
+    }
+
+    public class RoomResult
+    {
+        public int TargetId;
+        public TryEnd End;
+        /// <summary>The door opened, the enemy came into view for the last time, the first shot at them, and the end.</summary>
+        public double StartT, ViewT, ShotT, EndT;
+        /// <summary>At the first shot: too fast for an exact one.</summary>
+        public bool Moving;
+        public bool FirstHit;
+        public List<CornerResult> Corners = new List<CornerResult>();
+    }
+
+    public class RoomSummary
+    {
+        public List<RoomResult> Rooms = new List<RoomResult>();
+        /// <summary>Corners that came into view and could be judged; of those, left open and opened together with another one.</summary>
+        public int Corners, LeftOpen, Wide;
+        /// <summary>The same for every CornerPlace.</summary>
+        public int[] At = new int[4], OpenAt = new int[4], WideAt = new int[4];
+        /// <summary>Rooms with a shot at the enemy, and those with the first one while moving.</summary>
+        public int Shots, Moving;
+        /// <summary>Median from a corner coming into view until the player looked at it.</summary>
+        public float LookMs;
+    }
+
+    /// <summary>One sequence of the memory drill. Its targets are RunRecord.Targets[First] and the ones after it, in the right order.</summary>
+    public class SequenceResult
+    {
+        public int First, Length;
+        /// <summary>Hit in the right order before the end.</summary>
+        public int Done;
+        /// <summary>Hit: all of them. WrongShot: another one was next. Missed or TooLate: no hit in time.</summary>
+        public TryEnd End;
+        /// <summary>WrongShot: the place in the order of the one that was shot, from 0; otherwise -1.</summary>
+        public int Instead = -1;
+        /// <summary>First light, the moment they may be shot, and the end.</summary>
+        public double StartT, GoT, EndT;
     }
 
     /// <summary>One round against a target with a body that peeks out from behind a wall.</summary>
@@ -338,6 +497,8 @@ namespace AimTrainer.Core
         /// <summary>Only when Turned: how long before the flash the view was safe; below 0 = that much too late.</summary>
         public float AwayMs;
         public float BlindMs;
+        /// <summary>Part of the blind interval that overlapped the visible enemy.</summary>
+        public float EnemyBlindMs;
         /// <summary>From the flash until the view was back at the gap, 0 = not measured.</summary>
         public float BackMs;
         /// <summary>From the first visible part of the enemy to the hit on the head, 0 without one.</summary>
@@ -347,9 +508,18 @@ namespace AimTrainer.Core
         public float HeightDeg;
     }
 
+    /// <summary>Only throws with an uncovered detonation count towards the dodge rate.</summary>
+    public sealed class ThrowSummary
+    {
+        public int Count, Dodged;
+        public double TotalBlindMs;
+        public int WorstRound = -1;
+    }
+
     /// <summary>All flashes of a run together. The crosshair height is in PlacementHeightDeg.</summary>
     public class FlashSummary
     {
+        public readonly ThrowSummary[] ByKind = { new ThrowSummary(), new ThrowSummary(), new ThrowSummary() };
         /// <summary>Flashes that could blind, how many of them hardly did, and those behind a wall.</summary>
         public int Flashes, Dodged, Behind;
         /// <summary>Average over Flashes.</summary>
@@ -397,6 +567,14 @@ namespace AimTrainer.Core
         /// <summary>One for each round of the flash drill (ScenarioInfo.IsFlash), otherwise empty and Flash is null.</summary>
         public List<FlashResult> Flashes = new List<FlashResult>();
         public FlashSummary Flash;
+        /// <summary>Only for walking drills with left and right (ScenarioInfo.Walk == 1), otherwise null.</summary>
+        public StepSummary Steps;
+        /// <summary>Only for the drill with rooms (ScenarioInfo.Walk == 2) and only for runs with the rules of today, otherwise null.</summary>
+        public RoomSummary Rooms;
+        /// <summary>Only for spray drills (ScenarioInfo.IsSpray), otherwise null.</summary>
+        public SpraySummary Spray;
+        /// <summary>One for each finished sequence of the memory drill, otherwise empty.</summary>
+        public List<SequenceResult> Sequences = new List<SequenceResult>();
         /// <summary>
         /// Crosshair placement, in drills where all targets are at head height: medians of the distance from the aim to the
         /// middle of the target when it appeared, of its up/down part, and of the same with a sign (positive = too high).
@@ -420,6 +598,10 @@ namespace AimTrainer.Core
         public double Duration;
         public double Cm360;
         public bool Ranked;
+        /// <summary>RunRecord.Rules.</summary>
+        public int Rules;
+        /// <summary>A try of that day's challenge: days since 1970-01-01, UTC. 0 = none. See DailyLog.</summary>
+        public int Day;
         public string OpticId;
         public double EndDifficulty = 1;
         public double Score;
@@ -433,6 +615,12 @@ namespace AimTrainer.Core
         public float MedianMs, BestMs, AverageMs, SpreadMs;
         /// <summary>From FlashSummary; all 0 in other drills.</summary>
         public int Flashes, Dodged;
+        /// <summary>Spray drills: the first bullets of every spray, and those of them that hit.</summary>
+        public int FirstShots, FirstHits;
+        /// <summary>Walking drills: rounds with a shot, and those in which the player stood at the first one.</summary>
+        public int StepShots, StillShots;
+        /// <summary>From RoomSummary; all 0 in other drills.</summary>
+        public int Corners, LeftOpen, WideCorners;
         public float BlindMs, AwayMs, BackMs;
         /// <summary>From RunAnalysis; 0 when PlacementCount is 0.</summary>
         public float PlacementDeg, PlacementHeightDeg, PlacementUpDeg;
@@ -451,6 +639,43 @@ namespace AimTrainer.Core
         public float Balance = -1, Corrections = -1, Straight = -1, Steady = -1;
         /// <summary>Tracking: time on target, distance, delay, shaking, reaction to turns.</summary>
         public float OnTarget = -1, TrackError = -1, Lag = -1, Shake = -1, Turns = -1;
+        /// <summary>Head line only: how well the aim stays at its height.</summary>
+        public float Line = -1;
+    }
+
+    /// <summary>One scenario, over all tested sensitivities.</summary>
+    public class SensAspect
+    {
+        /// <summary>As in SensScenarios.cs; Name is "Wide flicks".</summary>
+        public string Id, Name;
+        public bool Follows;
+        /// <summary>Share of the whole score in this game, percent.</summary>
+        public double Weight;
+        /// <summary>Average score per tested value, fastest first, every test moved to the common level. NaN = not played there.</summary>
+        public double[] Cm = new double[0], Score = new double[0];
+        /// <summary>What it is made of at each of those values.</summary>
+        public SensParts[] Parts = new SensParts[0];
+        public double[] Counts;
+        /// <summary>This part (in the order of SensScore.List) counts in the score of this scenario.</summary>
+        public bool Uses(int part) { return Counts[part] > 0; }
+        /// <summary>Rounds it was played in.</summary>
+        public int Rounds;
+        /// <summary>Its scores alone show a best value or range. Otherwise the three numbers are 0 and nothing may be said.</summary>
+        public bool Clear;
+        public double BestCm360, LowCm360, HighCm360;
+        /// <summary>Clear, but still getting better at the edge: the best value may lie further out.</summary>
+        public bool Edge;
+        /// <summary>-1 = clearly gets better towards faster than all the others together want it, 1 = towards slower, 0 = no clear difference.</summary>
+        public int Pull;
+        /// <summary>How uncertain the best value still is, 0..1, and how surely it disagrees, as Student's t. For choosing what to play next.</summary>
+        public double Open, Against;
+    }
+
+    /// <summary>The parts of one scenario in a round of the sensitivity finder. Id as in SensScenarios.cs.</summary>
+    public class SensSection
+    {
+        public string Id;
+        public SensParts Parts;
     }
 
     /// <summary>One scored round of the sensitivity finder.</summary>
@@ -471,6 +696,10 @@ namespace AimTrainer.Core
         public float SmallScore, WideScore;
         /// <summary>Average time of the first movement of flicks above 18 degrees, and unsteady aim speed while tracking; 0 = not measured.</summary>
         public float WideMs, ShakeDegS;
+        /// <summary>One for each scenario played. Null in points from before the scenarios existed; those are never mixed with newer ones.</summary>
+        public List<SensSection> Sections;
+        /// <summary>The run's seed, which says to which round of which test it belongs (SensTestPlan.Where). 0 in older points.</summary>
+        public int Seed;
     }
 
     /// <summary>Everything measured at one tested sensitivity, averaged over its rounds.</summary>
@@ -490,6 +719,8 @@ namespace AimTrainer.Core
         public List<SensStep> Steps = new List<SensStep>();
         /// <summary>Up to three reasons for the choice and up to two against it, strongest first. Never null.</summary>
         public List<string> Reasons = new List<string>(), Against = new List<string>();
+        /// <summary>What each scenario says on its own, in a fixed order. Empty with points from before the scenarios existed.</summary>
+        public List<SensAspect> Aspects = new List<SensAspect>();
         /// <summary>
         /// Small corrections (wrist) and wide flicks (arm) clearly want different values. BestCm360 is the compromise.
         /// </summary>
@@ -532,6 +763,14 @@ namespace AimTrainer.Core
         public string ProgramId;
         /// <summary>Only runs after this moment count for the programme.</summary>
         public DateTime ProgramStartedUtc;
+        public List<OwnDrill> OwnDrills = new List<OwnDrill>();
+    }
+
+    /// <summary>A drill the player made or got from a friend. The id holds all its numbers, see OwnDrills.cs.</summary>
+    public class OwnDrill
+    {
+        public string Id;
+        public string Name;
     }
 
     public class LeaderboardRow
@@ -552,12 +791,39 @@ namespace AimTrainer.Core
         public float Yaw;
         public float Pitch;
         public float RadiusDeg;
-        /// <summary>Tracking only: the aim is on it now.</summary>
+        /// <summary>Tracking: the aim is on it now. Memory drill (ScenarioInfo.Sequences): it is lit up to be remembered.</summary>
         public bool Hot;
         public TargetShape Shape;
         public TargetState State;
         /// <summary>The shape is a head and a body hangs below it.</summary>
         public bool Body;
+        /// <summary>Body: from the head down to the floor in half heads, for figures that are not 8 m away. 0 = 8 m.</summary>
+        public float Tall;
+        /// <summary>Clear the rooms: the place in metres, as LiveWalk.</summary>
+        public double X, Z;
+    }
+
+    /// <summary>Walking drills: where the player stands, for the camera, and what to do next.</summary>
+    public struct LiveWalk
+    {
+        /// <summary>Metres from the start; X to the right, Z forward.</summary>
+        public double X, Z;
+        /// <summary>A shot right now would be exact.</summary>
+        public bool Exact;
+        /// <summary>-1 left, 1 right: the way to run, to step out, or back behind the wall after the hit. 0 = none.</summary>
+        public int Arrow;
+        /// <summary>The last round that ended was lost with a shot while moving.</summary>
+        public bool MovedShot;
+        /// <summary>Clear the rooms, otherwise null: the walls. Doors from Shut on and below Open are open, all others closed.</summary>
+        public RoomPlan Plan;
+        public int Shut, Open;
+    }
+
+    /// <summary>A bullet hole of a spray drill.</summary>
+    public struct BulletMark
+    {
+        public float Yaw, Pitch;
+        public bool Hit;
     }
 
     public class ScenarioInfo
@@ -580,6 +846,29 @@ namespace AimTrainer.Core
         public bool CanAdapt;
         /// <summary>Enemies with head and body peek out from behind walls; see RunAnalysis.Peeks.</summary>
         public bool IsPeek;
+        /// <summary>Above 0: Rounds are enemies, and this many of them come in each fight. One shot from any of them ends the fight.</summary>
+        public int Fight;
+        /// <summary>Above 0: the run ends with this many lost rounds, long before Rounds, which is only a cap. The score is how far it went.</summary>
+        public int Lives;
+        /// <summary>Some of the figures are friends (TargetState.Leave): other colour, other head, a mark above it.</summary>
+        public bool HasFriends;
+        /// <summary>The only wall is a cloud of smoke. Shots into it hit nothing, like into a wall.</summary>
+        public bool IsSmoke;
+        /// <summary>
+        /// Hold the button and pull against the recoil. Rounds are bullets, Magazine of them in every spray. One spray ends when
+        /// the magazine is empty or the button is let go; bullets that were not fired count as not hit. See RunAnalysis.Spray.
+        /// </summary>
+        public bool IsSpray { get { return Magazine > 0; } }
+        public int Magazine;
+        /// <summary>Movement keys: 0 = none, 1 = left and right, 2 = all four, in rooms (LiveWalk.Plan). The player walks, and only shots while standing are exact.</summary>
+        public int Walk;
+        /// <summary>
+        /// Above 0: the memory drill. Targets light up one after the other and are then hit in that order. Rounds are the
+        /// targets of all sequences together; see RunAnalysis.Sequences. GetTargets lists them in the right order: never show it.
+        /// </summary>
+        public int Sequences;
+        /// <summary>No walls: enemies appear beside and behind the player. Show a mark on their side while they are out of view.</summary>
+        public bool IsBehind;
         /// <summary>Enemies here shoot back unless RunOptions.HoldFire is set.</summary>
         public bool ShootsBack;
         /// <summary>Flashes fly in: show the note for sensitive eyes before it. See RunAnalysis.Flashes.</summary>
@@ -600,6 +889,8 @@ namespace AimTrainer.Core
     public interface IScenarioRun
     {
         ScenarioInfo Info { get; }
+        /// <summary>What is being played right now: a round of the sensitivity test changes between scenarios. Otherwise the same as Info.</summary>
+        ScenarioInfo Current { get; }
         /// <summary>Drills that end by count: the longest it can take. Show RoundsDone of Info.Rounds instead.</summary>
         double Duration { get; }
         /// <summary>Always 0 in drills that end by time.</summary>
@@ -629,6 +920,17 @@ namespace AimTrainer.Core
         void OnMouse(double t, float yaw, float pitch);
         /// <summary>Returns true on a hit.</summary>
         bool OnClick(double t, float yaw, float pitch);
+        /// <summary>Walking drills: the movement keys that are held now (MoveKeys), in time order with the mouse. 0 on a pause.</summary>
+        void OnKeys(double t, int keys);
+        /// <summary>All 0 in drills without walking. Allocates nothing.</summary>
+        void GetWalk(out LiveWalk walk);
+        /// <summary>The left button was let go. Only spray drills need it; call it on a pause too.</summary>
+        void OnRelease(double t);
+        /// <summary>Spray drills: the holes of the current or last spray, oldest first. Allocates nothing. 0 in other drills.</summary>
+        int GetMarks(BulletMark[] buffer);
+        /// <summary>Spray drills: bullets fired and bullets that hit so far, also those between two calls of OnClick. Otherwise 0.</summary>
+        int BulletsFired { get; }
+        int BulletsHit { get; }
         void OnScope(double t, bool on);
         /// <summary>Current difficulty; stays 1 unless the run is adaptive.</summary>
         double Difficulty { get; }

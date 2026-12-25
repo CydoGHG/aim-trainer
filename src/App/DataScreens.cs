@@ -103,7 +103,7 @@ namespace AimTrainer.App
                 for (int i = a.P.History.Count - 1; i >= 0; i--)
                 {
                     ScenarioInfo s = Scenarios.Get(a.P.History[i].ScenarioId);
-                    if (s != null && !s.IsWarmup && s.Id != "sens_mix") { pick.Id = s.Id; break; }
+                    if (s != null && !s.IsWarmup && !Drills.IsTest(s.Id)) { pick.Id = s.Id; break; }
                 }
             }
             Load(a);
@@ -229,10 +229,13 @@ namespace AimTrainer.App
             }
             else if (info.Rounds > 0)
             {
-                if (info.ScoreRule != ScoreRule.Reaction) { n.Add("Until the hit"); v.Add(Some(s.MedianMs, 0, " ms")); }
-                if (info.ScoreRule != ScoreRule.Count) { n.Add(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : "Rounds won"); v.Add(s.Won + " of " + info.Rounds); }
-                n.Add("Fastest"); v.Add(Some(s.BestMs, 0, " ms"));
-                if (info.IsPeek) { n.Add("Reaction"); v.Add(Some(s.MedianReactionMs, 0, " ms")); n.Add("On the head"); v.Add(s.Heads + " of " + s.Won); }
+                if (info.IsSpray) { n.Add("First bullets"); v.Add(s.FirstHits + " of " + s.FirstShots); n.Add("Later bullets"); v.Add(s.Won - s.FirstHits + " of " + (s.Rounds - s.FirstShots)); }
+                else if (info.ScoreRule != ScoreRule.Reaction) { n.Add("Until the hit"); v.Add(Some(s.MedianMs, 0, " ms")); }
+                if (info.ScoreRule != ScoreRule.Count) { n.Add(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : info.Fight > 0 ? "Enemies hit" : "Rounds won"); v.Add(s.Won + " of " + info.Rounds); }
+                if (!info.IsSpray) n.Add("Fastest"); if (!info.IsSpray) v.Add(Some(s.BestMs, 0, " ms"));
+                if (info.Walk > 1) { n.Add("Corners left open"); v.Add(s.LeftOpen + " of " + s.Corners); n.Add("Opened too wide"); v.Add(s.WideCorners.ToString(Num.Inv)); }
+                if (info.Walk == 1) { n.Add("Stood at the first shot"); v.Add(s.StillShots + " of " + s.StepShots); }
+                if (info.IsPeek) { n.Add("Reaction"); v.Add(Some(s.MedianReactionMs, 0, " ms")); n.Add("On the head"); v.Add(info.HasFriends ? s.Heads.ToString(Num.Inv) : s.Heads + " of " + s.Won); }
                 if (info.IsFlash) { n.Add("Flashes dodged"); v.Add(s.Dodged + " of " + s.Flashes); n.Add("Blind, average"); v.Add(Num.F(s.BlindMs, 0) + " ms"); n.Add("Looking back after"); v.Add(Some(s.BackMs, 0, " ms")); }
                 if (s.PlacementCount > 0) { n.Add("Crosshair away from head height"); v.Add(Num.F(s.PlacementHeightDeg, 1) + "\u00B0"); }
             }
@@ -279,12 +282,21 @@ namespace AimTrainer.App
                 u.LineChart("Looking back after the flash, ms", new Series[] { new Series("Back", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.BackMs); })) }, labels, x2, y2, w, h, " ms", 0, false, 0);
                 return;
             }
+            if (info.IsSpray)
+            {
+                u.LineChart("Bullets that hit", new Series[] { new Series("Hit", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.Won; })) }, labels, x2, y, w, h, "", 0, true, info.Rounds);
+                u.LineChart("First " + SpraySummary.First + " bullets, %", new Series[] { new Series("First", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.FirstShots > 0 ? 100.0 * s.FirstHits / s.FirstShots : double.NaN; })) }, labels, x, y2, w, h, "%", 0, true, 100);
+                u.LineChart("Later bullets, %", new Series[] { new Series("Later", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.Rounds > s.FirstShots ? 100.0 * (s.Won - s.FirstHits) / (s.Rounds - s.FirstShots) : double.NaN; })) }, labels, x2, y2, w, h, "%", 0, true, 100);
+                return;
+            }
             if (info.Rounds > 0)
             {
                 u.LineChart("Until the hit, ms", new Series[] { new Series("Median", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.MedianMs); })) }, labels, x2, y, w, h, " ms", 0, false, 0);
                 if (info.IsPeek) u.LineChart("Reaction, ms", new Series[] { new Series("Reaction", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.MedianReactionMs); })) }, labels, x, y2, w, h, " ms", 0, false, 0);
-                else u.LineChart(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : "Rounds won", new Series[] { new Series("Won", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.Won; })) }, labels, x, y2, w, h, "", 0, true, info.Rounds);
-                if (info.Id == "angle_hold" || info.IsPeek) u.LineChart("Crosshair away from head height, degrees", new Series[] { new Series("Away", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.PlacementCount > 0 ? s.PlacementHeightDeg : double.NaN; })) }, labels, x2, y2, w, h, "\u00B0", 1, true, 0);
+                else u.LineChart(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : info.Sequences > 0 ? "Targets hit in the right order" : "Rounds won", new Series[] { new Series("Won", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.Won; })) }, labels, x, y2, w, h, "", 0, true, info.Rounds);
+                if (info.Walk > 1) u.LineChart("Corners checked in time, %", new Series[] { new Series("Checked", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.Corners > 0 ? 100.0 * (s.Corners - s.LeftOpen) / s.Corners : double.NaN; })) }, labels, x2, y2, w, h, "%", 0, true, 100);
+                else if (info.Walk > 0) u.LineChart("Stood at the first shot, %", new Series[] { new Series("Stood", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.StepShots > 0 ? 100.0 * s.StillShots / s.StepShots : double.NaN; })) }, labels, x2, y2, w, h, "%", 0, true, 100);
+                else if (info.Id == "angle_hold" || info.IsPeek) u.LineChart("Crosshair away from head height, degrees", new Series[] { new Series("Away", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.PlacementCount > 0 ? s.PlacementHeightDeg : double.NaN; })) }, labels, x2, y2, w, h, "\u00B0", 1, true, 0);
                 else u.LineChart("Fastest, ms", new Series[] { new Series("Fastest", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.BestMs); })) }, labels, x2, y2, w, h, " ms", 0, false, 0);
                 return;
             }
@@ -298,11 +310,14 @@ namespace AimTrainer.App
         /// <summary>The last runs of a drill with peeking enemies, added up.</summary>
         void PeekSide(Ui u, float x, float y, float w)
         {
-            int hit = 0, head = 0, soon = 0, all = detail.Peeks.Count;
+            int hit = 0, head = 0, soon = 0, friends = 0, shot = 0, over = 0, all = detail.Peeks.Count;
             List<double> left = new List<double>(), right = new List<double>();
             foreach (PeekResult k in detail.Peeks)
             {
                 if (k.End == TryEnd.TooSoon) soon++;
+                if (k.End == TryEnd.LeftAlone || k.End == TryEnd.WrongShot) friends++;
+                if (k.End == TryEnd.WrongShot) shot++;
+                if (k.End == TryEnd.FightOver) over++;
                 if (k.End != TryEnd.Hit) continue;
                 hit++;
                 if (k.Head) head++;
@@ -310,8 +325,9 @@ namespace AimTrainer.App
             }
             u.Text("Every peek", x, y, Theme.Body, Theme.Text, true);
             u.Text("Last " + Num.Count(detail.Runs, "run", "runs"), x, y + 20, Theme.Tiny, Theme.Faint);
-            string[] n = { "Hit", "On the head", "Shot too soon", "Missed", "From the left", "From the right" };
-            string[] v = { hit + " of " + all, head + " of " + hit, soon.ToString(Num.Inv), (all - hit - soon).ToString(Num.Inv), Middle(left), Middle(right) };
+            all -= friends;
+            string[] n = { "Hit", "On the head", friends > 0 ? "Friends shot" : over > 0 ? "Fight already lost" : "Shot too soon", "Missed", "From the left", "From the right" };
+            string[] v = { hit + " of " + all, head + " of " + hit, friends > 0 ? shot + " of " + friends : (over > 0 ? over : soon).ToString(Num.Inv), (all - hit - soon - over).ToString(Num.Inv), Middle(left), Middle(right) };
             y += 46;
             for (int i = 0; i < n.Length; i++, y += 36)
             {
@@ -453,9 +469,9 @@ namespace AimTrainer.App
         {
             float y = 168;
             u.Text("Compare your scores with everybody?", x, y, Theme.Title, Theme.Text, true);
-            y += 44 + u.Para("Your ranked runs from now on go to the online leaderboard. Anyone with this trainer can see it.", x, y + 44, 640, Theme.Body, Theme.Muted) + 24;
+            y += 44 + u.Para("Your ranked runs from now on go to the online leaderboard. Anyone with this trainer can see it and race against your best runs.", x, y + 44, 640, Theme.Body, Theme.Muted) + 24;
             string[] what = { "Your name", "A player number and key", "Each ranked run" };
-            string[] how = { a.P.Name + ". You can change it in Settings.", "Made up at random, so your scores belong together.", "Drill, score, accuracy and time." };
+            string[] how = { a.P.Name + ". You can change it in Settings.", "Made up at random, so your scores belong together.", "Drill, score, accuracy, time, and the score at each second." };
             u.Text("This is sent", x, y, Theme.Small, Theme.Faint);
             y += 28;
             for (int i = 0; i < what.Length; i++)
@@ -492,7 +508,7 @@ namespace AimTrainer.App
             if (known && problem != null) y += u.Para(problem, sx, y, sw, Theme.Small, Theme.Warn) + 8;
             u.Para("Scores come from the players' own PCs, so take a surprising one with a grain of salt.", sx, y, sw, Theme.Small, Theme.Faint);
 
-            if (b.Rows.Count > 0) { Table(a, u, x, w, b.Rows); return; }
+            if (b.Rows.Count > 0) { Table(a, u, x, w, b.Rows, pick.Id); return; }
             if (!known && problem == null) { u.Text("One moment", x, 164, Theme.Body, Theme.Faint); return; }
             u.Text(known ? "Nobody is on this board yet" : "No board to show right now", x, 230, Theme.Title, Theme.Text, true);
             u.Para(known ? "Your next ranked run could be the first." : problem + " New ranked runs are kept and sent later.", x, 270, 640, Theme.Body, Theme.Muted);
@@ -536,39 +552,18 @@ namespace AimTrainer.App
                 u.Text("A ranked run puts you on the board: full length, normal size and speed.", x, 270, Theme.Body, Theme.Muted);
                 if (StartButton(a, u, x)) return false;
             }
-            else Table(a, u, x, w, rows);
+            else return Table(a, u, x, w, rows, null);
             return true;
         }
 
-        void Table(App a, Ui u, float x, float w, IList<LeaderboardRow> rows)
+        /// <summary>boardId null = the list on this PC. False when a race was opened.</summary>
+        bool Table(App a, Ui u, float x, float w, IList<LeaderboardRow> rows, string boardId)
         {
-            float y = 144;
-            u.Text("Name", x + 60, y, Theme.Tiny, Theme.Faint);
-            u.Text("Score", x + 440, y, Theme.Tiny, Theme.Faint, false, 1);
-            u.Text("Accuracy", x + 550, y, Theme.Tiny, Theme.Faint, false, 1);
-            u.Text("When", x + w - 20, y, Theme.Tiny, Theme.Faint, false, 1);
-            y += 26;
-            const float row = 46;
-            ScenarioInfo shown = Scenarios.Get(pick.Id);
-            bool count = shown.ScoreRule == ScoreRule.Count;
-            float h = u.H - y - 30, off = u.BeginScroll(ref scroll, x, y, w, h, rows.Count * row);
-            for (int i = 0; i < rows.Count; i++)
-            {
-                LeaderboardRow r = rows[i];
-                float ry = y + i * row - off, cy = ry + row / 2;
-                if (ry > y + h || ry + row < y) continue;
-                bool me = r.ProfileId == a.P.Id;
-                if (me) u.Round(x, ry + 2, w - 10, row - 4, Theme.RoundControl, Theme.Raised);
-                u.TextMid((i + 1).ToString(Num.Inv), x + 34, cy, Theme.Body, i == 0 ? Theme.Accent : Theme.Faint, i == 0, 1);
-                float room = r.Imported ? 190 : 270;
-                string name = u.Fit(r.Name, room, Theme.Body, me);
-                u.TextMid(name, x + 60, cy, Theme.Body, Theme.Text, me);
-                if (r.Imported) u.TextMid("from a code", x + 72 + u.TextW(name, Theme.Body, me), cy, Theme.Tiny, Theme.Faint);
-                u.TextMid(count ? RoundView.Score(shown, r.Score, 0) : Num.Score(r.Score), x + 440, cy, Theme.Body, Theme.Text, true, 1);
-                u.TextMid(Scenarios.Get(pick.Id).IsTracking ? "\u2013" : Num.F(r.AccuracyPct, 0) + "%", x + 550, cy, Theme.Body, Theme.Muted, false, 1);
-                u.TextMid(Num.Ago(r.WhenUtc, a.UtcNow), x + w - 20, cy, Theme.Small, Theme.Muted, false, 1);
-            }
-            u.EndScroll();
+            Predicate<LeaderboardRow> can = delegate(LeaderboardRow r) { return boardId == null || a.OnlineRows(boardId).HasCourse(r); };
+            int hit = ScoreTable.Draw(a, u, Scenarios.Get(pick.Id), rows, x, 144, w, u.H - 174, ref scroll, can);
+            if (hit < 0) return true;
+            a.Go(new RaceScreen(Race.Against(a, pick.Id, rows[hit], boardId), delegate { a.Go(this); }));
+            return false;
         }
 
         void Import(App a, string text)

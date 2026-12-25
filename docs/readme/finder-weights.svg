@@ -1,32 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 346" role="img" aria-label="What counts in which game" font-family="Segoe UI, Helvetica, Arial, sans-serif">
 <rect width="1000" height="346" rx="14" fill="#0C1113"/>
 <text x="40" y="52" font-size="26" fill="#E8EBED" text-anchor="start" font-weight="600">What counts in which game</text>
-<text x="40" y="82" font-size="17" fill="#A0A7AB" text-anchor="start">Share of each kind of stat in the sensitivity score, in percent.</text>
+<text x="40" y="82" font-size="17" fill="#A0A7AB" text-anchor="start">Share of each kind of aiming in the sensitivity score, in percent.</text>
 <rect x="40" y="104" width="16" height="16" rx="5" fill="#48CCAA"/>
-<text x="64" y="118" font-size="16" fill="#A0A7AB" text-anchor="start">Speed</text>
-<rect x="170" y="104" width="16" height="16" rx="5" fill="#E8EBED"/>
-<text x="194" y="118" font-size="16" fill="#A0A7AB" text-anchor="start">Precision</text>
-<rect x="300" y="104" width="16" height="16" rx="5" fill="#1E7D64"/>
-<text x="324" y="118" font-size="16" fill="#A0A7AB" text-anchor="start">Tracking</text>
+<text x="64" y="118" font-size="16" fill="#A0A7AB" text-anchor="start">Flicks</text>
+<rect x="138" y="104" width="16" height="16" rx="5" fill="#E8EBED"/>
+<text x="162" y="118" font-size="16" fill="#A0A7AB" text-anchor="start">Small corrections, head line</text>
+<rect x="434" y="104" width="16" height="16" rx="5" fill="#1E7D64"/>
+<text x="458" y="118" font-size="16" fill="#A0A7AB" text-anchor="start">Tracking</text>
 <text x="40" y="177" font-size="19" fill="#E8EBED" text-anchor="start">Valorant, CS2, Rainbow Six</text>
-<rect x="320" y="150" width="125" height="40" rx="5" fill="#48CCAA"/>
-<text x="384" y="177" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">20</text>
-<rect x="448" y="150" width="310.6" height="40" rx="5" fill="#E8EBED"/>
-<text x="604.8" y="177" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">49</text>
-<rect x="761.6" y="150" width="195.4" height="40" rx="5" fill="#1E7D64"/>
-<text x="860.8" y="177" font-size="18" fill="#FFFFFF" text-anchor="middle" font-weight="600">31</text>
+<rect x="320" y="150" width="214.6" height="40" rx="5" fill="#48CCAA"/>
+<text x="428.8" y="177" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">34</text>
+<rect x="537.6" y="150" width="201.8" height="40" rx="5" fill="#E8EBED"/>
+<text x="640" y="177" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">32</text>
+<rect x="742.4" y="150" width="214.6" height="40" rx="5" fill="#1E7D64"/>
+<text x="851.2" y="177" font-size="18" fill="#FFFFFF" text-anchor="middle" font-weight="600">34</text>
 <text x="40" y="239" font-size="19" fill="#E8EBED" text-anchor="start">Fortnite</text>
-<rect x="320" y="212" width="105.8" height="40" rx="5" fill="#48CCAA"/>
-<text x="374.4" y="239" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">17</text>
-<rect x="428.8" y="212" width="240.2" height="40" rx="5" fill="#E8EBED"/>
-<text x="550.4" y="239" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">38</text>
-<rect x="672" y="212" width="285" height="40" rx="5" fill="#1E7D64"/>
-<text x="816" y="239" font-size="18" fill="#FFFFFF" text-anchor="middle" font-weight="600">45</text>
+<rect x="320" y="212" width="189" height="40" rx="5" fill="#48CCAA"/>
+<text x="416" y="239" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">30</text>
+<rect x="512" y="212" width="137.8" height="40" rx="5" fill="#E8EBED"/>
+<text x="582.4" y="239" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">22</text>
+<rect x="652.8" y="212" width="304.2" height="40" rx="5" fill="#1E7D64"/>
+<text x="806.4" y="239" font-size="18" fill="#FFFFFF" text-anchor="middle" font-weight="600">48</text>
 <text x="40" y="301" font-size="19" fill="#E8EBED" text-anchor="start">Apex, Overwatch 2</text>
-<rect x="320" y="274" width="80.2" height="40" rx="5" fill="#48CCAA"/>
-<text x="361.6" y="301" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">13</text>
-<rect x="403.2" y="274" width="182.6" height="40" rx="5" fill="#E8EBED"/>
-<text x="496" y="301" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">29</text>
-<rect x="588.8" y="274" width="368.2" height="40" rx="5" fill="#1E7D64"/>
-<text x="774.4" y="301" font-size="18" fill="#FFFFFF" text-anchor="middle" font-weight="600">58</text>
+<rect x="320" y="274" width="157" height="40" rx="5" fill="#48CCAA"/>
+<text x="400" y="301" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">25</text>
+<rect x="480" y="274" width="99.4" height="40" rx="5" fill="#E8EBED"/>
+<text x="531.2" y="301" font-size="18" fill="#06120E" text-anchor="middle" font-weight="600">16</text>
+<rect x="582.4" y="274" width="374.6" height="40" rx="5" fill="#1E7D64"/>
+<text x="771.2" y="301" font-size="18" fill="#FFFFFF" text-anchor="middle" font-weight="600">59</text>
 </svg>

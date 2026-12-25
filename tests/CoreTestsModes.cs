@@ -463,15 +463,17 @@ public static partial class CoreTests
             RunRecord a = new SimPlayer(3).Play(Scenarios.Create(i.Id, 5, 9, GameId.Valorant, o)), b = new SimPlayer(3).Play(New(i.Id, 120, 9));
             Same(a, b, i.Id);
             True(!a.Adaptive && a.EndDifficulty == 1 && Scenarios.IsRanked(a), "{0} ranked", i.Id);
-            Near(a.Duration, i.DefaultSeconds, 0.35 * i.DefaultSeconds, i.Id + " usual length");
+            if (i.Lives == 0) Near(a.Duration, i.DefaultSeconds, 0.35 * i.DefaultSeconds, i.Id + " usual length");
             RunSummary s = Analyzer.Summarize(a, Analyzer.Analyze(a));
-            True(s.Ranked && s.Rounds == i.Rounds, "summary");
+            True(s.Ranked && (i.Lives > 0 ? s.Rounds - s.Won == i.Lives : s.Rounds == i.Rounds), "summary");
+            if (i.Lives > 0) continue;      // ends earlier, see there
 
+            int together = i.Sequences > 0 ? 6 : Math.Max(1, Math.Max(i.Fight, i.Magazine));      // rounds that end together at the end
             IScenarioRun cut = New(i.Id, 60, 9);
             double last = cut.Duration;
-            for (double t = 0.05; cut.RoundsDone < i.Rounds - 1; t += 0.05) cut.Advance(last = t);
+            for (double t = 0.05; cut.RoundsDone < i.Rounds - together; t += 0.05) cut.Advance(last = t);
             RunRecord c = cut.Finish();
-            True(c.Rounds == i.Rounds - 1 && !Scenarios.IsRanked(c), "{0}: one round short, {1} played", i.Id, c.Rounds);
+            True(c.Rounds == i.Rounds - together && !Scenarios.IsRanked(c), "{0}: one round short, {1} played", i.Id, c.Rounds);
             Near(c.Duration, last, 1e-6, "time played");
             c.Duration = 60; c.Rounds = 0;
             True(!Scenarios.IsRanked(c), "a minute alone is no ranked run here");
@@ -507,14 +509,45 @@ public static partial class CoreTests
             if (i.ScoreRule == ScoreRule.Tracking) { Near(i.MaxScore, 100 * i.DefaultSeconds, 0, i.Id); continue; }
             if (i.Rounds == 0) { True(i.MaxScore >= 8000 && i.MaxScore <= 60000 && i.ScoreRule == ScoreRule.Hits, "{0}: {1}", i.Id, i.MaxScore); continue; }
             IScenarioRun run = New(i.Id, 60, 1);
+            if (i.Walk == 2)
+            {
+                Clearer sharp = new Clearer(1);
+                sharp.ReactMs = 100; sharp.Spread = sharp.AfterSpread = sharp.Beside = 0; sharp.AfterMs = 1; sharp.TurnMs = 5; sharp.CheckMs = 60;
+                double most = Analyzer.Analyze(sharp.Play(run)).Score;
+                Note("{0}: {1:0} of at most {2:0}", i.Id, most, i.MaxScore);
+                True(most <= i.MaxScore && most > 0.7 * i.MaxScore, "{0}: {1} of {2}", i.Id, most, i.MaxScore);
+                continue;
+            }
+            if (i.Walk > 0)
+            {
+                // The best there is: stops at once, shoots the moment it stands, dead centre, and is off again
+                Strafer best = new Strafer(1);
+                best.ReactMs = 130; best.Spread = best.AfterSpread = best.TapSpread = best.Beside = best.BackMs = 0; best.AfterMs = 4; best.TapMs = 55;
+                double top = Analyzer.Analyze(best.Play(run)).Score;
+                Note("{0}: {1:0} of at most {2:0}", i.Id, top, i.MaxScore);
+                True(top <= i.MaxScore && top > 0.7 * i.MaxScore, "{0}: {1} of {2}", i.Id, top, i.MaxScore);
+                continue;
+            }
             Dictionary<int, double> since = new Dictionary<int, double>();
+            Occluder[] walls = new Occluder[run.GetOccluders(new Occluder[8])];
+            run.GetOccluders(walls);
             for (double t = 0.002; !run.Finished; t += 0.002)
             {
                 run.Advance(t);
                 int n = run.GetTargets(live);
+                if (i.IsSpray && n > 0 && live[0].State == TargetState.Normal)
+                {
+                    // The best there is: every bullet pulled exactly into the middle
+                    Pattern p = Drills.Get(i.Id).Spray;
+                    int b = run.BulletsFired % i.Magazine;
+                    float pitch = live[0].Pitch - p.Y[b];
+                    run.OnClick(t, (float)(live[0].Yaw - p.X[b] / Math.Cos(pitch * Math.PI / 180)), pitch);
+                    continue;
+                }
                 for (int k = 0; k < n; k++)
                 {
                     if (live[k].State != TargetState.Normal && live[k].State != TargetState.Go) continue;
+                    if (i.Group == "Situations" && Hit.Covered(new List<Occluder>(walls), live[k].Yaw, live[k].Pitch)) continue;     // a wall takes the shot
                     if (!since.ContainsKey(live[k].Id)) since[live[k].Id] = t;
                     if (t >= since[live[k].Id] + (i.Group == "Tactical" ? 0.3 : 0.13)) { run.OnClick(t, live[k].Yaw, live[k].Pitch); break; }
                 }

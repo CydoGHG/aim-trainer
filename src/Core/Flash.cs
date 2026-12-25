@@ -5,7 +5,9 @@ using System.Collections.Generic;
 namespace AimTrainer.Core
 {
     /// <summary>
-    /// All numbers here are made by hand to feel like a tactical shooter. They are not taken from a game.
+    /// The time until the pop and the longest blindness are those of flashes in Valorant, as listed in wikis and patch notes on
+    /// 2026-12-25: 0.5 s and 2.25 s, 0.6 s and 1.5 s, 1.0 or 1.6 s and 2.25 s. They are fixed at normal speed. Paths, safe
+    /// angles and the soft light are made by hand.
     /// </summary>
     public static class Flash
     {
@@ -13,19 +15,30 @@ namespace AimTrainer.Core
         public const double SafeDeg = 80;
         /// <summary>Closer than this to the orb nothing gets worse any more.</summary>
         public const double FullDeg = 20;
-        /// <summary>Longest blindness, in seconds.</summary>
-        public const double MaxBlind = 1.7;
+        /// <summary>Longest blindness of all kinds, in seconds.</summary>
+        public const double MaxBlind = 2.25;
+        /// <summary>
+        /// RunRecord.Rules of runs with today's times. Before (0) a flash took 0.65, 0.85 or 1.25 s, up to 15 % more or less,
+        /// and blinded for 1.7 s at most. Such runs are read as they were, but not ranked any more.
+        /// </summary>
+        public const int Rules = 1;
+
+        /// <summary>Longest blindness of one kind, in seconds.</summary>
+        public static double Longest(FlashKind kind, int rules)
+        {
+            return rules < 1 ? 1.7 : kind == FlashKind.Curve ? 1.5 : MaxBlind;
+        }
         /// <summary>Two flashes are never closer together than this many seconds, for sensitive eyes.</summary>
         public const double Apart = 4;
         /// <summary>Less blindness than this many seconds is dodged.</summary>
         public const double Dodged = 0.15;
-        const double Rise = 0.12;       // the screen turns grey softly, not at once
+        const double Rise = 0.12;       // gradual onset of the flash
 
         /// <summary>Seconds of blindness for the angle between view and orb. covered: a wall is in between.</summary>
-        public static double BlindSeconds(double angleDeg, bool covered)
+        public static double BlindSeconds(double angleDeg, bool covered, FlashKind kind, int rules = Rules)
         {
             if (covered || double.IsNaN(angleDeg)) return 0;
-            return MaxBlind * Math.Max(0, Math.Min(1, (SafeDeg - angleDeg) / (SafeDeg - FullDeg)));
+            return Longest(kind, rules) * Math.Max(0, Math.Min(1, (SafeDeg - angleDeg) / (SafeDeg - FullDeg)));
         }
 
         /// <summary>
@@ -42,13 +55,14 @@ namespace AimTrainer.Core
 
         internal const double PointStep = 0.016;
         /// <summary>Longest wind-up there is, for the size of the lists.</summary>
-        internal const double MaxWindUp = 1.25 * 1.15 / SlowEnd;
+        internal const double MaxWindUp = 1.6 / SlowEnd;
         const double SlowEnd = 0.5, FastEnd = 2;
 
-        internal static double WindUp(FlashKind kind, Rng rng, double speed)
+        /// <summary>Seconds from the throw to the pop. slow: the longer of the two high throws.</summary>
+        internal static double WindUp(FlashKind kind, bool slow, double speed)
         {
-            double s = kind == FlashKind.Quick ? 0.65 : kind == FlashKind.Curve ? 0.85 : 1.25;
-            return s * rng.Range(0.85, 1.15) / Math.Max(SlowEnd, Math.Min(FastEnd, speed));
+            double s = kind == FlashKind.Quick ? 0.5 : kind == FlashKind.Curve ? 0.6 : slow ? 1.6 : 1.0;
+            return s / Math.Max(SlowEnd, Math.Min(FastEnd, speed));
         }
 
         /// <summary>
@@ -61,8 +75,8 @@ namespace AimTrainer.Core
             double x0, y0, x1, y1, high;
             if (behind) { x0 = 5; y0 = top - 3; x1 = rng.Range(7, 10); y1 = rng.Range(3, 5); high = 7; }
             else if (f.Kind == FlashKind.High) { x0 = 5; y0 = top - 2; x1 = -rng.Range(2, 5); y1 = rng.Range(9, 12); high = 6; }
-            else if (f.Kind == FlashKind.Curve) { x0 = 1.5; y0 = rng.Range(0, 2); x1 = -rng.Range(5, 8); y1 = rng.Range(1, 5); high = 4; }
-            else { x0 = 0.8; y0 = rng.Range(1, 3); x1 = -rng.Range(3, 5); y1 = rng.Range(2, 5); high = 0.5; }
+            else if (f.Kind == FlashKind.Curve) { x0 = 0.5; y0 = rng.Range(0, 2); x1 = -rng.Range(5, 8); y1 = rng.Range(1, 5); high = 4; }
+            else { x0 = 0.3; y0 = rng.Range(1, 3); x1 = -rng.Range(3, 5); y1 = rng.Range(2, 5); high = 0.5; }
             int n = Math.Max(1, (int)Math.Ceiling((f.PopT - f.SpawnT) / PointStep));
             for (int i = 0; i <= n; i++)
             {
@@ -116,7 +130,12 @@ namespace AimTrainer.Core
                     {
                         sum.Flashes++;
                         blind += r.BlindMs;
-                        if (r.BlindMs < 1000 * Dodged) sum.Dodged++;
+                        ThrowSummary path = sum.ByKind[(int)r.Kind];
+                        path.Count++;
+                        path.TotalBlindMs += r.BlindMs;
+                        if (path.WorstRound < 0 || r.BlindMs > a.Flashes[path.WorstRound].BlindMs)
+                            path.WorstRound = a.Flashes.Count - 1;
+                        if (r.BlindMs < 1000 * Dodged) { sum.Dodged++; path.Dodged++; }
                         if (r.Turned) { away.Add(r.AwayMs); turn.Add(r.TurnDeg); }
                     }
                     if (r.BackMs > 0) { back.Add(r.BackMs); look = Math.Max(look, f.PopT + r.BackMs / 1000); }
@@ -146,7 +165,10 @@ namespace AimTrainer.Core
             AimSample pop = AimAt(s, f.PopT, ref at);
             r.Behind = Hit.Covered(run.Occluders, ox, oy);
             r.AngleDeg = (float)Geo.Dist(pop.Yaw, pop.Pitch, ox, oy);
-            r.BlindMs = (float)(1000 * BlindSeconds(r.AngleDeg, r.Behind));
+            r.BlindMs = (float)(1000 * BlindSeconds(r.AngleDeg, r.Behind, f.Kind, run.Rules));
+            if (r.HasEnemy)
+                r.EnemyBlindMs = (float)(1000 * Math.Max(0, Math.Min(t.EndT, f.PopT + r.BlindMs / 1000.0)
+                    - Math.Max(f.PopT, t.VisibleT)));
 
             // How far, and when was the view furthest away
             double until = Math.Min(run.Duration, Math.Max(t.EndT, f.PopT + 0.5)), most = 0, mostT = f.PopT;

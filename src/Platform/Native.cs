@@ -58,6 +58,9 @@ namespace AimTrainer.Platform
         [FieldOffset(0)] public uint Type;
         [FieldOffset(8)] public IntPtr Device;
         [FieldOffset(24)] public ushort Flags;
+        // The same report when Type is 1, a keyboard
+        [FieldOffset(24)] public ushort MakeCode;
+        [FieldOffset(26)] public ushort KeyFlags;
         [FieldOffset(28)] public ushort ButtonFlags;
         [FieldOffset(30)] public short ButtonData;
         [FieldOffset(36)] public int LastX;
@@ -151,6 +154,7 @@ namespace AimTrainer.Platform
         [DllImport("user32.dll")] public static extern IntPtr SetCapture(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern int ReleaseCapture();
         [DllImport("user32.dll")] public static extern short GetKeyState(int vk);
+        [DllImport("user32.dll")] public static extern int GetKeyNameTextW(int lparam, char* text, int size);
         [DllImport("user32.dll")] public static extern IntPtr MonitorFromWindow(IntPtr hwnd, uint flags);
         [DllImport("user32.dll")] public static extern int GetMonitorInfoW(IntPtr monitor, MONITORINFOEX* info);
         [DllImport("user32.dll")] public static extern int EnumDisplaySettingsW(char* device, uint mode, byte* devMode);

@@ -2,6 +2,7 @@
 
     python toolbox/server_test.py                  everything
     python toolbox/server_test.py --only server    only the Worker, or "client"
+    python toolbox/server_test.py --app dist/AimTrainer.exe    the self test of the app itself against the Worker
     python toolbox/server_test.py --write-drills   writes server/src/drills.js again after drills were changed
 
 Node is not needed. The Worker runs in an invisible Edge or Chrome with a temporary profile, and its database calls go to
@@ -298,6 +299,13 @@ def client_tests(url):
     return subprocess.run([str(exe), str(OUT / "data"), url], **HIDDEN).returncode
 
 
+def app_tests(exe, url):
+    """The exe has no console, so its output is caught here."""
+    done = subprocess.run([str(Path(exe).resolve()), "--selftest", url], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **HIDDEN)
+    print(done.stdout.decode("utf-8", "replace"))
+    return done.returncode
+
+
 def server_tests():
     import unittest
     sys.path.insert(0, str(ROOT / "toolbox" / "tests"))
@@ -310,7 +318,15 @@ def main(argv=None):
     p = argparse.ArgumentParser(description="Test the online leaderboard.")
     p.add_argument("--only", choices=["server", "client"])
     p.add_argument("--write-drills", action="store_true", help="write server/src/drills.js from src/Core")
+    p.add_argument("--app", metavar="EXE", help="run the app's self test against the Worker, nothing else")
     a = p.parse_args(argv)
+    if a.app:
+        rig = Rig()
+        try:
+            rig.reset()
+            return 1 if app_tests(a.app, rig.url) else 0
+        finally:
+            rig.close()
     if a.write_drills:
         DRILLS.write_text(drills_from_core(), encoding="utf-8", newline="\n")
         print("Wrote %s. A server that is already running needs the new file too." % DRILLS.relative_to(ROOT))

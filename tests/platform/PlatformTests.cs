@@ -50,6 +50,7 @@ static class PlatformTests
                 Run("bodies", delegate { Bodies(d3); });
                 Run("outline", delegate { Outlines(d3); });
                 Run("occluder", delegate { Occluders(d3); });
+                Run("rooms", delegate { RoomPictures(d3); });
                 Run("2D shapes", delegate { Flat(d2); });
                 Run("text", delegate { TextMeasure(d2); });
                 Run("pictures", delegate { Pictures(d2, d3); });
@@ -224,6 +225,26 @@ static class PlatformTests
             mouse.Start();
         }
         Check("raw mouse stops and restarts", true, "");
+        // Keys: only the chosen ones, the extra ones apart, and nothing at all without a list
+        int[] keys = { 0x1E, 0x14B };
+        InputEvent k;
+        RAWMOUSEINPUT r = new RAWMOUSEINPUT();
+        r.Type = 1; r.MakeCode = 0x1E;
+        bool ok = RawMouse.KeyOf(ref r, 7, keys, out k) && k.Key == 0x1E && !k.KeyUp && k.Qpc == 7 && k.Dx == 0 && k.Buttons == 0;
+        ok &= !RawMouse.KeyOf(ref r, 7, null, out k);
+        r.KeyFlags = 1; ok &= RawMouse.KeyOf(ref r, 7, keys, out k) && k.KeyUp;
+        r.MakeCode = 0x4B; r.KeyFlags = 0; ok &= !RawMouse.KeyOf(ref r, 7, keys, out k);
+        r.KeyFlags = 2; ok &= RawMouse.KeyOf(ref r, 7, keys, out k) && k.Key == 0x14B;
+        r.MakeCode = 0x20; r.KeyFlags = 0; ok &= !RawMouse.KeyOf(ref r, 7, keys, out k) && k.Key == 0;
+        Check("movement keys: only the chosen ones", ok, "");
+        using (RawMouse mouse = new RawMouse())
+        {
+            mouse.Start();
+            mouse.Listen(keys); mouse.Listen(null); mouse.Listen(keys);
+            Thread.Sleep(50);
+            InputEvent e;
+            Check("listening for keys while inactive records nothing", !mouse.TryRead(out e), "");
+        }
         Check("mouse report layout", Marshal.SizeOf(typeof(RAWMOUSEINPUT)) == 48 && Marshal.SizeOf(typeof(RAWINPUTDEVICE)) == 16, "");
     }
 
@@ -275,6 +296,15 @@ static class PlatformTests
             Check("sound " + id, peak > 0.1 && peak <= 0.9 && s[0] == 0 && Math.Abs(s[s.Length - 1]) < 0.001 && jump < 0.25 && s.Length < 48000,
                 F("{0:0} ms, peak {1:0.00}", s.Length / 48.0, peak));
         }
+        foreach (int rate in new int[] { 44100, 48000 })
+        {
+            foreach (FlashModel model in Enum.GetValues(typeof(FlashModel)))
+            {
+                CheckCue(model + "In", rate);
+                CheckCue(model + "Pop", rate);
+            }
+            CheckCue("Ring", rate);
+        }
         using (Sound sound = new Sound())
         {
             for (int i = 0; i < 100 && !sound.Running; i++) Thread.Sleep(10);
@@ -284,6 +314,16 @@ static class PlatformTests
             Thread.Sleep(100);
             Check("sound never blocks", us < 20, F("device open: {0}, {1:0.0} ms queued, {2:0.000} us per call", sound.Running, sound.QueuedMs, us));
         }
+    }
+
+    static void CheckCue(string name, int rate)
+    {
+        float[] s = Sound.FlashClip(name, rate);
+        float peak = 0;
+        if (s != null) foreach (float sample in s) peak = Math.Max(peak, Math.Abs(sample));
+        Check("flash audio " + name, s != null && s.Length > rate / 4 && s.Length < 2 * rate
+            && peak > 0.01 && peak <= 0.6 && s[0] == 0 && Math.Abs(s[s.Length - 1]) < 0.001,
+            F("{0} Hz, peak {1:0.00}", rate, peak));
     }
 
     // ---- window ----
@@ -613,6 +653,89 @@ static class PlatformTests
         }
     }
 
+    static LiveTarget Standing(RoomCorner c, double x, double z)
+    {
+        double dx = c.X - x, dz = c.Z - z, far = Math.Sqrt(dx * dx + dz * dz);
+        LiveTarget t = new LiveTarget();
+        t.X = c.X; t.Z = c.Z; t.Yaw = (float)(Math.Atan2(dx, dz) / Deg); t.RadiusDeg = (float)(Math.Atan(0.126 / far) / Deg); t.Tall = (float)(1.7 / 0.126);
+        return t;
+    }
+
+    /// <summary>What this ray meets first, found in steps of 3 mm: 0 floor, 1 ceiling or a wall along the way, 2 a wall across, 3 a closed door, 4 the enemy.</summary>
+    static int Meets(List<RoomBox> walls, List<RoomBox> doors, double x, double z, double[] r, ref LiveTarget who, bool enemy)
+    {
+        double flat = Math.Sqrt(r[0] * r[0] + r[2] * r[2]), yaw = Math.Atan2(r[0], -r[2]) / Deg, pitch = Math.Atan2(r[1], flat) / Deg;
+        double dx = r[0] / flat, dz = -r[2] / flat, dy = r[1] / flat, body = 1e9;
+        if (enemy && (Hit.Contains(TargetShape.Ball, who.Yaw, who.Pitch, who.RadiusDeg, (float)yaw, (float)pitch) || Hit.OnBody(who.Yaw, who.Pitch, who.RadiusDeg, (float)yaw, (float)pitch, who.Tall)))
+            body = Math.Sqrt((who.X - x) * (who.X - x) + (who.Z - z) * (who.Z - z));
+        for (double s = 0.003; ; s += 0.003)
+        {
+            if (s >= body) return 4;
+            if (dy * s < -1.7) return 0;
+            if (dy * s > 1.7) return 1;
+            double px = x + dx * s, pz = z + dz * s;
+            foreach (RoomBox b in doors) if (px > b.X0 && px < b.X1 && pz > b.Z0 && pz < b.Z1) return 3;
+            foreach (RoomBox b in walls)
+                if (px > b.X0 && px < b.X1 && pz > b.Z0 && pz < b.Z1)
+                {
+                    double back = s - 0.003, ox = x + dx * back;
+                    return ox > b.X0 && ox < b.X1 ? 2 : 1;
+                }
+        }
+    }
+
+    static void RoomPictures(Draw3D d)
+    {
+        const int W = 640, H = 360;
+        Random dice = new Random(5);
+        int bad = 0, seen = 0, edge = 0;
+        int[] met = new int[5];
+        string first = "";
+        using (OffscreenTarget t = new OffscreenTarget(W, H))
+            for (int n = 0; n < 160; n++)
+            {
+                LiveWalk w;
+                Scenarios.Create("rooms", 60, n, GameId.Valorant, new RunOptions()).GetWalk(out w);
+                int room = dice.Next(w.Plan.Count);
+                w.Shut = room; w.Open = room + 1;
+                List<RoomBox> walls = new List<RoomBox>(), doors = new List<RoomBox>();
+                for (int i = 0; i < w.Plan.Cells; i++) if (Math.Abs(i - room - 1) < 3) walls.AddRange(w.Plan.Boxes(i));
+                for (int i = 0; i < w.Plan.Count; i++) if (i != room) doors.Add(RoomPlan.Door(i));
+                bool inside = true;
+                while (inside)
+                {
+                    w.X = 9 * dice.NextDouble() - 4.5; w.Z = 8 * room - 2 + 10 * dice.NextDouble();
+                    if (room > 0 && dice.Next(4) == 0) w.Z -= 4;
+                    inside = w.Z < 8 * room - (room > 0 ? 7 : 3.5) || w.Z > 8 * room + 7.5;
+                    foreach (RoomBox b in walls) inside |= w.X + 0.3 > b.X0 && w.X - 0.3 < b.X1 && w.Z + 0.3 > b.Z0 && w.Z - 0.3 < b.Z1;
+                }
+                LiveTarget who = Standing(w.Plan.CornersOf(room)[dice.Next(3)], w.X, w.Z);
+                bool enemy = n % 5 != 0 && Math.Abs(who.X - w.X) + Math.Abs(who.Z - w.Z) > 1;
+                float yaw = enemy && n % 2 == 0 ? who.Yaw + 30 * (float)(dice.NextDouble() - 0.5) : 360 * (float)dice.NextDouble(), pitch = 50 * (float)(dice.NextDouble() - 0.5);
+                t.Bind();
+                Gl.Clear(White);
+                d.Begin(W, H, 75, yaw, pitch);
+                d.Rooms(ref w, 0xFF600000, 0xFF404040, 0x00000000, enemy, ref who, 0xFF0000FF, false, 0);
+                d.End();
+                uint[] p = t.ReadPixels();
+                View v = new View(W, H, 75, yaw, pitch);
+                for (int y = 4; y < H; y += 13)
+                    for (int x = 4; x < W; x += 13)
+                    {
+                        int want = Meets(walls, doors, w.X, w.Z, v.Ray(x + 0.5, y + 0.5), ref who, enemy);
+                        bool sure = true;
+                        for (int k = 0; k < 4 && sure; k++) sure = Meets(walls, doors, w.X, w.Z, v.Ray(x + 0.5 + (k < 2 ? 6 * k - 3 : 0), y + 0.5 + (k < 2 ? 0 : 6 * k - 15)), ref who, enemy) == want;
+                        if (!sure) { edge++; continue; }
+                        uint c = p[y * W + x];
+                        int r = (int)(c >> 16 & 255), g = (int)(c >> 8 & 255), b = (int)(c & 255);
+                        int got = b > r + 20 ? 4 : r > b + 20 ? 0 : g < 84 ? 1 : g < 130 ? 2 : g < 200 ? 3 : -1;
+                        seen++; met[want]++;
+                        if (got != want) { if (bad++ == 0) first = F("picture {0}, pixel {1}, {2}: {3} instead of {4}, colour {5:X8}", n, x, y, got, want, c); }
+                    }
+            }
+        Check("rooms show exactly what is in front", bad == 0 && edge < 0.15 * seen && met[4] > 300 && met[3] > 1000, F("{0} pixels, {1} wrong, {2} at edges; enemy {3}, doors {4}. {5}", seen, bad, edge, met[4], met[3], first));
+    }
+
     // ---- 2D ----
 
     static void Flat(Draw2D d)
@@ -857,6 +980,10 @@ static class PlatformTests
         const int W = 2560, H = 1440, Warm = 300, Frames = 14400; // one minute at 240 fps
         char[] number = new char[8];
         double[] ms = new double[Frames], cpu = new double[Frames];
+        LiveWalk rooms;
+        Scenarios.Create("rooms", 60, 1, GameId.Valorant, new RunOptions()).GetWalk(out rooms);
+        rooms.Open = 1;
+        LiveTarget who = Standing(rooms.Plan.CornersOf(0)[0], rooms.X, rooms.Z);
         using (OffscreenTarget t = new OffscreenTarget(W, H))
         {
             long before = 0;
@@ -869,6 +996,8 @@ static class PlatformTests
                 float yaw = f * 0.05f;
                 d3.Begin(W, H, 71, yaw, 5 * (float)Math.Sin(f * 0.01));
                 d3.Room(0xFF15181D, 0xFF1B2027, 0xFF39424E);
+                rooms.Z = -2.5 + 0.0005 * (f + Warm);
+                if (f % 2 == 0) d3.Rooms(ref rooms, 0xFF15181D, 0xFF1B2027, 0xFF39424E, true, ref who, Ink, true, Black);
                 d3.Target(TargetShape.Ball, yaw + 10, 3, 1.5f, Ink, true, Black);
                 d3.Target(TargetShape.Cube, yaw - 20, -4, 2, Accent, true, Black);
                 d3.Target(TargetShape.Square, yaw + 25, 8, 1.5f, Ink, false, 0);
