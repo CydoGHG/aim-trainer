@@ -11,7 +11,7 @@
 
 | | |
 |---|---|
-| **48 drills** in eleven groups | flicking, micro adjusting, switching, tracking, speed, click timing, scoped aim, reaction, tactical, situations, spray, movement |
+| **50 ranked drills and 3 warm-ups** | Search, filter by skill, bookmark favourites and switch between three layouts |
 | **Sensitivity finder** | nine kinds of aiming, blind, in about six minutes, and it tells you why |
 | **Every flick measured** | too far, too short, off to the side, late or shaky, with a slow-motion replay |
 | **Six games** | Valorant, CS2, Apex Legends, Overwatch 2, Fortnite, Rainbow Six Siege |
@@ -28,15 +28,32 @@ flowchart LR
     E --> B
 ```
 
-After every round you see what went wrong and get the drill that trains it, one click away. If a drill does not help
-after a few runs, you get a different one.
+After a run, **Overview** recommends a drill to work on your biggest mistake. The other tabs let you check what happened.
+
+| Result tab | What to look for |
+|---|---|
+| Timing | Compare your reaction, first shot and time to hit. Select a bar to inspect the attempt. |
+| Shot map | Filter hits, misses or late shots. Select a mark and choose **Replay this shot** to pause at that instant. |
+| Splits | Compare the first and second halves of your run and, in peek drills, your left and right sides. |
+| History | Compare scores and accuracy over the last 12 comparable runs, with ranked and practice runs kept separate. |
+| Stops and Flashes | Check how early you fired when stopping, or how long you were blind and when you turned back. |
+| Accuracy and Aim error | In tracking, inspect each time interval and jump to it in the replay. |
+
+| Reaction and first shot for each peek | Every shot relative to the moving target |
+|---|---|
+| ![Smoke timing chart](docs/readme/smoke-timing.png) | ![Smoke shot map with hits and misses](docs/readme/smoke-map.png) |
 
 ![Result of a round: 44% of the flicks went too far, with the matching drill to start](docs/readme/result.png)
 
 Replay one movement at full speed, 0.5x, 0.25x or 0.1x. Turn on **Loop** to study it on repeat.
 Choose **First stops** to see where your first movements landed relative to the target. Select any point and press
 **Play** to follow the mouse path. Peek replays show your crosshair height when the enemy first appeared.
-Tracking replays let you inspect horizontal and vertical movement separately.
+Tracking replays let you inspect horizontal and vertical movement separately. Drag the graph or use the mouse wheel
+and **±1 ms** buttons for fine adjustments. Switch between **Mouse speed** and **Aim error** to compare movement
+with distance to the target. The cursor uses your recorded mouse reports and interpolates gaps of up to 20 ms.
+Mouse speed uses a 16 ms window. Choose your preferred speed, loop, markers and graph in **Settings → Replay**.
+
+See a [smoke peek paused on the aim error curve](docs/readme/replay-error.png).
 
 ![Replay of one flick with its path, its speed and its times](docs/readme/replay.png)
 
@@ -76,6 +93,12 @@ The averages are over the tests that gave an answer.
 
 ## Drills
 
+Open **All drills** to search and filter the library. Click the bookmark on a card to save it on this PC.
+The trainer remembers your choice of [four across](docs/readme/drills.png), [five across](docs/readme/drills-five.png)
+or [two detailed columns](docs/readme/drills-details.png).
+
+![Four-column drill browser with icons, bookmarks and category filters](docs/readme/drills.png)
+
 | Tactical: corners, angles, duels, one tap | Reaction in milliseconds, every try |
 |---|---|
 | ![Corner clearing: a target behind one of four walls](docs/readme/corners.png) | ![Reaction test with a bar for every try](docs/readme/reaction.png) |
@@ -88,23 +111,36 @@ The averages are over the tests that gave an answer.
 | **Head range with 30 heads, three difficulties** | **Scoped aim with your game's scopes** |
 | ![Head range: 23 of 30 heads](docs/readme/range.png) | ![Aiming through a scope](docs/readme/scope.png) |
 
-More situations: friend or enemy, smoke, enemies behind you, and survival, where every enemy is faster than the last.
+In **Smoke**, you can shoot again after a miss. **Smoke one tap** gives you a single chance on each of 20 peeks.
+The round smoke blocks shots along its curved edge. Switch off smoke animation in **Settings → Sound & effects** to
+freeze the surface. The cover and timing stay the same.
+
+| Smoke at the edge of cover | Shot timing relative to the stop |
+|---|---|
+| ![A figure emerges from the spherical smoke](docs/readme/smoke.png) | ![Stop margins for counter-strafing](docs/readme/stops.png) |
+
+Other situations include friend or enemy, enemies behind you, and survival, where every enemy is faster than the last.
 Memory lights up three to six targets, and you hit them in the same order. The replay shows where you lost it.
 
 Spray control has three patterns: a light rifle, a heavy rifle and a machine pistol. They are made by hand to feel like
 real weapons, so they are approximate. You see your own pull on top of the perfect one, and from which bullet on it drifts.
 
-Three drills train your feet. **Counter-strafe**: run, stop with the opposite key, and shoot once. **Peek and shoot**: step
-out, stand, shoot, and get back behind the wall. You see to the millisecond whether the shot came before you stood or too
-long after it. **Clear the rooms**: walk with W, A, S and D through sixteen small rooms with one hidden enemy each, and open
-one corner after the other. The replay shows every room from above, with your way and the corner that you left open or
-opened too early. The view never bobs or sways, and you can choose your own keys.
+**Counter-strafe** trains you to run, brake and fire one accurate shot. **Peek and shoot** adds a return to cover.
+**Clear the rooms** lets you move with WASD through sixteen rooms with one hidden enemy each. The replay shows
+the route and missed corners from above.
+
+Hold **Shift** to walk quietly. The speed meter turns green when a shot becomes accurate. From a full run, the
+trainer takes 87 ms on release and 80 ms with the opposite key. These are training approximations. Rebind the keys,
+invert walking and running, or turn on the movement crosshair in **Settings → Movement**.
 
 In Peek reaction and in all situations but Memory the enemies shoot back, and you see how late you were. Turning this off in
 Settings makes the run unranked. Each Flash dodge set includes eight animated projectiles with distinct approach sounds and pops.
-Its throws take as long as flashes in Valorant: 0.5, 0.6, and 1.0 or 1.6 seconds until they go off.
+[**Flash rush**](docs/readme/flash-rush.png) follows every throw with a fast enemy peek and uses each of the eight cues twice.
+At normal speed, throws take 0.5, 0.6, 1.0 or 1.6 seconds to go off.
 Turn away when you see one and turn back at the pop. Walls muffle the blast. Direct exposure adds a brief ringing sound.
-Flashes fade in and out at least 4 seconds apart. Settings has a darker option for sensitive eyes.
+Flashes fade in and out at least 4 seconds apart. The designs and sounds are original.
+**Settings → Sound & effects** lets you preview each throw from either side or the centre, adjust ringing,
+footsteps and feedback levels separately, and choose a darker flash.
 
 Click a result bar to replay that round. Choose **Quick**, **Curve** or **High** to inspect the longest blind time for
 that throw. **Compare rounds** shows how much blind time overlapped an enemy peek. **Jump to pop** freezes the
@@ -113,13 +149,6 @@ timeline at detonation. An angle of 80 degrees or more prevents blindness. Under
 There are warm-ups of 3, 6 and 10 minutes, one for tactical shooters, one for the first bullet and one made for you, and
 training programmes with a goal for each day. While you play the programme "First bullet", the coach looks at your first
 shots before anything else.
-
-<details>
-<summary><b>All drills</b></summary>
-
-![List of all drills with best scores](docs/readme/drills.png)
-
-</details>
 
 ## Your targets, your progress
 
@@ -171,15 +200,21 @@ Own drills are never ranked and never sent; your best full run is kept on your P
 
 ## Online leaderboard
 
-A copy with a file `online.json` beside `AimTrainer.exe` can also show an online leaderboard. The file holds the address of the server:
+Browse the [public leaderboard](https://aim-trainer-board.blockirei20.workers.dev/) or
+[today’s challenge](https://aim-trainer-board.blockirei20.workers.dev/?day=today) in a browser. Each board shows the best run
+per player, up to 100 players. Use **Copy public link** in the trainer to share a particular drill or day.
 
-    {"url": "https://your-leaderboard.example"}
+To post a score, choose **Leaderboard → Online → Turn on** and finish a new ranked run. Older runs stay on your PC.
+If the Online tab is missing, save [online.json](https://aim-trainer-board.blockirei20.workers.dev/online.json)
+beside `AimTrainer.exe` and restart the app.
+The file sets the server address. Sharing stays off until you choose to turn it on.
 
-Without that file there is nothing about it in the program. With it, it stays off until you turn it on under Leaderboard.
-From then on your display name, a random player number with its key and, for each ranked run, the drill, score, accuracy, time and
-the score at each second are sent. The last one is there so that others can race against your best run, and everybody can load it.
-Mouse movements, settings and anything else about your PC are never sent. In Settings you can turn it off again and delete your online scores.
-The server is in the folder `server`.
+With sharing on, the trainer sends your display name, a random player number and key, and each ranked run’s drill,
+score, accuracy, time and score at each second. Anyone can see your name and best scores and load your progress to race
+against you. Mouse movements and settings stay on your PC. You can turn sharing off or delete your online scores in Settings.
+
+To [host your own board](server/README.md), replace the address in `online.json` or run
+`python toolbox\package.py --online https://your-leaderboard.example` when making the installer.
 
 ![Online leaderboard with places, scores and accuracy](docs/readme/leaderboard.png)
 

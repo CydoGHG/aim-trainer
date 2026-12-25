@@ -156,7 +156,7 @@ namespace AimTrainer.App
         }
     }
 
-    public sealed class SettingsScreen : Screen
+    public sealed partial class SettingsScreen : Screen
     {
         string oldName;
         bool reading;               // the page with the whole message about online scores
@@ -181,6 +181,7 @@ namespace AimTrainer.App
 
         public override void Leave(App a)
         {
+            preview = -1; binding = -1;
             if (dirty && a.P.Name != oldName) a.SaveNewName(); else if (dirty) a.SaveProfile();
             if (setDirty) a.SaveSettings();
             dirty = setDirty = false;
@@ -191,8 +192,14 @@ namespace AimTrainer.App
             string problem = a.OnlineThere ? a.OnlineProblem : null;
             if (reading && problem != null) { Problem(a, u, problem); return; }
             reading = false;
+            if (Tab == 2 && binding >= 0) Rebind(a, u);
             if (u.Header("Settings", null)) { a.Home(); return; }
             u.TextMid("Version " + Program.Version, u.X0 + Ui.ContentW, 48, Theme.Small, Theme.Faint, false, 1);
+            Tab = u.Segments(settingTabs, Tab, u.X0 + 225, 28, 614, Theme.Mid);
+            if (Tab != 1) preview = -1;
+            if (Tab == 1) { AudioPage(a, u); return; }
+            if (Tab == 2) { MovementPage(a, u); return; }
+            if (Tab == 3) { ReplayPage(a, u); return; }
             float x = u.X0, y = 92;
             const float lw = 530;
             u.Text("Name", x, y, Theme.Small, Theme.Muted);

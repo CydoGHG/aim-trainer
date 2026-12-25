@@ -499,6 +499,13 @@ public static partial class CoreTests
             s.SaveSettings(set);
             set = s.LoadSettings();
             True(set.Volume == 0.25 && set.FrameCap == 240 && set.CrosshairColor == "#47CBA8" && !set.Fullscreen, "settings");
+            set.MoveKeys = new int[] { 0x14B, 0x14D, 0x2A, 0x150 };
+            set.FlashVolume = 0.4; set.RingVolume = 0.1; set.StillSmoke = true; set.WalkByDefault = true;
+            set.LibraryLayout = 2; set.MovementCrosshair = true;
+            s.SaveSettings(set);
+            set = s.LoadSettings();
+            True(set.MoveKeys.Length == 5 && set.MoveKeys[0] == 0x14B && set.MoveKeys[2] == 0x2A && set.MoveKeys[4] == 0x36, "keeps custom keys and finds a free walk key");
+            True(set.FlashVolume == 0.4 && set.RingVolume == 0.1 && set.StillSmoke && set.WalkByDefault && set.LibraryLayout == 2 && set.MovementCrosshair, "advanced settings");
             True(s.LoadWarnings.Count == 0, "warnings: {0}", string.Join("; ", s.LoadWarnings.ToArray()));
             True(Directory.GetFiles(dir, "*.tmp", SearchOption.AllDirectories).Length == 0, "temporary files left");
         }

@@ -17,7 +17,7 @@ namespace AimTrainer.App
         }
 
         /// <summary>options null = the player's own targets.</summary>
-        public static void Drill(App a, string id, RunOptions options)
+        public static void Drill(App a, string id, RunOptions options, Action back = null)
         {
             RunOptions o = options;
             if (o == null)
@@ -29,7 +29,7 @@ namespace AimTrainer.App
             }
             if (Scenarios.Get(id).IsScoped && a.LastOptic != null && Optics.Get(a.P.Game, a.LastOptic) != null) o.OpticId = a.LastOptic;
             PlaySpec s = Spec(id, Scenarios.Get(id).Rounds > 0 ? Scenarios.Get(id).DefaultSeconds : a.RunSeconds, "train", o);
-            a.Go(new PlayScreen(s, delegate(RunRecord r) { a.Go(new ResultScreen(s, r)); }, a.Home));
+            a.Go(new PlayScreen(s, delegate(RunRecord r) { a.Go(new ResultScreen(s, r)); }, back ?? a.Home));
         }
 
         public static void Again(App a, PlaySpec old)
@@ -312,7 +312,7 @@ namespace AimTrainer.App
         }
     }
 
-    public sealed class ResultScreen : Screen
+    public sealed partial class ResultScreen : Screen
     {
         readonly PlaySpec spec;
         readonly RunRecord record;
@@ -351,7 +351,12 @@ namespace AimTrainer.App
                 return;
             }
             RunAnalysis an = run.Analysis;
+            DrawResultTabs(a, u, info, an);
+            if (a.Current == this) ResultActions(a, u, info, an, x, right);
+        }
 
+        void Overview(App a, Ui u, ScenarioInfo info, RunAnalysis an, float x, float right)
+        {
             // Score and the few numbers that matter
             u.Text(RoundView.Score(info, run.Summary), x, 82, Theme.Score, Theme.Text, true);
             RunSummary before = run.BestBefore;
@@ -430,6 +435,10 @@ namespace AimTrainer.App
                 u.Text(u.Fit(good, Ui.ContentW - 30, Theme.Body), x + 24, y + 3, Theme.Body, Theme.Muted);
             }
 
+        }
+
+        void ResultActions(App a, Ui u, ScenarioInfo info, RunAnalysis an, float x, float right)
+        {
             float by = u.H - 64, w;
             float bx = x;
             if (u.ButtonAuto("Play again", bx, by, Theme.Mid, Kind.Normal, out w) || u.In.Space) { Flows.Again(a, spec); return; }

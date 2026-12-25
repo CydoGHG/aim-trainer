@@ -17,7 +17,12 @@ namespace AimTrainer.App
         internal int View;
         int speed;                  // index into speeds
         static readonly double[] speeds = { 1, 0.5, 0.25, 0.1 };
-        static readonly string[] speedNames = { "1x", "0.5x", "0.25x", "0.1x" };
+        internal static readonly string[] SpeedNames = { "1x", "0.5x", "0.25x", "0.1x" };
+        static readonly string[] graphNames = { "Mouse speed", "Aim error" };
+        internal bool DistanceGraph;
+        bool marks;
+        readonly float[] distances = new float[N];
+        float distanceMax;
         static readonly string[] flashViews = { "Timeline", "Compare rounds" };
         static readonly string[] flickViews = { "Path", "First stops" };
         static readonly string[] peekViews = { "Path", "Head height" };
@@ -45,6 +50,14 @@ namespace AimTrainer.App
         const int E = 560;
         float[] err;
         float errMax;
+
+        public override void Enter(App a)
+        {
+            speed = a.Settings.ReplaySpeed;
+            loop = a.Settings.LoopReplay;
+            DistanceGraph = !tracking && !memory && a.Settings.ErrorGraph;
+            marks = !a.Settings.HideShotMarks;
+        }
 
         public ReplayScreen(RunRecord r, RunAnalysis a, Action back)
         {
@@ -127,6 +140,14 @@ namespace AimTrainer.App
         /// <summary>For pictures: play head as a share of the whole.</summary>
         public void Seek(double share) { t = t0 + (t1 - t0) * share; }
 
+        /// <summary>Open a charted shot or tracking window, clamped to this replay item.</summary>
+        internal void SeekTime(double seconds)
+        {
+            playing = false;
+            if (spray) View = 0;
+            t = Math.Max(t0, Math.Min(t1, seconds));
+        }
+
         // ---- data ----
 
         int IndexAt(double time)
@@ -175,15 +196,23 @@ namespace AimTrainer.App
             t1 = Math.Max(f.EndT, f.StartT + 0.05) + 0.05;
             t = t1;
             double dt = (t1 - t0) / (N - 1);
-            for (int k = 0; k < N; k++) AimAt(t0 + k * dt, out ax[k], out ay[k]);
-            // Speed over a window of at least 16 ms, so single mouse reports do not show as spikes.
-            int half = Math.Max(1, (int)Math.Round(0.008 / dt));
-            vMax = 1;
+            TargetTrack target = Track(f.TargetId);
+            distanceMax = 0;
             for (int k = 0; k < N; k++)
             {
-                int p = Math.Max(0, k - half), q = Math.Min(N - 1, k + half);
-                float dx = ax[q] - ax[p], dy = ay[q] - ay[p];
-                v[k] = (float)(Math.Sqrt(dx * dx + dy * dy) / ((q - p) * dt));
+                double at = t0 + k * dt;
+                AimAt(at, out ax[k], out ay[k]);
+                if (memory) continue;
+                float tx = f.TargetYaw, ty = f.TargetPitch;
+                if (target != null) target.PositionAt(at, out tx, out ty);
+                distances[k] = (float)Geo.Dist(ax[k], ay[k], tx, ty);
+                distanceMax = Math.Max(distanceMax, distances[k]);
+            }
+            // Use the same time window for the graph and its cursor, even on long rounds.
+            vMax = 0;
+            for (int k = 0; k < N; k++)
+            {
+                v[k] = (float)SpeedAt(t0 + k * dt);
                 vMax = Math.Max(vMax, v[k]);
             }
             float r = f.TargetRadius * 1.3f;
@@ -357,6 +386,18 @@ namespace AimTrainer.App
                 }
             }
             if (!u.In.Down) scrubGraph = 0;
+            float rx = u.X0 + Ui.ContentW;
+            if (!tracking && selected >= 0 && !memory)
+                DistanceGraph = u.Segments(graphNames, DistanceGraph ? 1 : 0, rx - 252, 32, 252, Theme.Low) == 1;
+            float bx = rx - 405;
+            double step = u.In.Wheel;
+            if (u.Button("−1 ms", bx, 32, 66, Theme.Low, Kind.Normal)) step = -1;
+            if (u.Button("+1 ms", bx + 73, 32, 66, Theme.Low, Kind.Normal)) step = 1;
+            if (step != 0)
+            {
+                if (!tracking) View = 0;
+                SeekTime(t + 0.001 * step);
+            }
             if (tracking) DrawTracking(a, u); else DrawFlicks(a, u);
         }
 
@@ -368,12 +409,12 @@ namespace AimTrainer.App
                 if (!playing && t >= t1 - 1e-6) t = t0;
                 playing = !playing;
             }
-            speed = u.Segments(speedNames, speed, x + 108, y, 244, Theme.Mid);
+            speed = u.Segments(SpeedNames, speed, x + 108, y, 244, Theme.Mid);
             loop = u.Toggle("replayLoop", loop, x + 372, y + 8);
             u.TextMid("Loop", x + 426, y + 20, Theme.Body, loop ? Theme.Accent : Theme.Muted);
             if (flash && u.Button("Jump to pop", x + 488, y, 130, Theme.Mid, Kind.Normal, orb != null && an.Flashes[selected].HasFlash))
                 JumpToPop();
-            u.TextMid(Num.F(t - t0, 2) + " s  /  " + Num.F(t1 - t0, 2) + " s", x + Ui.ContentW, y + 20, Theme.Body, Theme.Muted, false, 1);
+            u.TextMid(Num.F(t - t0, 3) + " s  /  " + Num.F(t1 - t0, 3) + " s", x + Ui.ContentW, y + 20, Theme.Body, Theme.Muted, false, 1);
         }
 
         /// <summary>Lets the play head be dragged inside a graph that spans from..to.</summary>
@@ -525,6 +566,24 @@ namespace AimTrainer.App
 
             foreach (Occluder o in rec.Occluders)
             {
+                if (o.Spherical)
+                {
+                    // This graph is yaw against pitch, so project the same angular cap used for shots.
+                    const int steps = 96;
+                    double rad = Math.PI / 180, p = o.CentrePitch * rad, a0 = o.Radius * rad;
+                    float[] edge = new float[(steps + 1) * 2];
+                    for (int j = 0; j <= steps; j++)
+                    {
+                        double bearing = j * 2 * Math.PI / steps;
+                        double alt = Math.Asin(Math.Sin(p) * Math.Cos(a0) + Math.Cos(p) * Math.Sin(a0) * Math.Cos(bearing));
+                        double az = Math.Atan2(Math.Sin(a0) * Math.Sin(bearing), Math.Cos(p) * Math.Cos(a0) - Math.Sin(p) * Math.Sin(a0) * Math.Cos(bearing));
+                        edge[2 * j] = ox + (float)(o.CentreYaw + az / rad - cx) * k;
+                        edge[2 * j + 1] = oy - (float)(alt / rad - cy) * k;
+                    }
+                    u.Fill(edge, steps, Theme.Alpha(Theme.Cover, 0.94f));
+                    u.Lines(edge, steps + 1, 1.5f, Theme.Smoke);
+                    continue;
+                }
                 float wt = oy - (o.PitchTop - cy) * k, wb = Math.Min(y + h - 34, oy - (o.PitchBottom - cy) * k);     // not under the legend
                 if (wb > wt) u.Rect(ox + (o.YawLeft - cx) * k, wt, (o.YawRight - o.YawLeft) * k, wb - wt, Theme.Alpha(Theme.Cover, 0.9f));
             }
@@ -588,21 +647,49 @@ namespace AimTrainer.App
             if (n > 1) u.Lines(pts, n, th, c);
         }
 
+        // A 16 ms window smooths individual mouse reports. At an endpoint use the available half.
+        double SpeedAt(double at)
+        {
+            double from = Math.Max(t0, at - 0.008), to = Math.Min(t1, at + 0.008);
+            float x0, y0, x1, y1;
+            AimAt(from, out x0, out y0);
+            AimAt(to, out x1, out y1);
+            double dx = x1 - x0, dy = y1 - y0;
+            return to > from ? Math.Sqrt(dx * dx + dy * dy) / (to - from) : 0;
+        }
+
         void SpeedView(Ui u, FlickResult f, float x, float y, float w, float h)
         {
             u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
             float left = x + 16, right = x + w - 16, top = y + 26, bottom = y + h - 12;
-            u.Text(steps || rooms ? "Mouse" : "Speed", x + 16, y + 6, Theme.Tiny, Theme.Muted);
-            u.Text("up to " + Num.F(vMax, 0) + "\u00B0/s", left + 44, y + 6, Theme.Tiny, Theme.Faint);
+            float[] values = DistanceGraph ? distances : v;
+            float maximum = Math.Max(1f, DistanceGraph ? distanceMax : vMax);
+            // A one millisecond step can be smaller than the spacing of the drawn curve.
+            double value;
+            if (DistanceGraph)
+            {
+                float mx, my, tx = f.TargetYaw, ty = f.TargetPitch;
+                AimAt(t, out mx, out my);
+                TargetTrack target = Track(f.TargetId);
+                if (target != null) target.PositionAt(t, out tx, out ty);
+                value = Geo.Dist(mx, my, tx, ty);
+            }
+            else value = SpeedAt(t);
+            string unit = DistanceGraph ? "°" : "°/s";
+            u.Text(DistanceGraph ? "Aim error" : "Mouse speed", x + 16, y + 5, Theme.Tiny, Theme.Muted);
+            u.Text(Num.F(value, DistanceGraph ? 2 : 0) + unit + "   /   plot peak " + Num.Short(DistanceGraph ? distanceMax : vMax, DistanceGraph ? 2 : 0) + unit, left + 87, y + 5, Theme.Tiny, Theme.Text);
+            double origin = peeks ? Track(f.TargetId).VisibleT : t0;
+            double delta = (t - origin) * 1000;
+            u.Text((delta > 0 && peeks ? "+" : "") + Num.F(delta, 0) + (peeks ? " ms from reveal" : " ms"), right, y + 5, Theme.Tiny, Theme.Accent, true, 1);
             for (int i = 0; i < N; i++)
             {
                 pts[i * 2] = left + (right - left) * i / (N - 1);
-                pts[i * 2 + 1] = bottom - v[i] / vMax * (bottom - top);
+                pts[i * 2 + 1] = bottom - values[i] / maximum * (bottom - top);
             }
             double len = t1 - t0;
             float px = left + (right - left) * (float)((f.PrimaryEndT - t0) / len);
             u.D.AreaUnder(pts, N, bottom, Theme.Tint, Theme.Tint);
-            u.Lines(pts, N, 1.8f, Theme.Text);
+            u.Lines(pts, N, 1.8f, DistanceGraph ? Theme.Under : Theme.Text);
             u.Rect(left, bottom, right - left, 1, Theme.Line);
             u.Rect(px, top - 4, 1, bottom - top + 4, Ui.ClassColor(f.Class));
             u.Marker(f.Class, px, top - 6, 4, Ui.ClassColor(f.Class));
@@ -617,8 +704,19 @@ namespace AimTrainer.App
                     u.Text("in view", vx + 5, top - 4, Theme.Tiny, Theme.Muted);
                 }
             }
+            if (marks)
+            {
+                foreach (ClickEvent c in rec.Clicks)
+                {
+                    if (c.T < t0 || c.T > t1 || (!memory && c.TargetId != f.TargetId)) continue;
+                    float sx = left + (right - left) * (float)((c.T - t0) / len);
+                    uint ink = c.Late ? Theme.Warn : c.Hit ? Theme.Accent : Theme.Over;
+                    u.Rect(sx - 0.6f, top + 8, 1.2f, bottom - top - 8, Theme.Alpha(ink, 0.65f));
+                    u.Circle(sx, bottom, 3.8f, ink);
+                }
+            }
             float hx = left + (right - left) * (float)((t - t0) / len);
-            u.Rect(hx - 0.5f, y + 4, 2, h - 8, Theme.Accent);
+            u.Rect(hx - 0.5f, top - 5, 2, bottom - top + 11, Theme.Accent);
             Scrub(u, left, y, right - left, h, t0, t1);
         }
 

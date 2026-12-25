@@ -79,7 +79,7 @@ public class Strafer
                 brake = t + Math.Max(0.1, (ReactMs + Spread * Normal()) / 1000);
                 free = TapMs > 0 ? brake + Math.Max(0.02, (TapMs + TapSpread * Normal()) / 1000) : brake;
                 // From full speed: 4 m/s to lose, at 80 or 40 m/s each second
-                shot = brake + (TapMs > 0 ? 0.05 : 0.1) + (AfterMs + AfterSpread * Normal()) / 1000;
+                shot = brake + (TapMs > 0 ? 0.082 : 0.087) + (AfterMs + AfterSpread * Normal()) / 1000;
             }
             int keys = !seen || t < brake ? run1 : t < free ? back : 0;
             if (peek && g.State == TargetState.Waiting)
@@ -109,6 +109,8 @@ public static partial class CoreTests
     static void CollectSteps(List<KeyValuePair<string, Action>> l)
     {
         Add(l, "walking: speed, stopping, standing", StepSpeed);
+        Add(l, "walking: Shift, diagonal speed and old recordings", WalkModifier);
+        Add(l, "walking: footsteps use distance, stop at walls and stay quiet at a walk", FootstepDistance);
         Add(l, "walking: only shots while standing are exact", StepRules);
         Add(l, "walking: out, shoot, and back behind the wall", PeekOutRules);
         Add(l, "walking: the same at any frame rate", StepFrames);
@@ -126,24 +128,24 @@ public static partial class CoreTests
 
     static void StepSpeed()
     {
-        // Starting: 45 m/s each second up to 5.4 m/s, so 0.12 s and 0.324 m, then even
+        // Starting: 54 m/s each second up to 5.4 m/s, so 0.1 s and 0.27 m, then even
         IScenarioRun run = New("counter_strafe", 60, 1);
         run.OnKeys(0, MoveKeys.Right);
-        run.Advance(0.12); Near(WalkX(run), 0.324, 0.004, "start");
-        run.Advance(0.62); Near(WalkX(run), 0.324 + 0.5 * 5.4, 0.004, "even speed");
-        // Letting go: 1.4 m/s after 0.1 s, still after 0.135 s
+        run.Advance(0.10); Near(WalkX(run), 0.27, 0.004, "start");
+        run.Advance(0.62); Near(WalkX(run), 0.27 + 0.52 * 5.4, 0.004, "even speed");
+        // Letting go reaches the accuracy threshold after 87 ms.
         run.OnKeys(0.62, 0);
-        run.Advance(0.7185); True(!Stands(run), "not yet");
-        run.Advance(0.7215); True(Stands(run), "stands 100 ms after letting go");
-        run.Advance(1.5); Near(WalkX(run), 3.024 + 5.4 * 5.4 / 80, 0.004, "slides to a stop");
-        // The opposite key: 1.4 m/s after 0.05 s; held on, the player runs the other way
+        run.Advance(0.7065); True(!Stands(run), "not yet");
+        run.Advance(0.7075); True(Stands(run), "stands 87 ms after letting go");
+        run.Advance(1.5); Near(WalkX(run), 3.078 + 5.4 * 5.4 / 90, 0.004, "slides to a stop");
+        // The opposite key reaches it 7 ms sooner. Held on, the player runs the other way.
         run = New("counter_strafe", 60, 1);
         run.OnKeys(0, MoveKeys.Left); run.Advance(0.5);
         double x = WalkX(run); True(x < -2, "left is left");
         run.OnKeys(0.5, MoveKeys.Right);
-        run.Advance(0.5485); True(!Stands(run), "not yet");
-        run.Advance(0.5515); True(Stands(run), "stands 50 ms after the opposite key");
-        run.Advance(0.62); True(!Stands(run) && WalkX(run) > x - 0.25, "held on: moving again");
+        run.Advance(0.5795); True(!Stands(run), "not yet");
+        run.Advance(0.5805); True(Stands(run), "stands 80 ms after the opposite key");
+        run.Advance(0.66); True(!Stands(run) && WalkX(run) > x - 0.25, "held on: moving again");
         // Both keys, and keys that do nothing here
         run = New("counter_strafe", 60, 1);
         run.OnKeys(0, MoveKeys.Left | MoveKeys.Right | MoveKeys.Forward); run.Advance(0.5);
@@ -154,6 +156,68 @@ public static partial class CoreTests
         for (double t = 0.5; t < 4; t += 0.00037) { run.Advance(t); double now = WalkX(run); True(now >= last && now - last < 5.5 * 0.00137, "smooth"); last = now; }
         Near(WalkX(run), 7, 1e-6, "end of the lane");
         True(!Stands(run), "running against the end is not standing");
+    }
+
+    static void FootstepDistance()
+    {
+        LiveWalk w;
+        IScenarioRun run = New("counter_strafe", 60, 2);
+        run.OnKeys(0, MoveKeys.Right | MoveKeys.Walk); run.Advance(0.65); run.GetWalk(out w);
+        True(w.Footfalls == 0 && w.X > 1.8, "silent walk");
+        run.OnKeys(0.65, MoveKeys.Right); run.Advance(0.9); run.GetWalk(out w);
+        True(w.Footfalls == 1, "first step on switching to a run");
+        run.Advance(2); run.GetWalk(out w);
+        True(w.Footfalls == 3 && w.X == 7, "footfalls are based on distance");
+        run.Advance(3); run.GetWalk(out w);
+        True(w.Footfalls == 3, "no footsteps through a wall");
+        IScenarioRun rooms = New("rooms", 60, 1);
+        rooms.OnKeys(0, MoveKeys.Right); rooms.Advance(1.5); rooms.GetWalk(out w);
+        int n = w.Footfalls;
+        rooms.Advance(2.4); rooms.GetWalk(out w);
+        True(n > 0 && w.Footfalls == n, "walls silence steps in rooms");
+    }
+
+    static void WalkModifier()
+    {
+        LiveWalk w;
+        foreach (string id in new string[] { "counter_strafe", "peek_out", "rooms" })
+        {
+            IScenarioRun run = New(id, 60, 3);
+            int keys = MoveKeys.Right | MoveKeys.Forward;
+            run.OnKeys(0, keys | MoveKeys.Walk);
+            run.Advance(0.25); run.GetWalk(out w);
+            True(w.Walking && !w.Exact, "walk modifier still needs a stop");
+            Near(w.Speed, 3.24, 1e-6, "walk speed with " + id);
+            run.OnKeys(0.25, keys);
+            run.Advance(0.35); run.GetWalk(out w);
+            True(!w.Walking, "released");
+            Near(w.Speed, 5.4, 1e-6, "run speed with " + id);
+            run.OnKeys(0.35, MoveKeys.Walk);
+            run.Advance(0.5); run.GetWalk(out w);
+            True(w.Exact && w.Speed == 0, "holding walk alone is stationary");
+            RunRecord r = run.Finish();
+            True(r.Rules == 2 && (r.Keys[0].Keys & MoveKeys.Walk) != 0, "walk recorded");
+            if (id == "rooms")
+            {
+                RoomsRun again = RoomsRun.Again(r, true);
+                Near(again.TraceX[500], w.X, 0.0001, "room recording X");
+                Near(again.TraceZ[500], w.Z, 0.0001, "room recording Z");
+            }
+            else
+            {
+                WalkPath path = new WalkPath(r, 7);
+                Near(path.X(0.5), w.X, 0.0001, "lane recording");
+                True(!path.Exact(0.436) && path.Exact(0.437), "accuracy threshold reproduced");
+            }
+        }
+        RunRecord old = new RunRecord { Duration = 0.9, Rules = 1, ScenarioId = "rooms", SizeScale = 1, SpeedScale = 1 };
+        old.Keys.Add(new KeyPress { T = 0, Keys = MoveKeys.Right });
+        old.Keys.Add(new KeyPress { T = 0.5, Keys = 0 });
+        WalkPath saved = new WalkPath(old, 7);
+        Near(saved.X(0.12), 0.3267, 0.00001, "old acceleration");
+        True(!saved.Exact(0.599) && saved.Exact(0.6), "old release");
+        RoomsRun legacy = RoomsRun.Again(old, true);
+        Near(legacy.TraceX[120], saved.X(0.12), 0.00001, "old rooms use the original curve");
     }
 
     static double NextRound(IScenarioRun run, double t, LiveTarget[] live)
@@ -214,7 +278,7 @@ public static partial class CoreTests
             run.OnKeys(t, out1);
             for (; ; t += 0.001) { run.Advance(t); run.GetTargets(live); run.GetOccluders(wall); if (SimPlayer.Shows(live[0], wall)) break; }
             double seen = t;
-            run.Advance(t += 0.12); run.OnKeys(t, in1); run.Advance(t += 0.055); run.OnKeys(t, 0); run.Advance(t += 0.01);
+            run.Advance(t += 0.12); run.OnKeys(t, in1); run.Advance(t += 0.082); run.OnKeys(t, 0); run.Advance(t += 0.01);
             run.GetTargets(live);
             if (seed % 2 == 0)
             {
@@ -285,9 +349,9 @@ public static partial class CoreTests
             int keys = 0;
             foreach (KeyPress k in r.Keys) { if (k.T >= i * 0.001 - 1e-9) break; keys = k.Keys; }
             int way = (keys & 2) / 2 - (keys & 1);
-            if (way == 0) now = Math.Sign(now) * Math.Max(0, Math.Abs(now) - 0.040);
-            else if (now * way < 0) now = Math.Sign(now) * Math.Max(0, Math.Abs(now) - 0.080);
-            else now = way * Math.Min(5.4, Math.Abs(now) + 0.045);
+            if (way == 0) now = Math.Sign(now) * Math.Max(0, Math.Abs(now) - 0.045);
+            else if (now * way < 0) now = Math.Sign(now) * Math.Max(0, Math.Abs(now) - 0.0495);
+            else now = way * Math.Min(5.4, Math.Abs(now) + 0.054);
             v[i] = now;
         }
         return v;
@@ -313,16 +377,16 @@ public static partial class CoreTests
                 shots++;
                 int at = (int)Math.Floor(q.ShotT * 1000 + 1e-6);
                 Near(q.Speed, Math.Abs(v[at]), 1e-3, "speed at the shot");
-                True(q.Moving == Math.Abs(v[at]) > 1.4, "moving");
+                True(q.Moving == Math.Abs(v[at]) > 1.4850001, "moving");
                 if (q.Moving && !q.Again)
                 {
                     early++;
-                    int k = at; while (k < v.Length - 1 && Math.Abs(v[k]) > 1.4) k++;
+                    int k = at; while (k < v.Length - 1 && Math.Abs(v[k]) > 1.4850001) k++;
                     if (k < v.Length - 1 && k - at < 400) Near(-q.SlackMs, k - at, 1.01, "too early by");
                 }
                 if (!q.Moving)
                 {
-                    int k = at; while (k > 0 && Math.Abs(v[k - 1]) <= 1.4) k--;
+                    int k = at; while (k > 0 && Math.Abs(v[k - 1]) <= 1.4850001) k--;
                     double from = Math.Max(k * 0.001, q.GoT);
                     worst = Math.Max(worst, Math.Abs(q.SlackMs - 1000 * (q.ShotT - from)));
                 }

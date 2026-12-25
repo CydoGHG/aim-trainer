@@ -172,6 +172,15 @@ namespace AimTrainer.Online
 
         public bool Configured { get { return baseUrl != null; } }
 
+        /// <summary>A public link can be copied without opting in or including any player information.</summary>
+        public string WebUrl(string boardId)
+        {
+            if (!Configured || string.IsNullOrEmpty(boardId)) return null;
+            DateTime day;
+            if (Daily.TryDay(boardId, out day)) return baseUrl + "/?day=" + boardId.Substring(4);
+            return IsBoard(boardId) ? baseUrl + "/?drill=" + Uri.EscapeDataString(boardId) : null;
+        }
+
         /// <summary>
         /// The player's choice; the app remembers it. While false nothing is sent or loaded, with one exception: a deletion
         /// the player asked for is still carried out.

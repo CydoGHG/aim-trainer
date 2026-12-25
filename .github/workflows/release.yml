@@ -9,7 +9,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 45
     permissions:
       contents: write
     steps:
@@ -34,7 +34,12 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "$GITHUB_REF_NAME" dist/AimTrainerSetup.exe dist/AimTrainerSetup.exe.sha256
-          --title "Aim Trainer ${GITHUB_REF_NAME#v}"
-          --notes "Download AimTrainerSetup.exe and start it. It needs Windows 10 or 11 (64 bit). It is not signed, so Windows may show a warning the first time."
+        run: |
+          notes="docs/releases/$GITHUB_REF_NAME.md"
+          if [[ -f "$notes" ]]; then
+            args=(--notes-file "$notes")
+          else
+            args=(--notes "Download AimTrainerSetup.exe for 64-bit Windows 10 or 11. The installer is unsigned, so Windows may show a warning.")
+          fi
+          gh release create "$GITHUB_REF_NAME" dist/AimTrainerSetup.exe dist/AimTrainerSetup.exe.sha256 \
+            --verify-tag --title "Aim Trainer ${GITHUB_REF_NAME#v}" "${args[@]}"

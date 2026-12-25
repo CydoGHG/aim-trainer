@@ -12,6 +12,7 @@ public static partial class CoreTests
         Add(l, "situations: clutch, one shot ends the fight", ClutchEnds);
         Add(l, "situations: friends look different and are left alone", Friends);
         Add(l, "situations: out of the smoke", SmokeMix);
+        Add(l, "situations: the smoke has a round edge at every height", SmokeEdge);
         Add(l, "situations: beside and behind", Behind);
         Add(l, "situations: survival, faster until the third miss", Survival);
         Add(l, "situations: fair for slow, average and good players", SituationsFair);
@@ -243,6 +244,24 @@ public static partial class CoreTests
         Near(Scenarios.Get("friend_foe").MaxScore, 1500, 0, "limit");
     }
 
+    static void SmokeEdge()
+    {
+        Occluder cloud = SmokeCover.Create(11.25);
+        List<Occluder> walls = new List<Occluder> { cloud };
+        True(Hit.Covered(walls, 360, 0) && !Hit.Covered(walls, 10.8, 3.8), "clear outside the top corner");
+        True(Hit.Covered(walls, 10.8, -6.3) && !Hit.Covered(walls, 10.8, -16), "widest at the centre");
+        foreach (TargetShape shape in Enum.GetValues(typeof(TargetShape)))
+            foreach (double radius in new double[] { 0.32, 0.8, 1.75 })
+                foreach (double pitch in new double[] { -1.3, 0, 1.3 })
+                    foreach (int side in new int[] { -1, 1 })
+                    {
+                        double edge = SmokeCover.Opening(cloud, side, pitch, radius, shape);
+                        True(SmokeCover.Hides(cloud, edge - side * 0.02, pitch, radius, shape, true), "hidden before exposure");
+                        True(!SmokeCover.Hides(cloud, edge + side * 0.02, pitch, radius, shape, true), "visible after exposure");
+                        True(!Hit.Covered(walls, edge + side * (Hit.BodyReach(pitch, radius) * 2 + 0.3), pitch), "head is exposed on a short swing");
+                    }
+    }
+
     static void SmokeMix()
     {
         double least = 9, most = 0;
@@ -256,7 +275,9 @@ public static partial class CoreTests
                 float x, y;
                 t.PositionAt(t.VisibleT + 0.3, out x, out y);
                 if (x < 0) left++;
-                True(!InView(r, t, t.VisibleT - 0.002) && InView(r, t, t.VisibleT + 0.03) && InView(r, t, t.EndT - 0.03) && !InView(r, t, t.EndT), "out for a moment and back");
+                True(!InView(r, t, t.VisibleT - 0.002), "smoke revealed too soon, seed {0}, peek {1}", seed, t.Id);
+                True(InView(r, t, t.VisibleT + 0.03) && InView(r, t, t.EndT - 0.03), "exposed during the peek");
+                True(!InView(r, t, t.EndT), "still exposed after retreat, seed {0}, peek {1}", seed, t.Id);
                 least = Math.Min(least, t.EndT - t.VisibleT); most = Math.Max(most, t.EndT - t.VisibleT);
             }
             True(left == 8, "{0} on the left", left);
@@ -444,6 +465,7 @@ public static partial class CoreTests
                 s.SaveRun(q);
                 RunRecord back = s.LoadRun(q.Id);
                 Same(q, back, id);
+                if (id == "smoke") True(back.Occluders[0].Spherical, "smoke retains the same cover on replay");
                 RunAnalysis a = Analyzer.Analyze(q), b = Analyzer.Analyze(back);
                 True(a.Score == b.Score && a.Rounds.Won == b.Rounds.Won && a.Rounds.FightsWon == b.Rounds.FightsWon && a.Findings.Count == b.Findings.Count, "same analysis");
                 True(!Scenarios.IsRanked(Nobody(id, 2, Calm())), "holding fire is not ranked");

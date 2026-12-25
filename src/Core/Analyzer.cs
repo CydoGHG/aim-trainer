@@ -356,7 +356,7 @@ namespace AimTrainer.Core
         }
 
         /// <summary>The same 4 ms judging as in the live run.</summary>
-        static void Judge(RunRecord run, TargetTrack t, bool needScope, ref int hot, ref int steps)
+        internal static void Judge(RunRecord run, TargetTrack t, bool needScope, ref int hot, ref int steps, TrackingWindows windows = null)
         {
             List<AimSample> s = run.Samples;
             int j = -1, k = -1;
@@ -366,9 +366,15 @@ namespace AimTrainer.Core
                 while (j + 1 < s.Count && s[j + 1].T <= p.T) j++;
                 while (k + 1 < run.Scope.Count && run.Scope[k + 1].T <= p.T) k++;
                 steps++;
-                if (s.Count == 0 || (needScope && (k < 0 || !run.Scope[k].On))) continue;
+                if (s.Count == 0 || (needScope && (k < 0 || !run.Scope[k].On)))
+                {
+                    if (windows != null) windows.Add(p.T, false, -1);
+                    continue;
+                }
                 AimSample aim = s[Math.Max(0, j)];
-                if (Hit.Contains(t.Shape, p.Yaw, p.Pitch, t.RadiusDeg, aim.Yaw, aim.Pitch)) hot++;
+                bool on = Hit.Contains(t.Shape, p.Yaw, p.Pitch, t.RadiusDeg, aim.Yaw, aim.Pitch);
+                if (on) hot++;
+                if (windows != null) windows.Add(p.T, on, Geo.Dist(p.Yaw, p.Pitch, aim.Yaw, aim.Pitch));
             }
         }
 

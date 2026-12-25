@@ -457,6 +457,7 @@ namespace AimTrainer.App
             {
                 int tab = u.Segments(new string[] { "Online", "Friends" }, online ? 0 : 1, x + w - 210, 88, 200, Theme.Low);
                 if ((tab == 0) != online) { online = tab == 0; scroll = 0; }
+                if (online && u.Link("Copy public link", right, 39, Theme.Body, Theme.Accent, 1)) a.CopyBoardLink(pick.Id);
             }
             if (online && !a.OnlineOn) Ask(a, u, x);
             else if (online) OnlineTab(a, u, x, w);
@@ -469,7 +470,7 @@ namespace AimTrainer.App
         {
             float y = 168;
             u.Text("Compare your scores with everybody?", x, y, Theme.Title, Theme.Text, true);
-            y += 44 + u.Para("Your ranked runs from now on go to the online leaderboard. Anyone with this trainer can see it and race against your best runs.", x, y + 44, 640, Theme.Body, Theme.Muted) + 24;
+            y += 44 + u.Para("Your next ranked runs will go to the online leaderboard. Anyone can see your display name and best scores on the web. Players can race against your best runs in the trainer.", x, y + 44, 640, Theme.Body, Theme.Muted) + 24;
             string[] what = { "Your name", "A player number and key", "Each ranked run" };
             string[] how = { a.P.Name + ". You can change it in Settings.", "Made up at random, so your scores belong together.", "Drill, score, accuracy, time, and the score at each second." };
             u.Text("This is sent", x, y, Theme.Small, Theme.Faint);

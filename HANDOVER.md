@@ -14,9 +14,15 @@ The outgoing model can pass an assignment and list any work still in progress. F
 ## Current feature work
 
 - Flash dodge uses eight original projectile designs. The renderer is in `src/Platform/FlashModels.cs` and `FlashEffects.cs`. Flight paths and exposure are in `src/Core/Scenarios.cs` and `Flash.cs`.
-- The live drill triggers directional approach and impact sounds in `src/App/PlayScreen.cs`. The WASAPI mixer in `src/Platform/Sound.cs` loads embedded 48 kHz mono PCM16 from `assets/flash.pcm` and `assets/flash/` at device startup. Keep audio work off the gameplay thread.
+- The live drill triggers directional approach, impact and running sounds in `src/App/PlayScreen.cs`. The WASAPI mixer in `src/Platform/Sound.cs` loads embedded 48 kHz mono PCM16 from `assets/flash.pcm`, `assets/flash/` and `assets/sound/` at device startup. Keep audio work off the gameplay thread.
 - Flash results compare quick, curved and high throws. The safe angle is 80 degrees. Less than 150 ms blind counts as a dodge. Covered and absent flashes do not enter the dodge rate. See `src/App/Rounds.cs` and `FlowScreens.cs`.
 - Replay controls, flash timelines, round comparisons, flick landing maps, peek heights and tracking axes live in `src/App/ReplayScreen.cs` and `ReplayCharts.cs`. Recorded flashes store their path type, not their cosmetic model. Keep existing recordings readable.
+- `src/App/DrillLibrary.cs` and `DrillArt.cs` cover 50 ranked drills and three warm-ups. Add an icon when adding a drill. The newest ranked drills are Smoke one tap and Flash rush.
+- Smoke cover uses the same sphere for visibility and hit tests in `src/Core/SmokeCover.cs` and for drawing in `src/Platform/Smoke.cs`. Old recordings retain their original cover and braking rules. Walking is integrated in 1 ms steps in `src/Core/Walk.cs`. Rooms count actual distance after wall collisions for footsteps.
+- The extra settings pages live in `src/App/AdvancedSettings.cs`. `src/Core/Storage.cs` preserves previous profiles, including four-key bindings. Keep the physical modifier separate from the effective walk state recorded in `src/App/Session.cs`.
+- `src/Core/RunBreakdown.cs` prepares the data for `src/App/ResultTabs.cs`, `ShotMap.cs` and `ResultTrends.cs`. Test with `tests/CoreTestsBreakdown.cs` and the app self-test. A selected shot should open its own attempt at its recorded time.
+- The [public leaderboard](https://aim-trainer-board.blockirei20.workers.dev/) and desktop API use the same Worker. The build copies `assets/online.json` beside the executable unless a custom file is already there. Posting scores requires the player to opt in.
+- After changing ranked drills, run `python toolbox/server_test.py --write-drills` and test locally. Cloudflare deploys from the separate [aim-trainer-board repository](https://github.com/CydoGHG/aim-trainer-board). Keep its D1 binding when publishing an approved update. See [server/README.md](server/README.md).
 
 ## Local checks
 
@@ -25,6 +31,8 @@ Use Windows PowerShell from the repository root. The project uses C# 5 and the .
 ```powershell
 python toolbox/build.py
 python toolbox/test.py --filter flash
+python toolbox/server_test.py
+python toolbox/server_test.py --app dist/AimTrainer.exe
 python toolbox/build.py --platform-tests
 python -m unittest discover -s toolbox/tests
 Start-Process -FilePath .\dist\AimTrainer.exe -ArgumentList '--selftest' -WindowStyle Hidden -Wait -PassThru
@@ -32,3 +40,5 @@ git diff --check
 ```
 
 The self-test uses simulated input and temporary data. For visual checks the executable accepts `--shots <folder>` and renders sample screens at 720p and 1440p. Confirm the current state yourself since another model may be editing while you work.
+
+For an approved release, update `VERSION`, add matching notes under `docs/releases/` and run the complete `python toolbox/test.py` suite. A matching version tag triggers the public Windows installer build and publishes its SHA-256 checksum. The Worker deploys separately.

@@ -23,16 +23,25 @@ namespace AimTrainer.Core
         public bool HoldFire;
         /// <summary>Use a dark flash for sensitive eyes.</summary>
         public bool DarkFlash;
+        public bool StillSmoke;
+        public bool SpeedMeter = true, MovementCrosshair, WalkByDefault, HideMovementHints;
+        public int ReplaySpeed;
+        public bool LoopReplay, ErrorGraph, HideShotMarks;
+        public int LibraryLayout;
+        public List<string> Bookmarks = new List<string>();
         /// <summary>
-        /// Keys to walk left, right, forward and back, in the order of MoveKeys: scan codes, so they are the same places on
-        /// every keyboard (A, D, W and S on an English one). 0x100 is added for the extra keys such as the arrows.
+        /// Left, right, forward, back and walk in the order of MoveKeys. Physical scan codes
+        /// (A, D, W, S, left Shift). 0x100 is added for the extra keys such as the arrows.
         /// </summary>
-        public int[] MoveKeys = { 0x1E, 0x20, 0x11, 0x1F };
+        public int[] MoveKeys = { 0x1E, 0x20, 0x11, 0x1F, 0x2A };
         /// <summary>Racing: no number that tells how far ahead or behind the player is.</summary>
         public bool HideRace;
         /// <summary>0 = no limit.</summary>
         public int FrameCap;
         public double Volume = 0.5;
+        public double HitVolume = 1, MissVolume = 0.75, FlashVolume = 1, RingVolume = 0.7, EffectsVolume = 0.75;
+        public double StepVolume = 0.45;
+        public bool ClassicSounds, MonoCues, DisableHeadCue;
         public string CrosshairColor = "#47CBA8";
         public int CrosshairSize = 6;
         /// <summary>Ids of the profiles that turned online scores on, and of those that were asked.</summary>
@@ -665,9 +674,29 @@ namespace AimTrainer.Core
             if (string.IsNullOrEmpty(s.DataDirOverride)) s.DataDirOverride = null;
             s.FrameCap = s.FrameCap <= 0 ? 0 : Math.Max(30, Math.Min(2000, s.FrameCap));
             s.Volume = Within(s.Volume, 0, 1, d.Volume);
+            s.HitVolume = Within(s.HitVolume, 0, 1, d.HitVolume);
+            s.MissVolume = Within(s.MissVolume, 0, 1, d.MissVolume);
+            s.FlashVolume = Within(s.FlashVolume, 0, 1, d.FlashVolume);
+            s.RingVolume = Within(s.RingVolume, 0, 1, d.RingVolume);
+            s.EffectsVolume = Within(s.EffectsVolume, 0, 1, d.EffectsVolume);
+            s.StepVolume = Within(s.StepVolume, 0, 1, d.StepVolume);
             s.CrosshairColor = Color(s.CrosshairColor, d.CrosshairColor);
-            bool good = s.MoveKeys != null && s.MoveKeys.Length == 4;
-            for (int i = 0; good && i < 4; i++) good = s.MoveKeys[i] > 1 && s.MoveKeys[i] < 0x200 && Array.IndexOf(s.MoveKeys, s.MoveKeys[i]) == i;
+            if (s.LibraryLayout < 0 || s.LibraryLayout > 2) s.LibraryLayout = 0;
+            if (s.ReplaySpeed < 0 || s.ReplaySpeed > 3) s.ReplaySpeed = 0;
+            if (s.Bookmarks == null) s.Bookmarks = d.Bookmarks;
+            else
+            {
+                HashSet<string> ids = new HashSet<string>();
+                s.Bookmarks.RemoveAll(delegate(string id) { return !ValidId(id) || !ids.Add(id); });
+            }
+            if (s.MoveKeys != null && s.MoveKeys.Length == 4)
+            {
+                // Add a free modifier without changing any of the player's four existing keys.
+                foreach (int key in new int[] { 0x2A, 0x36, 0x39, 0x1D, 0x11D })
+                    if (Array.IndexOf(s.MoveKeys, key) < 0) { Array.Resize(ref s.MoveKeys, 5); s.MoveKeys[4] = key; break; }
+            }
+            bool good = s.MoveKeys != null && s.MoveKeys.Length == 5;
+            for (int i = 0; good && i < 5; i++) good = s.MoveKeys[i] > 1 && s.MoveKeys[i] < 0x200 && Array.IndexOf(s.MoveKeys, s.MoveKeys[i]) == i;
             if (!good) s.MoveKeys = d.MoveKeys;
             s.CrosshairSize = Math.Max(1, Math.Min(100, s.CrosshairSize));
         }
@@ -819,6 +848,8 @@ namespace AimTrainer.Core
                     o.YawLeft = Angle(d.ReadSingle()); o.YawRight = Angle(d.ReadSingle());
                     o.PitchBottom = Angle(d.ReadSingle()); o.PitchTop = Angle(d.ReadSingle());
                     Check(o.YawRight > o.YawLeft && o.YawRight - o.YawLeft <= 360 && o.PitchTop > o.PitchBottom);
+                    // Version 7 already stores per-drill rules. Old Smoke recordings keep the rectangular wall.
+                    o.Spherical = (r.ScenarioId == "smoke" || r.ScenarioId == "smoke_tap") && r.Rules >= SmokeCover.Rules;
                     r.Occluders.Add(o);
                 }
                 double last = 0;

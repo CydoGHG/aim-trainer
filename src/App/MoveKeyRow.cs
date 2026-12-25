@@ -21,7 +21,7 @@ namespace AimTrainer.App
             int count = all ? 4 : 2;
             float keyW = all ? SlimW : KeyW;
             if (all != four) { four = all; shown = null; waiting = -1; }
-            u.TextMid("Walk with", x, cy, Theme.Body, Theme.Text);
+            u.TextMid("Move with", x, cy, Theme.Body, Theme.Text);
             if (waiting >= 0)
             {
                 int scan = u.In.Scan;

@@ -51,6 +51,7 @@ namespace AimTrainer.App
             float x = u.X0, right = x + Ui.ContentW;
             const float w = 500;
             if (u.Header("Daily challenge", a.UtcNow.ToString("d MMMM yyyy", Num.Inv))) { a.Home(); return; }
+            if (a.OnlineThere && u.Link("Copy public link", right - 160, 40, Theme.Small, Theme.Accent, 1)) a.CopyBoardLink(board);
             u.Text(info.Name, x, 104, Theme.Hero, Theme.Text, true);
             float y = 160 + u.Para(info.Blurb, x, 160, w, Theme.Lead, Theme.Muted) + 10;
             y += u.Para("Today everybody gets the same targets. Play as often as you like, your best try counts.", x, y, w, Theme.Body, Theme.Faint) + 24;

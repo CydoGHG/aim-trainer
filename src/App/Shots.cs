@@ -198,8 +198,14 @@ namespace AimTrainer.App
             a.Data.SaveProfile(p);
             Show("10_home", new HomeScreen());
             Show("11_library", new LibraryScreen());
-            Shot("12_library_hover", null, a.U.X0 + 200, 205);
-            Show("13_library_group", new LibraryScreen("Tactical"));
+            Shot("12_library_hover", null, a.U.X0 + 366, 205);
+            a.Settings.LibraryLayout = 1;
+            Show("11_library_five", new LibraryScreen());
+            a.Settings.LibraryLayout = 2;
+            Show("11_library_details", new LibraryScreen());
+            a.Settings.LibraryLayout = 0;
+            Show("13_library_group", new LibraryScreen("Situations"));
+            Show("13_library_movement", new LibraryScreen("Spray and movement"));
             Show("14_progress_rounds", new ProgressScreen("range_medium"));
             Show("14_progress_one_flick", new ProgressScreen("micro"));
             Show("14_progress_one_tracking", new ProgressScreen("track_react"));
@@ -378,6 +384,9 @@ namespace AimTrainer.App
             p.Style.Name = "Yellow cubes";
             Show("81_targets_custom", new TargetScreen(a.Home));
             Show("82_settings", new SettingsScreen());
+            Show("82_settings_audio", new SettingsScreen { Tab = 1 });
+            Show("82_settings_motion", new SettingsScreen { Tab = 2 });
+            Show("82_settings_replay", new SettingsScreen { Tab = 3 });
             a.Tell("Copied. Paste it into a chat with your friend.");
             Shot("83_settings_notice");
 
@@ -493,6 +502,19 @@ namespace AimTrainer.App
             ResultScreen s = new ResultScreen(Flows.Spec(r.ScenarioId, r.Duration, "train", null), r);
             int runs = a.P.History.Count;
             Show(name, s);
+            if (name == "45_result_smoke" || name == "45_result_smoke_tap")
+            {
+                s.Tab = 1; Shot(name + "_timing");
+                s.Tab = 2; Shot(name + "_map");
+                s.Tab = 3; Shot(name + "_splits");
+                s.Tab = 4; Shot(name + "_history");
+            }
+            if (name == "45_result_counter_strafe") { s.Tab = 3; Shot("45_result_stops"); }
+            if (name == "45_result_flash_late" || name == "45_result_flash_rush") { s.Tab = 3; Shot(name + "_flashes"); }
+            if (name == "41_result_tracking") { s.Tab = 1; Shot("41_accuracy"); s.Tab = 2; Shot("41_error"); s.Tab = 3; Shot("41_splits"); }
+            if (name == "40_result_flicks") { s.Tab = 1; Shot("40_timing"); s.Tab = 2; Shot("40_map"); }
+            if (name == "45_result_rooms") { s.Tab = 1; Shot("45_rooms_timing"); }
+            if (name == "45_result_spray_heavy") { s.Tab = 1; Shot("45_spray_map"); }
             // Keep the made-up history as it was.
             while (a.P.History.Count > runs) a.P.History.RemoveAt(a.P.History.Count - 1);
         }
@@ -611,17 +633,20 @@ namespace AimTrainer.App
         {
             SimPlayer slow = new SimPlayer(61);
             slow.Reaction = 0.42; slow.MixUp = 0.7; slow.Blind = CornerPlace.Box;
-            foreach (string id in new string[] { "clutch", "friend_foe", "smoke", "turn_around", "survival", "memory", "spray_heavy", "spray_light", "counter_strafe", "peek_out", "rooms" })
+            foreach (string id in new string[] { "clutch", "friend_foe", "smoke", "turn_around", "survival", "memory", "spray_heavy", "spray_light", "counter_strafe", "peek_out", "rooms", "smoke_tap", "flash_rush" })
             {
                 for (int i = 4; i > 0; i--)
                 {
                     RunRecord past = Record(id, 60, "train", now.AddDays(-i), new SimPlayer(70 + i), 70 + i, null);
                     a.P.History.Add(Analyzer.Summarize(past, Analyzer.Analyze(past)));
                 }
-                RunRecord r = Record(id, 60, "train", now, slow, 61, null);
+                SimPlayer player = id == "smoke" || id == "smoke_tap"
+                    ? new SimPlayer(61) { Reaction = 0.26, LandingNoise = 0.8, Chest = 0.2 } : slow;
+                RunRecord r = Record(id, 60, "train", now, player, 61, null);
                 Result("45_result_" + id, r);
                 ReplayScreen p = new ReplayScreen(r, Analyzer.Analyze(r), a.Home);
                 Show("55_replay_" + id, p);
+                if (id == "smoke") { p.DistanceGraph = true; p.Seek(0.7); Shot("55_replay_smoke_error"); }
                 if (id == "spray_heavy") { p.View = 0; p.Select(2); p.Seek(0.7); Shot("55_replay_spray_one"); }
                 if (id == "rooms")
                 {

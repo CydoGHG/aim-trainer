@@ -521,10 +521,8 @@ namespace AimTrainer.Core
                 // A wide gap between two walls: both edges are equally far from the middle, where the crosshair waits.
                 if (main.Smoke)
                 {
-                    double half = rng.Range(7, 8);
-                    Occluder c = new Occluder();
-                    c.YawLeft = (float)-half; c.YawRight = (float)half; c.PitchBottom = -25; c.PitchTop = 7;
-                    rec.Occluders.Add(c);
+                    rec.Rules = SmokeCover.Rules;
+                    rec.Occluders.Add(SmokeCover.Create(rng.Range(11.25, 12.25)));
                     return;
                 }
                 for (int side = -1; side <= 1; side += 2)
@@ -580,6 +578,8 @@ namespace AimTrainer.Core
             double other = cur.Smoke ? edge + side * 90 : side > 0 ? rec.Occluders[1].YawLeft : rec.Occluders[0].YawRight;
             pitch = rng.Range(-cur.Pitch, cur.Pitch);
             double reach = Hit.BodyReach(pitch, radius), gap = reach + PeekMargin, far = rng.Range(4.5, 7);
+            // The first visible point on a round cloud may be a head, shoulder or foot.
+            if (cur.Smoke) edge = SmokeCover.Opening(rec.Occluders[from], side, pitch, radius, shape) + side * reach;
             total = cur.Life;
             way = 2 * gap;
             double speed = 17;
@@ -693,6 +693,7 @@ namespace AimTrainer.Core
 
         public int BulletsFired { get { return firedAll; } }
         public int BulletsHit { get { return hitAll; } }
+        public bool LastHitHead { get { return rec.Clicks.Count > 0 && rec.Clicks[rec.Clicks.Count - 1].Head; } }
         public int GetMarks(BulletMark[] buffer)
         {
             if (buffer == null || marks.Length == 0) return 0;
@@ -804,8 +805,9 @@ namespace AimTrainer.Core
                 s.T.Body = true;
                 s.T.Kind = TargetState.Normal;
                 s.T.VisibleT = s.T.GoT = Quant(go + shows / s.Speed);
-                life = total - 2 * shows;       // out of sight again
-                if (cur.Flash && Nobody(mix[tally.Rounds]))
+                // Save the last smoke sample just inside the tangent so rounding its time and yaw cannot leave a sliver exposed.
+                life = total - 2 * shows + (cur.Smoke ? 0.0005 : 0);
+                if (cur.Flash && !cur.FlashRush && Nobody(mix[tally.Rounds]))
                 {
                     // It stays behind the wall, and any shot was at nobody.
                     s.T.VisibleT = s.T.GoT = Quant(go + rng.Range(1.2, 1.8));
@@ -848,20 +850,20 @@ namespace AimTrainer.Core
         double ThrowFlash(TargetTrack t, double now)
         {
             int k = mix[tally.Rounds];
-            if (NoFlash(k)) return Quant(now + rng.Range(1.6, 3.6));
+            if (!cur.FlashRush && NoFlash(k)) return Quant(now + rng.Range(1.6, 3.6));
             FlashTrack f = flashPool[tally.Rounds];
             f.TargetId = t.Id;
-            bool behind = k == 4 || k == 9;
+            bool behind = !cur.FlashRush && (k == 4 || k == 9);
             f.Kind = behind ? FlashKind.High : (FlashKind)(k % 3);
             double wind = Flash.WindUp(f.Kind, k == 2 || k == 8 || k == 9, SpeedNow), start = now + rng.Range(cur.SignalMin, cur.SignalMax);
             if (lastPop >= 0) start = Math.Max(start, lastPop + Flash.Apart - wind + 0.001);
             f.SpawnT = Quant(start); f.PopT = Quant(start + wind);
             Flash.Fly(f, rng, rec.Occluders, rng.Next() < 0.5 ? -1 : 1, behind);
             flash = f;
-            flashModel = FlashModels[k];
+            flashModel = cur.FlashRush ? (FlashModel)(k % 8) : FlashModels[k];
             popAt = f.PopT;
             rec.Flashes.Add(f);
-            return Quant(popAt + rng.Range(0.35, 0.95));
+            return Quant(popAt + (cur.FlashRush ? rng.Range(0.15, 0.4) : rng.Range(0.35, 0.95)));
         }
 
         void Pop()

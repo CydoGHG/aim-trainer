@@ -96,18 +96,21 @@ namespace AimTrainer.Core
     }
 
     /// <summary>
-    /// A wall in front of all targets: every direction with yaw and pitch inside these limits, in degrees. The same shape
-    /// that Draw3D.Occluder draws.
+    /// Cover in front of all targets. Walls use angular bounds. Smoke uses a circular silhouette on the view sphere.
     /// </summary>
     public struct Occluder
     {
         public float YawLeft, YawRight, PitchBottom, PitchTop;
+        public bool Spherical;
+        public double CentreYaw { get { return (YawLeft + (double)YawRight) * 0.5; } }
+        public double CentrePitch { get { return (PitchBottom + (double)PitchTop) * 0.5; } }
+        public double Radius { get { return (PitchTop - (double)PitchBottom) * 0.5; } }
     }
 
     /// <summary>Movement keys, as bits. Which key on the keyboard is which is up to the player, see AppSettings.MoveKeys.</summary>
     public static class MoveKeys
     {
-        public const int Left = 1, Right = 2, Forward = 4, Back = 8, All = 15;
+        public const int Left = 1, Right = 2, Forward = 4, Back = 8, Walk = 16, All = 31;
     }
 
     /// <summary>From this moment on exactly these movement keys were held.</summary>
@@ -806,6 +809,11 @@ namespace AimTrainer.Core
     /// <summary>Walking drills: where the player stands, for the camera, and what to do next.</summary>
     public struct LiveWalk
     {
+        /// <summary>Actual movement speed in metres per second and the current walk modifier.</summary>
+        public double Speed;
+        public bool Walking;
+        /// <summary>Running footfalls so far, measured from distance travelled after wall collisions.</summary>
+        public int Footfalls;
         /// <summary>Metres from the start; X to the right, Z forward.</summary>
         public double X, Z;
         /// <summary>A shot right now would be exact.</summary>
@@ -920,6 +928,8 @@ namespace AimTrainer.Core
         void OnMouse(double t, float yaw, float pitch);
         /// <summary>Returns true on a hit.</summary>
         bool OnClick(double t, float yaw, float pitch);
+        /// <summary>For immediate feedback on a successful click.</summary>
+        bool LastHitHead { get; }
         /// <summary>Walking drills: the movement keys that are held now (MoveKeys), in time order with the mouse. 0 on a pause.</summary>
         void OnKeys(double t, int keys);
         /// <summary>All 0 in drills without walking. Allocates nothing.</summary>

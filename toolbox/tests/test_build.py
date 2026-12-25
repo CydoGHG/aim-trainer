@@ -40,6 +40,17 @@ class BuildTest(unittest.TestCase):
         self.assertIn(b"PerMonitorV2", exe)
         self.assertIn(b"asInvoker", exe)
         self.assertEqual(data.read_text(), "keep")
+        self.assertFalse((self.root / "dist/online.json").exists())
+
+    def test_leaderboard_address_is_shipped_and_overrides_survive_rebuilds(self):
+        self.write("src/App/Program.cs", MAIN)
+        default = self.write("assets/online.json", '{"url":"https://board.example"}')
+        self.assertEqual(self.run_build()[0], 0)
+        for folder in ("build", "dist"):
+            self.assertEqual((self.root / folder / "online.json").read_bytes(), default.read_bytes())
+        custom = self.write("dist/online.json", '{"url":"https://other.example"}')
+        self.assertEqual(self.run_build()[0], 0)
+        self.assertEqual(custom.read_text(), '{"url":"https://other.example"}')
 
     def test_version_goes_into_the_exe(self):
         self.write("src/App/Program.cs", MAIN)

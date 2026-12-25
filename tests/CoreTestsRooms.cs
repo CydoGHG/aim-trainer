@@ -69,7 +69,8 @@ public class Clearer
                 {
                     seen = true;
                     react = t + Math.Max(0.1, (ReactMs + Spread * Normal()) / 1000);
-                    shot = react + (Running ? 0.02 : 0.06 + Math.Max(0.01, (AfterMs + AfterSpread * Normal()) / 1000));
+                    // Opposite-key stops take 80 ms at full speed plus a few ms if they turn during the brake.
+                    shot = react + (Running ? 0.02 : 0.085 + Math.Max(0.01, (AfterMs + AfterSpread * Normal()) / 1000));
                     ox = Beside * Normal(); oy = 0.5 * Beside * Normal();
                 }
                 wantYaw = t < react ? yaw : g.Yaw + ox * g.RadiusDeg; wantPitch = t < react ? pitch : g.Pitch + oy * g.RadiusDeg;
@@ -293,12 +294,12 @@ public static partial class CoreTests
         {
             IScenarioRun v = New("rooms", 60, 2);
             v.OnKeys(0, keys == 4 || keys == 5 || keys == 6 ? 8 : 4); v.Advance(0.2);
-            v.OnKeys(0.2, keys); v.Advance(0.39); v.GetWalk(out a); v.Advance(0.40); v.GetWalk(out b);
+            v.OnKeys(0.2, keys); v.Advance(0.45); v.GetWalk(out a); v.Advance(0.46); v.GetWalk(out b);
             Near(Math.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z)), 0.054, 0.003, "speed with keys " + keys);
         }
         IScenarioRun e = New("rooms", 60, 2);
         e.OnKeys(0, 8); e.Advance(0.2); e.OnKeys(0.2, 4);
-        e.Advance(0.2485); e.GetWalk(out a); True(!a.Exact, "not yet"); e.Advance(0.2515); e.GetWalk(out a); True(a.Exact, "stands after 50 ms with the opposite key");
+        e.Advance(0.2795); e.GetWalk(out a); True(!a.Exact, "not yet"); e.Advance(0.2805); e.GetWalk(out a); True(a.Exact, "stands after 80 ms with the opposite key");
     }
 
     static void RoomSight()

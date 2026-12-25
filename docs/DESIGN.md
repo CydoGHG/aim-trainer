@@ -9,7 +9,7 @@ Decided by the owner: native app, low input lag; the six games; balanced test fi
 refined during training; findings, graphs and a mouse path replay per flick; simple profiles with a shared leaderboard;
 clean, minimal, dark look without distractions.
 
-Not in scope: online accounts, a server, weapons, recoil, bots with guns.
+Profiles stay on the PC. The optional online leaderboard works without an account.
 
 ## Approaches considered
 1. **C# with the compiler built into Windows, plus OpenGL and raw input called directly (chosen).** Nothing to
@@ -135,8 +135,8 @@ friends can also swap short score codes by copy and paste.
 - **Scoped / ADS aim**: per game optics with zoom and that game's own scoped sensitivity setting. Right mouse button,
   hold or toggle. Field of view changes with the zoom, and degrees per count follow the game's rule. Rules we are not
   sure of are marked approximate in the app, and the player can correct them.
-- **Many training methods**: about 24 drills over flicking, micro, switching, tracking, speed, click timing and scoped,
-  including peeking targets at head height, targets that vanish, strafing, air arcs and moving targets.
+- **Drill library** groups 50 ranked drills and three warm-ups. `DrillArt` draws vector icons. The layout and bookmarks
+  persist in device settings. The library indexes personal bests when it opens and draws just the visible rows.
 - **Warm-ups**: ready playlists of about 3, 6 and 10 minutes that start slow and large and end at normal pace, and one
   that adapts to the player's current weak spot.
 - **Suggestions after each round**: each finding names a drill that trains it and says why, and the drill can start
@@ -147,7 +147,7 @@ friends can also swap short score codes by copy and paste.
 - **Peek reaction** (`react_peek`): enemies with head and body swing out from behind two walls, 15 per run, always the
   same mix of sides, tight and wide swings and short shoulder peeks. The body is `Hit.OnBody`, drawn by `Draw3D.Body`;
   it stands on the floor 8 m away. Time runs from the exact moment the shoulders pass the edge (`VisibleT`), never from
-  a frame. A movement that began before, or within 100 ms, is no reaction. It is the only count drill that may adapt.
+  a frame. A movement that began before, or within 100 ms, is no reaction.
 - **Enemies that shoot back** (`Drill.Fire`): seconds after the first glimpse (`VisibleT`), divided by the difficulty and
   speed. The enemy then stays 0.6 s so that the lateness can be measured; clicks in that time are `ClickEvent.Late`, no
   hit and no miss. Being hit is a soft tint at the edge. `RunOptions.HoldFire` turns it off; such runs are not ranked.
@@ -161,7 +161,8 @@ friends can also swap short score codes by copy and paste.
   Pops are at least 4 s apart at every speed and difficulty. A darker option is available before the drill.
   The first uncovered frame triggers the approach sound. Detonation uses the model and bearing of the last pop.
   The mixer resamples the original mono PCM16 effects at device startup. It pans the throw and impact independently,
-  softens a blocked blast and centres the ringing for exposed players. Volume follows the main sound setting.
+  softens a blocked blast and centres the ringing for exposed players. Ringing and the main flash cue have separate levels.
+  In Flash rush, every throw has an enemy, the two fake rounds are replaced and each model appears twice.
   Results group uncovered detonations by flight path. Blind time during a peek is the intersection of the blind
   interval and the time from the enemy becoming visible to the end of the round. The replay graph uses angular
   distance to the fixed detonation point and marks the scored angle at the pop.
@@ -169,7 +170,9 @@ friends can also swap short score codes by copy and paste.
   - `clutch` (1.25): 8 fights, 3 enemies each, behind different pillars. Half of the fights have two at once. The first
     shot loses the fight; its other enemies end as `TryEnd.FightOver`. Rounds are enemies, `Info.Fight` = 3.
   - `friend_foe` (1.1): 12 enemies and 6 friends, who differ in colour, shape of the head and a mark above it.
-  - `smoke` (0.85): one cloud, enemies step out for a short moment. It has exactly the reach of a wall.
+  - `smoke` (0.85) and `smoke_tap` (0.88) use the same spherical cover for rendering, hit tests and replays.
+    `SmokeCover.Opening` computes the first visible part of the figure. The shader changes only the surface.
+    The tap variant ends the peek on the first miss. Older Smoke runs retain their rectangular cover.
   - `turn_around` (1.4): 50 to 180 degrees to the side, visible at once. An arrow shows the side while out of view.
   - `survival` (1.6): every round 3.5 % faster, over after the third lost round (`Info.Lives`), never adaptive.
     Rounds = 60 is only a cap. Runs left early are not ranked.
@@ -185,11 +188,13 @@ friends can also swap short score codes by copy and paste.
   bullet went, not the aim. `RunRecord.Rules` = `Pattern.Rules`: raise it when a pattern changes. The first 5 bullets are
   counted on their own. A drift is named only when it is at least three bullets long, over 0.6 target radii, and most
   sprays go the same way (mean above 3.5 standard errors). Skill is Tracking, although `IsTracking` is false.
-- **Walking** (`counter_strafe`, `peek_out`; `Info.Walk`): `WalkRun` in `Walk.cs`, apart from `ScenarioRun`. The player is moved
-  in steps of 1 ms and a key works from the next step on, so frame rate and polling rate change nothing. Full speed 5.4 m/s,
-  exact up to 1.4 m/s: 100 ms after letting go, 50 ms with the opposite key. These numbers are ours. Raise `WalkRun.Rules`
-  when they change. Between steps the eye moves on evenly; no head bob, no tilt. The end of the lane does not count as
-  standing. A run saves only the key changes (`RunRecord.Keys`, run file version 7); `WalkPath` works the way out again.
+- **Walking** in `counter_strafe`, `peek_out` and `rooms` runs in 1 ms steps. A key takes effect from the next step.
+  Rule set 2 uses 5.4 m/s running, 3.24 m/s walking and a 27.5% accuracy threshold inspired by
+  [Riot's patch 3.0 notes](https://playvalorant.com/en-us/news/game-updates/valorant-patch-notes-3-0/).
+  Acceleration and braking are trainer estimates. Full-speed release takes 87 ms to reach accuracy and reversing takes
+  80 ms. Footsteps follow distance travelled after collision resolution. Walking is silent. Wall pressure still counts
+  as moving. `RunRecord.Keys` saves changes to five bits, including the walk modifier. Rule set 1 retains the original
+  acceleration, 1.4 m/s threshold and 100/50 ms braking in older recordings.
   - `counter_strafe`: 30 rounds. The target lights up after 0.12 to 0.6 s at full speed, then 0.9 s. The first shot decides.
   - `peek_out`: 20 rounds. A wall 1.2 m in front, the enemy 8 m away. They shoot after 1.4 s in the open, counted anew for
     every peek, also after the hit. Won = hit and back behind the wall. At most 9 s for one enemy.
@@ -205,12 +210,16 @@ friends can also swap short score codes by copy and paste.
     came into view while another one was unchecked, and both waited for 0.25 s. One mistake is never counted as both, unless
     the corner was not looked at at all.
   - The analysis (`RoomJudge`) and the replay play the saved keys and mouse reports once more. `RunRecord.Rules` =
-    `RoomsRun.Rules`: raise it when rooms, speeds or limits change. Runs with other rules keep their score without corners.
+    `RoomsRun.Rules`. Versions 1 and 2 reconstruct their own movement. Unknown versions retain the score without corners.
   - Drawing (`Draw3DRooms.cs`) needs no depth buffer: cells from far to near, and in a cell nothing is drawn before what it
     can hide.
 - **Movement keys** are places on the keyboard (scan codes), so the layout does not matter, and can be changed on the start
   panel and in Settings. `RawMouse.Listen` registers the keyboard only while a walking drill runs, and records only the
   chosen keys, in one stream with the mouse. A pause lets go of all keys.
+- **Detailed results** use `RunBreakdown` to join clicks to replay attempts by target ID. Hit times, reactions and
+  first shots are separate measurements. Missing times stay absent when computing percentiles. Tracking graphs reuse
+  the 4 ms scoring pass. Late shots are visible without affecting accuracy. History compares runs of matching rules,
+  ranked status, optic and duration where applicable.
 - **Replay** uses the recorded aim and target tracks. First stops show angular distance in target radii, with
   outliers beyond three radii on the outer ring. The peek graph compares pitch at reveal against one head radius.
   A shared playhead supports scrubbing, four playback speeds and looping for all three drill types and tracking.
@@ -226,10 +235,11 @@ no real names, e-mail addresses, local paths or private settings.
 
 The live leaderboard is a small Cloudflare Worker with a D1 database in `server/`, deployable with one click from the
 public repository, on the free plan. Supabase was the alternative, but its free projects pause after a quiet week.
-- This replaces the rule "never send anything over the network" with: only after the player has turned online scores
-  on, and only the chosen display name, a random player id, and per ranked run the drill, score, accuracy and time.
-  Never mouse paths, settings, or anything about the PC. Off by default, easy to turn off, and "Delete my online
-  scores" really deletes them.
+- The public page at `/` and the app share a top 100 query and cache. The page shows display names, best scores,
+  accuracy and dates. The app can also load the score at each second for a race. The web page accepts no scores.
+- The build supplies the Worker address in `online.json`. The app sends ranked runs only after a player opts in.
+  Each submission includes the display name, player ID and key, drill, score, accuracy, time and progress by second.
+  Mouse paths and settings stay local. Players can turn sharing off and delete their online scores.
 - The app works fully without a connection. Network calls never touch the play loop and fail quietly.
 - Players prove ownership with a random secret made on their PC; the server stores only a hash.
 - Scores come from the players' own PCs, so determined cheating is possible. The server rejects impossible values and

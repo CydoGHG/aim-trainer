@@ -68,7 +68,7 @@ namespace AimTrainer.Core
         /// Figure: a flash flies in before the enemy, see Flash.cs. SignalMin and SignalMax are then the wait before the orb. Two
         /// rounds of 16 have no flash and two no enemy.
         /// </summary>
-        public bool Flash;
+        public bool Flash, FlashRush;
         /// <summary>
         /// Figure: above 0, so many enemies belong to one fight. They come from different walls, sometimes two at once, and stay
         /// out until one of them has shot the player.
@@ -231,6 +231,12 @@ namespace AimTrainer.Core
             flash.Leaves = 2; flash.Fire = flash.SlowAt = 1.3;
             flash.Info.Group = "Situations";
             d.Add(ByCount(flash, 16, ScoreRule.Points, 80));
+            Drill rush = Signal(Brief(With(Flick("flash_rush", "Flash rush", "Every flash is followed by a fast peek. Dodge, snap back and hit the head. All eight cues appear twice.",
+                Skill.Reaction, 0.8, 0, 0, 12, 0.3, 0.47), Layout.Peek, Motion.Peek), 2.2, 0.4, 0.65), 0.5, 1.15);
+            rush.Figure = rush.Flash = rush.FlashRush = rush.HeadOnly = rush.Info.IsFlash = rush.Info.CanAdapt = true;
+            rush.Fire = rush.SlowAt = 1.05;
+            rush.Info.Group = "Situations";
+            d.Add(ByCount(rush, 16, ScoreRule.Points, 68));
 
             Drill clutch = Enemies("clutch", "Clutch, 1 against 3", "Three enemies a fight, from different walls, sometimes two at once. If one of them hits you, the fight is lost.",
                 24, 0.8, 2.8, 1.25, 0.53, 30);
@@ -244,6 +250,10 @@ namespace AimTrainer.Core
                 16, 0.8, 1.3, 0.85, 0.47, 55), 0.8, 3.0);
             smoke.Smoke = smoke.Info.IsSmoke = true; smoke.Walls = 1;
             d.Add(smoke);
+            Drill smokeTap = Signal(Enemies("smoke_tap", "Smoke one tap", "A single shot per peek. Watch the edge of the smoke and wait until your shot will clear it. A miss ends the peek.",
+                20, 0.75, 1.2, 0.88, 0.42, 48), 0.55, 2.1);
+            smokeTap.Smoke = smokeTap.Info.IsSmoke = smokeTap.OneShot = true; smokeTap.Walls = 1;
+            d.Add(smokeTap);
             Drill behind = Enemies("turn_around", "Turn around", "Enemies beside and behind you. A small mark shows the side: turn, stop, shoot.",
                 14, 0.8, 2.4, 1.4, 0.54, 36);
             behind.Behind = behind.Info.IsBehind = true; behind.Motion = Motion.None; behind.Layout = Layout.Free; behind.GapMin = 0.8; behind.GapMax = 2.2;
@@ -266,7 +276,7 @@ namespace AimTrainer.Core
             d.Add(Sprays("spray_quick", "Machine pistol spray", "Very fast bullets that snake from side to side. Hold the button and pull against it. An approximate pattern, always the same.", Pattern.Quick, 8, 0.65));
 
             // Movement
-            Drill strafe = Signal(Walking("counter_strafe", "Counter-strafe", "Run to the side of the arrow. When the target lights up, stop and shoot once. Only a shot while you stand is exact, and the opposite key stops you fastest.",
+            Drill strafe = Signal(Walking("counter_strafe", "Counter-strafe", "Run where the arrow points. When the target lights up, release the key or tap the opposite direction. Shoot once as your speed drops into the green zone.",
                 Skill.Timing, 1.3, 6, 7, 0.9, 0.5, 0.8, 30, 0.72, 55), 0.12, 0.6);
             d.Add(strafe);
             Drill step = Walking("peek_out", "Peek and shoot", "Step out to the side of the arrow, stand, shoot, and get back behind the wall before they shoot at you.",

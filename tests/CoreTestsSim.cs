@@ -274,6 +274,8 @@ public class SimPlayer
     /// <summary>Looks at a grid of points over the target and asks for each whether it is on it and not behind a wall.</summary>
     public static bool Shows(LiveTarget g, Occluder[] walls)
     {
+        if (walls.Length == 1 && walls[0].Spherical)
+            return !SmokeCover.Hides(walls[0], g.Yaw, g.Pitch, g.RadiusDeg, g.Shape, g.Body);
         // All of it inside one wall: nothing to look for
         double wide = 2.2 * g.RadiusDeg;
         foreach (Occluder w in walls)

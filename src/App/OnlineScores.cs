@@ -69,6 +69,12 @@ namespace AimTrainer.App
 
         public BoardState OnlineRows(string scenarioId) { return DemoBoard ?? board.Get(scenarioId); }
         public void RefreshOnline(string scenarioId) { if (board != null) board.Refresh(scenarioId); }
+        public void CopyBoardLink(string id)
+        {
+            string url = board == null ? null : board.WebUrl(id);
+            if (string.IsNullOrEmpty(url)) return;
+            Tell(Headless || Win.SetClipboardText(url) ? "Public leaderboard link copied." : "Another program is using the clipboard. Try again.");
+        }
         /// <summary>The run behind a row, to race against it. See OnlineBoard.GetCourse.</summary>
         public CourseState CourseOf(string boardId, string profileId) { return DemoCourse ?? (board == null ? new CourseState() : board.GetCourse(boardId, profileId)); }
         public void RefreshCourse(string boardId, string profileId) { if (board != null) board.RefreshCourse(boardId, profileId); }

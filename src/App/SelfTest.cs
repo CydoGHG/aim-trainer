@@ -48,6 +48,7 @@ namespace AimTrainer.App
                     Leaderboard();
                     OnlineTest();
                     FriendsTest(server);
+                    BrowserTest();
                     WalkKeys();
                     RoundsTest();
                     SensTest(dir);
@@ -274,11 +275,53 @@ namespace AimTrainer.App
             if (s.Running) s.Process(ref e); else s.Hold(ref e);
         }
 
+        static void BrowserTest()
+        {
+            float x = a.U.X0;
+            LibraryScreen library = new LibraryScreen();
+            a.Go(library); Frame(0.01);
+            Click(x + 922, 121);
+            Check(a.Settings.LibraryLayout == 1, "five-column cards");
+            Click(x + 1060, 121);
+            Check(a.Settings.LibraryLayout == 2, "two-column details");
+            Click(x + 820, 121);
+            Click(x + 427, 178);
+            Check(a.Settings.Bookmarks.Contains("wide_flick"), "saved a drill");
+            Click(x + 95, 209);
+            Click(x + 335, 222);
+            Check(a.Current is PlayScreen && ((PlayScreen)a.Current).Session.Run.Info.Id == "wide_flick", "open a bookmark");
+            Escape();
+            Check(a.Current == library, "back to the filtered library");
+            Click(x + 427, 178);
+            Check(a.Settings.Bookmarks.Count == 0, "remove bookmark");
+            Click(x + 90, 177);
+            Click(x + 80, 119);
+            Press(delegate(UiInput i) { i.Typed.Append("Smoke one tap"); });
+            Enter();
+            Check(a.Current is PlayScreen && ((PlayScreen)a.Current).Session.Run.Info.Id == "smoke_tap", "search and start the only matching drill");
+            Escape();
+            a.Go(new SettingsScreen { Tab = 2 });
+            Click(x + 354, 411);
+            Press(delegate(UiInput i) { i.Scan = 0x36; });
+            Check(a.Settings.MoveKeys[4] == 0x36, "remap the walk binding");
+            Click(x + 65, 521);
+            Check(a.Settings.MoveKeys[4] == 0x2A, "restore the default walk binding");
+            a.Home();
+        }
+
         static void WalkKeys()
         {
             RunSession s = new RunSession(Flows.Spec("counter_strafe", 60, "train", null), a.P, false, 240);
             s.MoveKeys = new int[] { 0x14B, 0x14D, 0x148, 0x150 };
             long sec = Clock.Frequency, at = 100 * sec;
+            RunSession walk = new RunSession(Flows.Spec("peek_out", 60, "train", null), a.P, false, 240);
+            walk.WalkByDefault = true;
+            walk.Start(at); Key(walk, at, 0x20, false);
+            walk.Advance(at + sec / 4);
+            Check(walk.Walk.Walking && Math.Abs(walk.Walk.Speed - Walker.Slow) < 1e-6, "walk by default");
+            Key(walk, at + sec / 4, 0x2A, false);
+            walk.Advance(at + sec / 2);
+            Check(!walk.Walk.Walking && Math.Abs(walk.Walk.Speed - Walker.Full) < 1e-6, "Shift to run with inverted controls");
             Key(s, at, 0x14D, false);
             s.Start(at);
             s.Advance(at + sec / 2);
@@ -351,6 +394,8 @@ namespace AimTrainer.App
                 if (ok && info.ScoreRule == ScoreRule.Count) ok = RoundView.Hits(res.Run.Summary.Score) == hits;
                 Check(ok, info.Name + " ends after " + (info.Lives > 0 ? "the third miss" : info.Rounds + " rounds") + ", is ranked, and the single tries add up (" + won + " won)");
                 if (ok && info.IsFlash) ReplayTest(res);
+                if (ok && info.IsSmoke) ReviewTest(res);
+                if (ok && info.Id == "counter_strafe") StopReviewTest(res);
             }
             a.Adaptive = true;
             Flows.Drill(a, "react_peek", null);
@@ -360,6 +405,52 @@ namespace AimTrainer.App
             ResultScreen peek = a.Current as ResultScreen;
             Check(peek != null && peek.Run != null && peek.Run.Analysis.Peeks.Count == 15 && !peek.Run.Summary.Ranked && peek.Run.Record.Adaptive, "adaptive peeks end after 15 and are not ranked");
             a.Adaptive = false;
+        }
+
+        static void StopReviewTest(ResultScreen res)
+        {
+            var sample = new RunBreakdown.Attempt { FirstMs = -75, Step = new StepResult { GoT = 1 } };
+            Check(!ResultScreen.FirstAfterCue(sample).HasValue, "an early click alone does not count as a stop");
+            sample.Step.ShotT = 1.125;
+            Check(ResultScreen.FirstAfterCue(sample) == 125 && sample.FirstMs == -75, "Stops uses the first shot after the cue, Timing keeps the early click");
+            float x = a.U.X0;
+            Click(x + 565, 48);
+            Check(res.Tab == 3, "open stop margins");
+            Click(x + 515, 236);
+            Click(x + 948, 519);
+            ReplayScreen p = a.Current as ReplayScreen;
+            Check(p != null && p.Selected == 18, "next page of stop margins opens the nineteenth attempt");
+            if (p != null) Escape();
+        }
+
+        static void ReviewTest(ResultScreen res)
+        {
+            float x = a.U.X0;
+            Click(x + 420, 48);
+            Check(res.Tab == 1, "open timing");
+            Click(x + 122, 378);  // second bar for both 16 and 18 visible attempts
+            Click(x + 948, 519);
+            ReplayScreen p = a.Current as ReplayScreen;
+            Check(p != null && p.Selected == 1, "timing opens the selected peek");
+            if (p == null) return;
+            Escape();
+            Check(a.Current == res && res.Tab == 1, "return to timing");
+            Click(x + 535, 48);
+            Check(res.Tab == 2, "open shot map");
+            Click(x + 948, 519);
+            p = a.Current as ReplayScreen;
+            Check(p != null && Math.Abs(p.Playhead - res.Run.Record.Clicks[0].T) < 1e-6, "map opens exactly at the first shot");
+            if (p == null) return;
+            double before = p.Playhead;
+            Click(x + 832, 49);
+            Check(Math.Abs(p.Playhead - before - 0.001) < 1e-7, "advance by one millisecond");
+            Click(x + 1060, 48);
+            Check(p.DistanceGraph, "switch to aim error");
+            Escape();
+            Click(x + 648, 48);
+            Check(res.Tab == 3, "compare halves and sides");
+            Click(x + 760, 48);
+            Check(res.Tab == 4, "recent run history");
         }
 
         static void ReplayTest(ResultScreen result)

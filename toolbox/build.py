@@ -60,8 +60,9 @@ def compiler_args(sources, out, target, manifest=None, icon=None):
         args.append('/win32icon:"%s"' % icon)
     if any(Path(s).name == "Sound.cs" for s in sources):
         args.append('/resource:"%s",flash.pcm' % (ROOT / "assets" / "flash.pcm"))
-        for cue in sorted((ROOT / "assets" / "flash").glob("*.pcm")):
-            args.append('/resource:"%s",%s' % (cue, cue.name))
+        for folder in ("flash", "sound"):
+            for cue in sorted((ROOT / "assets" / folder).glob("*.pcm")):
+                args.append('/resource:"%s",%s' % (cue, cue.name))
     return args + ['"%s"' % s for s in sources]
 
 
@@ -144,6 +145,14 @@ def build_app(root=ROOT):
     final.parent.mkdir(exist_ok=True)
     move_aside(final)
     shutil.copyfile(built, final)
+    # The app reads its server address beside the executable. package.py also
+    # picks it up there. Keep any custom address set with package.py --online.
+    address = root / "assets" / "online.json"
+    if address.is_file():
+        for folder in (built.parent, final.parent):
+            target = folder / address.name
+            if not target.exists():
+                shutil.copyfile(address, target)
     print("Built %s (%d KB)" % (final, final.stat().st_size // 1024))
     return 0
 

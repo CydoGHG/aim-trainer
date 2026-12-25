@@ -64,9 +64,11 @@ namespace AimTrainer.App
                 case "react_choice": return "Shoot the one that turns teal.";
                 case "react_peek": return "Someone peeks out, left or right. Shoot when you see them.";
                 case "flash": return "Spot the flash, look away, turn back and hit the head.";
+                case "flash_rush": return "Dodge every flash. Return to head height as it pops.";
                 case "clutch": return "Three against you. One hit from them and the fight is lost.";
                 case "friend_foe": return "Shoot teal. Friends are orange, with a mark above the head.";
                 case "smoke": return "Someone steps out, left or right. Keep the crosshair at head height.";
+                case "smoke_tap": return "One shot per peek. Wait for a clear line out of the smoke.";
                 case "survival": return "Every enemy is faster. Three misses end the run.";
                 case "turn_around": return "The arrow shows the side. Turn, stop, shoot.";
                 case "spray_light": case "spray_heavy": case "spray_quick": return "Press, hold, and pull down against the recoil until it is empty.";

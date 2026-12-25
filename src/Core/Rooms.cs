@@ -175,17 +175,18 @@ namespace AimTrainer.Core
         public double X, Z, Vx, Vz;
         double oldX, oldZ;
 
-        public bool Exact { get { return Vx * Vx + Vz * Vz <= Walker.Still * Walker.Still; } }
+        public bool Legacy;
+        public bool Exact { get { double limit = Walker.Threshold(Legacy); return Vx * Vx + Vz * Vz <= limit * limit; } }
 
         /// <summary>One step with these keys. The same speeds as in the drills with A and D, also when walking at an angle.</summary>
         public void Move(int keys, double yawDeg, RoomPlan plan, int shut, int open, bool enemy, double ex, double ez)
         {
             double side = ((keys & MoveKeys.Right) != 0 ? 1 : 0) - ((keys & MoveKeys.Left) != 0 ? 1 : 0);
             double ahead = ((keys & MoveKeys.Forward) != 0 ? 1 : 0) - ((keys & MoveKeys.Back) != 0 ? 1 : 0);
-            double k = Walker.Full / Math.Max(1, Math.Sqrt(side * side + ahead * ahead)), s = Math.Sin(yawDeg * Geo.Rad), c = Math.Cos(yawDeg * Geo.Rad);
+            double k = Walker.Limit(keys) / Math.Max(1, Math.Sqrt(side * side + ahead * ahead)), s = Math.Sin(yawDeg * Geo.Rad), c = Math.Cos(yawDeg * Geo.Rad);
             double wx = k * (side * c + ahead * s), wz = k * (ahead * c - side * s);
             bool none = side == 0 && ahead == 0, against = wx * Vx + wz * Vz < 0;
-            double most = Walker.Rate(none, against) * Walker.Step;
+            double most = Walker.Rate(none, against, Legacy) * Walker.Step;
             // The opposite key stops first and only then goes the other way
             double dx = wx - Vx, dz = wz - Vz, d = Math.Sqrt(dx * dx + dz * dz);
             if (d <= most) { Vx = wx; Vz = wz; } else { Vx += dx / d * most; Vz += dz / d * most; }
@@ -226,7 +227,7 @@ namespace AimTrainer.Core
     internal sealed class RoomsRun : Walking
     {
         /// <summary>For RunRecord.Rules. Raise it with every change of the rooms, the speeds or the numbers below.</summary>
-        internal const int Rules = 1;
+        internal const int Rules = 2;
         internal const double RoomLimit = 10;   // seconds for one room
         /// <summary>A corner counts as looked at when the crosshair is this close to it while it can be seen, degrees.</summary>
         internal const double LookYaw = 9, LookPitch = 12;
@@ -252,9 +253,10 @@ namespace AimTrainer.Core
         /// <summary>Not null: where the player was at every step, for the replay.</summary>
         public List<float> TraceX, TraceZ;
 
-        public RoomsRun(Drill drill, int seed, GameId game, RunOptions o)
-            : base(drill, seed, game, o, Rules, RoomLimit)
+        public RoomsRun(Drill drill, int seed, GameId game, RunOptions o, int rules = Rules)
+            : base(drill, seed, game, o, rules, RoomLimit)
         {
+            me.Legacy = rules == 1;
             int n = d.Info.Rounds;
             plan = new RoomPlan(n, rng);
             // Every place in the order of a room equally often, as far as that goes
@@ -319,7 +321,9 @@ namespace AimTrainer.Core
 
         protected override void Tick(double at)
         {
+            double oldX = me.X, oldZ = me.Z;
             me.Move(keys, aimYaw, plan, shut, open, t != null, tx, tz);
+            Stride(me.X - oldX, me.Z - oldZ);
             if (TraceX != null) { TraceX.Add((float)me.X); TraceZ.Add((float)me.Z); }
             // Once a room is done and the player is inside, the door behind them closes
             int behind = t == null ? open : open - 1;
@@ -429,6 +433,9 @@ namespace AimTrainer.Core
             w = new LiveWalk();
             me.Between(Part(last), out w.X, out w.Z);
             w.Exact = me.Exact;
+            w.Speed = Math.Sqrt(me.Vx * me.Vx + me.Vz * me.Vz);
+            w.Footfalls = footfalls;
+            w.Walking = (keys & MoveKeys.Walk) != 0;
             w.MovedShot = movedShot;
             w.Plan = plan; w.Shut = shut; w.Open = open;
             // Turned away from the way on, with nobody left here: the side of the next door
@@ -444,11 +451,11 @@ namespace AimTrainer.Core
         public static RoomsRun Again(RunRecord r, bool trace)
         {
             Drill d = Drills.Get(r.ScenarioId);
-            if (d == null || d.Info.Walk != 2 || r.Rules != Rules) return null;
+            if (d == null || d.Info.Walk != 2 || (r.Rules != 1 && r.Rules != Rules)) return null;
             RunOptions o = new RunOptions();
             o.Style.SizeScale = r.SizeScale; o.Style.SpeedScale = r.SpeedScale; o.HoldFire = r.HoldFire; o.OpticId = r.OpticId;
             if (r.Targets.Count > 0) o.Style.Shape = r.Targets[0].Shape;
-            RoomsRun run = new RoomsRun(d, r.Seed, r.Game, o);
+            RoomsRun run = new RoomsRun(d, r.Seed, r.Game, o, r.Rules);
             if (trace) { run.TraceX = new List<float>(100000); run.TraceZ = new List<float>(100000); run.TraceX.Add((float)run.me.X); run.TraceZ.Add((float)run.me.Z); }
             int s = 0, k = 0, c = 0;
             for (;;)

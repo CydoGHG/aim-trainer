@@ -75,18 +75,20 @@ namespace AimTrainer.Core
             { "site_clear", new double[] { 47, 62, 73, 82 } },
             { "one_tap", new double[] { 45, 61, 72, 78 } },
             { "flash", new double[] { 34, 54, 66, 75 } },
+            { "flash_rush", new double[] { 26, 54, 69, 75 } },
             { "clutch", new double[] { 17, 47, 68, 79 } },
             { "friend_foe", new double[] { 22, 39, 70, 79 } },
             { "smoke", new double[] { 6, 45, 68, 78 } },
+            { "smoke_tap", new double[] { 5, 54, 72, 81 } },
             { "turn_around", new double[] { 49, 65, 76, 81 } },
             { "survival", new double[] { 21, 36, 60, 76 } },
 
             { "spray_light", new double[] { 13, 46, 70, 84 } },
             { "spray_heavy", new double[] { 20, 43, 66, 81 } },
             { "spray_quick", new double[] { 11, 42, 71, 85 } },
-            { "counter_strafe", new double[] { 26, 46, 71, 83 } },
-            { "peek_out", new double[] { 10, 47, 57, 63 } },
-            { "rooms", new double[] { 14, 50, 56, 67 } },
+            { "counter_strafe", new double[] { 28, 47, 70, 83 } },
+            { "peek_out", new double[] { 7, 45, 55, 61 } },
+            { "rooms", new double[] { 17, 50, 58, 73 } },
         };
         static readonly double[] Other = { 32, 52, 70, 82 };
 

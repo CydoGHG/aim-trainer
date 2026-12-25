@@ -202,7 +202,14 @@ namespace AimTrainer.App
             catch (Exception e) { Tell("Settings could not be saved: " + e.Message); }
         }
 
-        public void Play(SoundId id) { if (Snd != null) Snd.Play(id, Settings.Volume); }
+        public void Play(SoundId id)
+        {
+            if (Snd == null) return;
+            if (id == SoundId.Head && Settings.DisableHeadCue) id = SoundId.Hit;
+            double level = id == SoundId.Hit || id == SoundId.Head ? Settings.HitVolume
+                : id == SoundId.Miss ? Settings.MissVolume : id == SoundId.Flash ? Settings.FlashVolume : Settings.EffectsVolume;
+            Snd.Play(id, Settings.Volume * level, Settings.ClassicSounds);
+        }
 
         public void ApplyVideo()
         {

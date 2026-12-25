@@ -19,12 +19,12 @@ You need a GitHub account and about ten minutes. This folder must already be on 
    `npm run deploy`; it also creates the tables.
 6. Press **Create and deploy** and wait until it is finished, about two minutes.
 7. Open the Worker's page and copy its address. It looks like `https://aim-trainer-board.YOUR-NAME.workers.dev`.
-8. Check it: open that address with `/v1/boards/wide_flick` at the end. You should see
+8. Open the address in a browser. You should see the public leaderboard. On a new server, adding
+   `/v1/boards/wide_flick` to the address should give you
    `{"drill":"wide_flick","rows":[],"rank":null,"rank_limit":1000}`.
-9. Create a file `online.json` with this one line and put it beside `AimTrainer.exe` (before making the installer, so
-   that everybody gets it):
-
-   `{"url": "https://aim-trainer-board.YOUR-NAME.workers.dev"}`
+9. Choose **How to rank → Missing the Online tab?** on your own site. Save `online.json` beside `AimTrainer.exe`,
+   replacing the default address, and restart the app. To make an installer for that server, run
+   `python toolbox\package.py --online https://aim-trainer-board.YOUR-NAME.workers.dev` in the trainer repository.
 
 The address is not a secret. The admin password is.
 
@@ -34,6 +34,17 @@ If step 8 shows `{"error":"unavailable"}`, the tables are missing: in Cloudflare
 For a button in the main README:
 
     [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/CydoGHG/aim-trainer/tree/main/server)
+
+## Public leaderboard
+
+The home page shows the first drill with scores, or the first drill if all are empty. Green dots mark drills with scores.
+Each page shows up to 100 players in the same order as the desktop app. The page is read-only. Players submit runs through
+the app after turning on online scores. Changes can take up to 30 seconds to appear.
+
+- `/?drill=flash` opens Flash dodge. Substitute any drill ID from `src/drills.js`.
+- `/?day=today` follows the daily challenge at midnight UTC.
+- `/?day=YYYY-MM-DD` opens a specific UTC date within the retention period. **Copy leaderboard link** uses that date.
+- `/online.json` downloads the public address for older installations of the app.
 
 ## Remove an entry or block a player
 
@@ -81,7 +92,12 @@ characters the admin actions stay switched off.
 
 ## Update it
 
-Your server runs from the copied repository, not from this one. When drills are added or changed, run
+Cloudflare deploys from the copied repository. To upgrade a server that only has the API, copy the contents of
+`server/src` from the trainer into `src` there, including `page.js` and `styles.js`. Keep your deployed
+`wrangler.jsonc` so it keeps pointing at your D1 database. Run `python toolbox\server_test.py` in the trainer
+repository before publishing.
+
+When drills are added or changed, run
 `python toolbox\server_test.py --write-drills` here, open `src/drills.js` in the copied repository on GitHub, press the
 pencil, paste the new content and commit. Cloudflare deploys it by itself. Until then the server refuses scores of drills
 it does not know. Do the same when the list of daily drills in `src\Online\Daily.cs` was changed. Then deploy the server and hand out

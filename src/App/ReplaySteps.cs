@@ -66,7 +66,7 @@ namespace AimTrainer.App
             u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
             u.Text("How fast you were", x + 16, y + 10, Theme.Small, Theme.Muted);
             float left = x + 64, right = x + w - 20, top = y + 56, foot = y + h - 100, mid = (top + foot) / 2;
-            float k = (foot - top) / 2 / (float)(1.08 * Walker.Full), band = (float)Walker.Still * k;
+            float k = (foot - top) / 2 / (float)(1.08 * Walker.Full), band = (float)walk.Threshold * k;
             double len = t1 - t0;
             u.Rect(left, mid - band, right - left, 2 * band, Theme.Alpha(Theme.Accent, 0.13f));
             u.TextMid("exact", left - 10, mid, Theme.Tiny, Theme.Accent, false, 1);
@@ -108,7 +108,8 @@ namespace AimTrainer.App
                 {
                     if ((rec.Keys[i].Keys & bit) == 0) continue;
                     double from = Math.Max(t0, rec.Keys[i].T), until = Math.Min(t, i + 1 < rec.Keys.Count ? rec.Keys[i + 1].T : rec.Duration);
-                    if (until > from) u.Rect(left + (right - left) * (float)((from - t0) / len), ky - 5, (right - left) * (float)((until - from) / len), 10, Theme.Text);
+                    uint ink = (rec.Keys[i].Keys & MoveKeys.Walk) != 0 ? Theme.Under : Theme.Text;
+                    if (until > from) u.Rect(left + (right - left) * (float)((from - t0) / len), ky - 5, (right - left) * (float)((until - from) / len), 10, ink);
                 }
             }
             float hx = left + (right - left) * (float)((t - t0) / len);
@@ -117,6 +118,7 @@ namespace AimTrainer.App
 
             float lx = x + 16, ly = y + h - 16;
             lx = Key(u, lx, ly, Theme.Text, "your speed");
+            lx = Key(u, lx, ly, Theme.Under, "walking");
             u.Round(lx, ly - 5, 14, 10, 2, Theme.Alpha(Theme.Accent, 0.3f));
             u.TextMid("a shot is exact", lx + 21, ly, Theme.Tiny, Theme.Muted);
             lx += 37 + u.TextW("a shot is exact", Theme.Tiny, false);

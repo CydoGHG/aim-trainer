@@ -225,6 +225,13 @@ static class OnlineTests
             File.WriteAllText(Path.Combine(d, "online.json"), text[i]);
             Same(text[i + 1], OnlineBoard.ReadAddress(d), text[i]);
         }
+        using (OnlineBoard board = new OnlineBoard("https://board.example.com/", d))
+        {
+            Same("https://board.example.com/?drill=flash", board.WebUrl("flash"), "public drill link");
+            Same("https://board.example.com/?day=2026-12-25", board.WebUrl("day-2026-12-25"), "daily link");
+            Check(!board.Enabled && board.WebUrl("warm_flick") == null && board.WebUrl("missing") == null,
+                "public links do not opt in or publish private drills");
+        }
     }
 
     static void NotConfigured()

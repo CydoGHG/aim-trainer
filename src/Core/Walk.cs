@@ -10,29 +10,31 @@ namespace AimTrainer.Core
     {
         public const double Step = 0.001;
         /// <summary>Full speed, in metres per second, and the speed up to which a shot is exact.</summary>
-        public const double Full = 5.4, Still = 1.4;
-        /// <summary>
-        /// Metres per second, each second: starting, letting go of the key, and pressing the opposite one. From full speed the
-        /// shot is exact again after 100 ms without a key and after 50 ms with the opposite one. Made up, but close to shooters
-        /// with exact shots.
-        /// </summary>
-        const double Start = 45, Slide = 40, Counter = 80;
-
-        /// <summary>How fast the speed changes: no key, a key against the movement, any other key.</summary>
-        internal static double Rate(bool none, bool against) { return none ? Slide : against ? Counter : Start; }
+        public const double Full = 5.4, Still = Full * 0.275, Slow = Full * 0.6;
+        // Trainer tuning, m/s². Start in 100 ms. From a run the first accurate step is at
+        // 87 ms on release and 80 ms with the opposite key. Retain the old curve for saved paths.
+        const double Start = 54, Slide = 45, Counter = 49.5;
+        public bool Legacy;
+        internal static double Rate(bool none, bool against, bool legacy)
+        {
+            if (legacy) return none ? 40 : against ? 80 : 45;
+            return none ? Slide : against ? Counter : Start;
+        }
+        internal static double Limit(int keys) { return (keys & MoveKeys.Walk) != 0 ? Slow : Full; }
+        internal static double Threshold(bool legacy) { return legacy ? 1.4 : Still + 1e-9; }
 
         public double X, Vx;
 
-        public bool Exact { get { return Math.Abs(Vx) <= Still; } }
+        public bool Exact { get { return Math.Abs(Vx) <= Threshold(Legacy); } }
 
         /// <summary>Seconds until a shot is exact with the opposite key.</summary>
-        public static double StopTime(double speed) { return Math.Max(0, speed - Still) / Counter; }
+        public static double StopTime(double speed, bool legacy) { return Math.Max(0, speed - Threshold(legacy)) / Rate(false, true, legacy); }
 
         /// <summary>One step with these keys held.</summary>
         public void Move(int keys)
         {
             double x = ((keys & MoveKeys.Right) != 0 ? 1 : 0) - ((keys & MoveKeys.Left) != 0 ? 1 : 0);
-            double most = Rate(x == 0, Vx * x < 0) * Step, to = x * Full - Vx;
+            double most = Rate(x == 0, Vx * x < 0, Legacy) * Step, to = x * (Legacy ? Full : Limit(keys)) - Vx;
             // The opposite key stops first and only then goes the other way
             if (x != 0 && Vx * x < 0) to = -Vx;
             Vx += Math.Max(-most, Math.Min(most, to));
@@ -44,13 +46,16 @@ namespace AimTrainer.Core
     internal sealed class WalkPath
     {
         readonly float[] x, v;
+        public readonly bool Legacy;
+        public double Threshold { get { return Walker.Threshold(Legacy); } }
         public int Length { get { return x.Length; } }
 
         public WalkPath(RunRecord r, double lane)
         {
             int n = Math.Max(1, (int)Math.Floor(Math.Min(3700, r.Duration) / Walker.Step + 1e-6) + 1);
             x = new float[n]; v = new float[n];
-            Walker w = new Walker();
+            Legacy = r.Rules < WalkRun.Rules;
+            Walker w = new Walker { Legacy = Legacy };
             int keys = 0, next = 0;
             for (int i = 1; i < n; i++)
             {
@@ -73,7 +78,7 @@ namespace AimTrainer.Core
         public double X(double t) { return x[At(t)]; }
         /// <summary>To the right positive.</summary>
         public double Speed(double t) { return v[At(t)]; }
-        public bool Exact(int i) { return Math.Abs(v[i]) <= Walker.Still; }
+        public bool Exact(int i) { return Math.Abs(v[i]) <= (float)Threshold; }
         public bool Exact(double t) { return Exact(At(t)); }
     }
 
@@ -90,6 +95,23 @@ namespace AimTrainer.Core
         protected readonly TargetTrack[] pool;
 
         protected int keys, step;               // steps done so far
+        protected int footfalls;
+        double toNextStep = 0.62;
+
+        // A short first step, then roughly three steps per second at full speed.
+        // Sideways wall slides count only the distance along the wall. Walking stays quiet.
+        protected void Stride(double dx, double dz)
+        {
+            double distance = Math.Sqrt(dx * dx + dz * dz);
+            if (distance < Walker.Still * Walker.Step || (keys & MoveKeys.Walk) != 0)
+            {
+                toNextStep = 0.62;
+                return;
+            }
+            if (distance <= Walker.Slow * Walker.Step + 1e-10) return;
+            toNextStep -= distance;
+            if (toNextStep <= 0) { footfalls++; toNextStep += 1.64; }
+        }
         protected double now, last;             // last: time of the newest frame
         protected float aimYaw, aimPitch;
         protected bool over;
@@ -168,7 +190,8 @@ namespace AimTrainer.Core
 
         public void OnKeys(double at, int held)
         {
-            held &= d.Info.Walk == 1 ? MoveKeys.Left | MoveKeys.Right : MoveKeys.All;
+            held &= d.Info.Walk == 1 ? MoveKeys.Left | MoveKeys.Right | MoveKeys.Walk : MoveKeys.All;
+            if (rec.Rules == 1) held &= ~MoveKeys.Walk;
             if (over || held == keys) return;
             at = Quant(Math.Max(at, now));
             MoveTo(at);
@@ -219,6 +242,7 @@ namespace AimTrainer.Core
         public double Difficulty { get { return 1; } }
         public int BulletsFired { get { return 0; } }
         public int BulletsHit { get { return 0; } }
+        public bool LastHitHead { get { return rec.Clicks.Count > 0 && rec.Clicks[rec.Clicks.Count - 1].Head; } }
         public int GetMarks(BulletMark[] buffer) { return 0; }
         public void GetFlash(out LiveFlash flash) { flash = new LiveFlash(); }
 
@@ -269,7 +293,7 @@ namespace AimTrainer.Core
         static double Each(Drill d, RunOptions o) { return d.Fire > 0 ? PeekLimit + WaitHome : RunLimit + d.Life / Limit((o.Style ?? new TargetStyle()).SpeedScale); }
 
         /// <summary>For RunRecord.Rules: how walking works. Raise it when a number of Walker changes.</summary>
-        internal const int Rules = 1;
+        internal const int Rules = 2;
 
         // ---- the world ----
 
@@ -339,8 +363,10 @@ namespace AimTrainer.Core
         /// <summary>One step of the clock.</summary>
         protected override void Tick(double at)
         {
+            double old = me.X;
             me.Move(keys);
             WalkPath.Limit(ref me, d.Lane);
+            Stride(me.X - old, 0);
             if (t == null)
             {
                 if (at < nextAt || (peek && Math.Abs(me.X) > Home && at < nextAt + WaitHome)) return;
@@ -428,6 +454,9 @@ namespace AimTrainer.Core
             w = new LiveWalk();
             w.X = Between(last);
             w.Exact = me.Exact;
+            w.Speed = Math.Abs(me.Vx);
+            w.Footfalls = footfalls;
+            w.Walking = (keys & MoveKeys.Walk) != 0;
             w.Arrow = t == null || lit ? 0 : dead ? -Math.Sign(me.X) : seenAt < 0 ? side : 0;
             w.MovedShot = movedShot;
         }

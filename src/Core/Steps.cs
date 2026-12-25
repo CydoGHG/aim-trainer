@@ -83,7 +83,7 @@ namespace AimTrainer.Core
             int next = at;
             while (next < w.Length && next - at < 400 && !w.Exact(next)) next++;
             bool stood = next < w.Length && next - at < 400;
-            r.SlackMs = -(float)(stood ? 1000 * (next * Walker.Step - r.ShotT) : 1000 * Walker.StopTime(r.Speed));
+            r.SlackMs = -(float)(stood ? 1000 * (next * Walker.Step - r.ShotT) : 1000 * Walker.StopTime(r.Speed, w.Legacy));
             s.Early++;
             early.Add(-r.SlackMs);
         }

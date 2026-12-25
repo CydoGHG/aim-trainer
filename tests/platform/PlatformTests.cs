@@ -304,6 +304,7 @@ static class PlatformTests
                 CheckCue(model + "Pop", rate);
             }
             CheckCue("Ring", rate);
+            for (int i = 0; i < 4; i++) CheckCue("Step" + i, rate);
         }
         using (Sound sound = new Sound())
         {

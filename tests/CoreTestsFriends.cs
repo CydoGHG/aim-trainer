@@ -49,7 +49,7 @@ public static partial class CoreTests
             }
             return k.Play(run);
         }
-        if (id == "flash")
+        if (i.IsFlash)
         {
             FlashPlayer f = new FlashPlayer(seed);
             f.React = new double[] { 0.33, 0.26, 0.23, 0.2 }[kind];

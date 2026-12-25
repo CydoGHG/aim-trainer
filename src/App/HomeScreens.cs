@@ -339,7 +339,7 @@ namespace AimTrainer.App
         }
     }
 
-    public sealed class LibraryScreen : Screen
+    public sealed partial class LibraryScreen : Screen
     {
         string group;                               // null = all
         readonly List<string> groups;
@@ -389,92 +389,6 @@ namespace AimTrainer.App
             return n;
         }
 
-        public override void Draw(App a, Ui u)
-        {
-            if (u.Header("All drills", null)) { a.Home(); return; }
-            float x = u.X0, right = x + Ui.ContentW;
-            int li = a.RunSeconds <= 30 ? 0 : a.RunSeconds <= 60 ? 1 : 2;
-            li = u.Segments(new string[] { "30 s", "60 s", "2 min" }, li, right - 200, 32, 200, Theme.Low);
-            a.RunSeconds = li == 0 ? 30 : li == 1 ? 60 : 120;
-            a.Adaptive = u.Toggle("adaptive", a.Adaptive, right - 264, 36);
-            u.TextMid("Adaptive", right - 276, 48, Theme.Body, Theme.Muted, false, 1);
-
-            // Filter by group
-            float fx = x;
-            if (Filter(u, "All", group == null, ref fx)) group = null;
-            foreach (string g in groups) if (Filter(u, g, group == g, ref fx)) group = g;
-
-            if (u.Button("Own drills", x + 160, 28, 116, Theme.Mid, Kind.Normal)) { a.Go(new OwnDrillsScreen()); return; }
-
-            string hint = "Numbers are your best ranked runs: full length, normal size and speed.";
-            if (group == null) Overview(a, u, x, ref hint); else Rows(a, u, x);
-            if (a.Current == this) u.TextMid(hint, x, u.H - 28, Theme.Small, Theme.Faint);
-        }
-
-        static bool Filter(Ui u, string s, bool on, ref float x)
-        {
-            float w = u.TextW(s, Theme.Small, false) + 19;
-            bool over = u.Over(x, 88, w, Theme.Low);
-            u.Round(x, 88, w, Theme.Low, Theme.RoundControl, on ? Theme.Hover : Theme.Mix(Theme.Panel, Theme.Raised, u.Ease(x, 88, over)));
-            u.TextMid(s, x + w / 2, 104, Theme.Small, on || over ? Theme.Text : Theme.Muted, false, 0.5f);
-            x += w + 6;
-            return over && u.In.Pressed;
-        }
-
-        /// <summary>Everything at a glance: names and best scores in three even columns.</summary>
-        void Overview(App a, Ui u, float x, ref string hint)
-        {
-            const int columns = 4;
-            const float gap = 36, colW = (Ui.ContentW - (columns - 1) * gap) / columns, top = 144;
-            int[] cols = Split(groups, columns, 1.6f);
-            float longest = 0, used = 0;
-            for (int i = 0; i < groups.Count; i++)
-            {
-                used = (i > 0 && cols[i] != cols[i - 1] ? 0 : used) + Size(groups[i]) + 1.6f;
-                longest = Math.Max(longest, used);
-            }
-            // Rows are as high as the window allows, so a short list is not cramped and a long one still fits.
-            float row = Math.Max(24, Math.Min(32, (u.H - 48 - top) / longest));
-            used = 0;
-            for (int i = 0; i < groups.Count; i++)
-            {
-                string g = groups[i];
-                if (i > 0 && cols[i] != cols[i - 1]) used = 0;
-                float cx = x + cols[i] * (colW + gap), y = top + used * row;
-                u.Text(g, cx, y, Theme.Small, Theme.Faint);
-                y += row * 0.85f;
-                foreach (ScenarioInfo s in Scenarios.All)
-                {
-                    if (GroupOf(s) != g) continue;
-                    bool over = u.Over(cx - 12, y, colW + 24, row);
-                    if (over) { u.Round(cx - 12, y, colW + 24, row, Theme.RoundInner, Theme.Raised); hint = s.Blurb; }
-                    u.TextMid(s.Name, cx, y + row / 2, Theme.Body, Theme.Text);
-                    RunSummary best = s.IsWarmup ? null : a.Best(s.Id);
-                    if (best != null) u.TextMid(RoundView.Score(s, best), cx + colW, y + row / 2, Theme.Body, Theme.Muted, false, 1);
-                    if (over && u.In.Pressed) { Flows.Drill(a, s.Id, null); return; }
-                    y += row;
-                }
-                used += Size(g) + 1.6f;
-            }
-        }
-
-        /// <summary>One group with room to say what each drill is about.</summary>
-        void Rows(App a, Ui u, float x)
-        {
-            float y = 144;
-            foreach (ScenarioInfo s in Scenarios.All)
-            {
-                if (GroupOf(s) != group) continue;
-                bool over = u.Over(x, y, Ui.ContentW, 56);
-                u.Round(x, y, Ui.ContentW, 56, Theme.RoundControl, Theme.Mix(Theme.Panel, Theme.Raised, u.Ease(x, y, over)));
-                u.TextMid(s.Name, x + 24, y + 28, Theme.Body, Theme.Text, true);
-                u.TextMid(u.Fit(s.Blurb, 730, Theme.Body), x + 264, y + 28, Theme.Body, Theme.Muted);
-                RunSummary best = s.IsWarmup ? null : a.Best(s.Id);
-                if (!s.IsWarmup) u.TextMid(best == null ? "Not played yet" : RoundView.Score(s, best), x + Ui.ContentW - 24, y + 28, Theme.Body, best == null ? Theme.Faint : Theme.Text, false, 1);
-                if (over && u.In.Pressed) { Flows.Drill(a, s.Id, null); return; }
-                y += 64;
-            }
-        }
     }
 
     public sealed class LessonScreen : Screen

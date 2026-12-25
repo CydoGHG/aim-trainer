@@ -166,6 +166,9 @@ void main() {
             flashLens = Gl.Uniform(flashProgram, "uLens");
             flashModel = Gl.Uniform(flashProgram, "uModel");
             flashTrail = Gl.Uniform(flashProgram, "uTrail");
+            smokeProgram = Gl.Program("smoke", TargetVertex, SmokeFragment);
+            smokeLens = Gl.Uniform(smokeProgram, "uLens");
+            smokeUp = Gl.Uniform(smokeProgram, "uWorldUp");
             int stride = sizeof(Vertex);
             stream = new QuadStream(stride, 8192);
             Gl.Attrib(0, 3, Gl.FLOAT, false, stride, 0);
@@ -483,56 +486,6 @@ void main() {
             }
         }
 
-        /// <summary>
-        /// A cloud with the reach of the wall it stands for: its soft bumps end 0.25 degrees beside the sides, so nobody looks
-        /// hidden who is not, or the other way round.
-        /// </summary>
-        public void Smoke(float yawLeftDeg, float yawRightDeg, float pitchBottomDeg, float pitchTopDeg, uint color)
-        {
-            const double over = 0.25;
-            // A thin haze around it. Whoever stands in it can be seen and hit.
-            uint haze = (color & 0xFFFFFF) | 0x30000000;
-            for (int side = -1; side <= 1; side += 2)
-                for (int i = 0; pitchTopDeg - 1.5 - 3.1 * i > pitchBottomDeg; i++)
-                    Puff((side < 0 ? yawLeftDeg : yawRightDeg) - side * 1.6, pitchTopDeg - 1.5 - 3.1 * i, 2.5 + 0.5 * Math.Sin(2.1 * i + side), haze);
-            Occluder(yawLeftDeg, yawRightDeg, pitchBottomDeg, pitchTopDeg, color);
-            double wide = yawRightDeg - (double)yawLeftDeg;
-            for (int side = -1; side <= 1; side += 2)
-                for (int i = 0; pitchTopDeg - 0.4 - 1.5 * i > pitchBottomDeg; i++)
-                {
-                    double r = 1.5 + 0.45 * Math.Sin(2.4 * i + side);
-                    Puff((side < 0 ? yawLeftDeg : yawRightDeg) - side * (r - over), pitchTopDeg - 0.4 - 1.5 * i, r, color);
-                }
-            int top = (int)Math.Ceiling(wide / 1.7);
-            for (int i = 1; i < top; i++) Puff(yawLeftDeg + wide * i / top, pitchTopDeg - 0.5, 1.5 + 0.5 * Math.Sin(1.9 * i), color);
-            // Lighter from above, uneven inside. Always the same, so nothing in it moves.
-            uint light = (Shade(color, 1.5) & 0xFFFFFF) | 0x24000000, dark = (Shade(color, 0.6) & 0xFFFFFF) | 0x22000000;
-            for (int i = 0; i < 40; i++)
-            {
-                double a = i * 0.618034 % 1, r = 1.4 + 1.3 * (i * 0.381966 % 1), y = pitchTopDeg - r - (pitchTopDeg - pitchBottomDeg - 2 * r) * i / 40;
-                Puff(yawLeftDeg + r + (wide - 2 * r) * a, y, r, i % 3 == 2 ? dark : light);
-                Puff(yawLeftDeg + r + (wide - 2 * r) * a, y + 0.25 * r, 0.62 * r, i % 3 == 2 ? dark : light);
-            }
-        }
-
-        /// <summary>A flat round spot among the covers.</summary>
-        void Puff(double yaw, double pitch, double r, uint color)
-        {
-            const int n = 12;
-            V3 middle = View(Direction(yaw, pitch));
-            for (int i = 0; i < n; i++)
-            {
-                if (coverQuads == Capacity) throw new InvalidOperationException("Too many occluders in one frame");
-                Vertex* v = covers + 4 * coverQuads++;
-                Put(v, middle, color);
-                for (int k = 0; k < 3; k++)
-                {
-                    double a = -Math.PI * (2 * i + k) / n;
-                    Put(v + 1 + k, View(Direction(yaw + r * Math.Cos(a), pitch + r * Math.Sin(a))), color);
-                }
-            }
-        }
-
         /// <summary>A small diamond above a head, for friends.</summary>
         public void Mark(float yawDeg, float pitchDeg, float radiusDeg, uint color)
         {
@@ -594,6 +547,7 @@ void main() {
             Gl.DeleteBuffers(1, &b);
             Gl.DeleteProgram(program);
             Gl.DeleteProgram(flashProgram);
+            Gl.DeleteProgram(smokeProgram);
             Gl.DeleteProgram(roomProgram);
             Marshal.FreeHGlobal(new IntPtr(targets));
             Marshal.FreeHGlobal(new IntPtr(covers));

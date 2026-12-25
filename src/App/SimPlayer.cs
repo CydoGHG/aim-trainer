@@ -19,6 +19,9 @@ namespace AimTrainer.App
         public double Low = 0;
         /// <summary>Share of enemies with a body that are shot in the chest instead of the head.</summary>
         public double Chest = 0.35;
+        // Optional aim scatter in the example captures, in target radii. Correct it on the follow-up shot.
+        public double LandingNoise;
+        double scatterX, scatterY;
         /// <summary>Distance across and up to the target -> how far the way bends upwards, as a share of the distance.</summary>
         public Func<double, double, double> Bend;
         /// <summary>Extra seconds for a bend as high as the way is long.</summary>
@@ -163,7 +166,7 @@ namespace AimTrainer.App
             {
                 stepSeen = true;
                 brakeAt = t + Math.Max(0.1, Reaction + 0.02 * Gauss());
-                shootAt = brakeAt + 0.05 + ShotAfter + ShotSpread * Gauss();
+                shootAt = brakeAt + 0.082 + ShotAfter + ShotSpread * Gauss();
             }
             if (wall && g.State == TargetState.Waiting)
             {
@@ -307,12 +310,14 @@ namespace AimTrainer.App
                 targetId = s.Targets[at].Id;
                 phase = 0;
                 chest = s.Targets[at].Body && rng.NextDouble() < Chest;
+                if (LandingNoise > 0) { scatterX = Gauss() * LandingNoise; scatterY = Gauss() * LandingNoise; }
                 until = t + Math.Max(0.12, Reaction + 0.025 * Gauss());
                 return 0;
             }
             if (s.Hidden(at)) return 0;             // it went back behind the wall: wait
             LiveTarget g = s.Targets[at];
             if (chest) g.Pitch -= 3 * g.RadiusDeg;
+            if (LandingNoise > 0 && firedAt != targetId) { g.Yaw += (float)(g.RadiusDeg * scatterX); g.Pitch += (float)(g.RadiusDeg * scatterY); }
             if (phase == 0)
             {
                 if (t < until) return 0;

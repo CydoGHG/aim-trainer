@@ -30,6 +30,7 @@ public static partial class CoreTests
         CollectSteps(all);
         CollectRooms(all);
         CollectReview(all);
+        CollectBreakdown(all);
         CollectMovement(all);
         CollectSensAll(all);
         CollectFriends(all);

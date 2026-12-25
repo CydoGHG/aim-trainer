@@ -157,6 +157,7 @@ class WorkerTest(unittest.TestCase):
 
     def test_queries_use_indexes(self):
         self.fill(150)
+        self.assertEqual(self.rig.ask("GET", "/").status, 200)
         self.board(me=140)
         self.board("day-" + date(TODAY))
         self.course(140)
@@ -630,10 +631,82 @@ class WorkerTest(unittest.TestCase):
                 self.refused(self.rig.ask("POST", "/v1/admin/remove", self.admin(s), body), 403, "forbidden")
         self.assertEqual(len(self.board()["rows"]), 1)
 
+    # ---- public read-only leaderboard ----
+
+    def test_public_page(self):
+        empty = self.rig.ask("GET", "/")
+        self.assertEqual(empty.status, 200)
+        self.assertIn("text/html", empty.headers["content-type"])
+        self.assertEqual(empty.headers["cache-control"], "no-store")
+        self.assertIn("No scores yet", empty.body)
+        self.assertIn("Wide flicks", empty.body)
+        self.assertIn('href="?drill=flash"', empty.body)
+        self.assertIn('href="/online.json" download="online.json"', empty.body)
+        self.assertEqual(self.rig.query("SELECT COUNT(*) FROM players"), [(0,)])
+        head = self.rig.ask("HEAD", "/")
+        self.assertEqual((head.status, head.body), (200, ""))
+        nonce = re.search(r'<script nonce="([a-f0-9]+)">', empty.body)[1]
+        self.assertIn("'nonce-" + nonce + "'", empty.headers["content-security-policy"])
+        self.assertNotIn(nonce, head.headers["content-security-policy"])
+        self.assertEqual(self.submit(1, 960, "flash", name="<b>One & two</b>").status, 200)
+        self.assertEqual(self.submit(2, 1200, "flash", name="Faster").status, 200)
+        page = self.rig.ask("GET", "/").body
+        self.assertIn('<h2 id="name">Flash dodge</h2>', page)
+        self.fresh()
+        self.assertIn('<h2 id="name">Flash dodge</h2>', self.rig.ask("GET", "/").body)
+        self.assertNotIn("<b>One", page)
+        self.assertLess(page.index("Faster"), page.index("&lt;b&gt;One &amp; two&lt;/b&gt;"))
+        self.assertIn("1,200", page)
+        self.assertNotIn(ident(1), page)
+        self.assertNotIn(secret(1), page)
+        self.assertEqual(self.rig.ask("DELETE", "/v1/me", keys(2)).status, 200)
+        self.assertNotIn("Faster", self.rig.ask("GET", "/?drill=flash").body)
+        self.assertIn("No scores yet", self.rig.ask("GET", "/?drill=rooms").body)
+
+    def test_public_config_is_just_the_worker_origin(self):
+        self.rig.broken = True  # the file needs no database
+        config = self.rig.ask("GET", "/online.json?url=https://other.example", keys(1))
+        self.assertEqual(config.status, 200)
+        self.assertEqual(config.json, {"url": "https://board.test"})
+        self.assertIn("application/json", config.headers["content-type"])
+        self.assertEqual(config.headers["content-disposition"], 'attachment; filename="online.json"')
+        head = self.rig.ask("HEAD", "/online.json")
+        self.assertEqual((head.status, head.body), (200, ""))
+        self.assertEqual(head.headers["content-disposition"], config.headers["content-disposition"])
+        self.assertEqual(self.rig.ask("POST", "/online.json", {}, {}).status, 404)
+
+    def test_public_page_matches_drills_and_daily(self):
+        self.at(TODAY)
+        ids = re.findall(r"^\t(\w+): \{ max:", tool.DRILLS.read_text(encoding="utf-8"), re.M)
+        self.assertGreaterEqual(len(ids), 48)
+        for drill in ids:
+            page = self.rig.ask("GET", "/?drill=" + drill)
+            self.assertEqual(page.status, 200)
+            self.assertIn('href="?drill=' + drill + '" aria-current="page"', page.body)
+        self.assertEqual(self.submit(1, 2401, "range_easy").status, 200)
+        self.assertIn("24 <small>/ 30</small>", self.rig.ask("GET", "/?drill=range_easy").body)
+        self.assertEqual(self.play(3, TODAY, name="Daily only").status, 200)
+        for day in ("today", date(TODAY)):
+            self.assertIn("Daily only", self.rig.ask("GET", "/?day=" + day).body)
+        self.assertNotIn("Daily only", self.rig.ask("GET", "/?drill=" + daily_drill(TODAY)).body)
+        self.assertIn("No one posted", self.rig.ask("GET", "/?day=" + date(TODAY - 30)).body)
+        for query in ["drill=constructor", "drill=nope", "day=broken", "day=" + date(TODAY + 1), "day=" + date(TODAY - 31)]:
+            self.assertEqual(self.rig.ask("GET", "/?" + query).status, 404)
+
+    def test_public_page_failure_and_rate_limit(self):
+        self.rig.broken = True
+        page = self.rig.ask("GET", "/")
+        self.assertEqual(page.status, 503)
+        self.assertIn("Rankings are unavailable", page.body)
+        self.assertNotIn("INTERNAL DETAIL", page.body)
+        self.rig.reset(limits={"READS": 1})
+        self.assertEqual(self.rig.ask("GET", "/").status, 200)
+        self.assertEqual(self.rig.ask("GET", "/").status, 429)
+
     # ---- everything else ----
 
     def test_unknown_paths(self):
-        for method, path, status in [("GET", "/", 404), ("GET", "/v1/scores", 404), ("POST", "/v1/boards/micro", 405),
+        for method, path, status in [("POST", "/", 404), ("GET", "/v1/scores", 404), ("POST", "/v1/boards/micro", 405),
                                      ("GET", "/v1/admin/remove", 404), ("PUT", "/v1/me", 404), ("GET", "/v2/boards/micro", 404)]:
             self.assertEqual(self.rig.ask(method, path, {}, {} if method in ("POST", "PUT") else None).status, status, path)
 

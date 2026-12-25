@@ -18,8 +18,10 @@ shooting back off; such runs are not ranked.
 | `clutch` | Clutch, 1 against 3 | Three enemies from different angles, sometimes two at once. One hit and the round is lost |
 | `survival` | Survival | Faster and harder until the third miss. The score is how far you get |
 | `friend_foe` | Friend or enemy | Enemies and teammates differ in colour and in shape, so it also works for colour-blind players |
-| `smoke` | Smoke | Enemies step out of the edge of a smoke cloud for a short moment |
+| `smoke` | Smoke | Enemies briefly emerge from either side of spherical cover |
+| `smoke_tap` | Smoke one tap | One shot per peek, 20 peeks, the same curved cover as Smoke |
 | `flash` | Flash dodge | A flash flies in like in a tactical shooter. Look away before it pops, turn back and hit the head |
+| `flash_rush` | Flash rush | Each of eight flash cues appears twice. After every pop a target starts moving within 150–400 ms. |
 | `turn_around` | Turn around | Enemies beside and behind you; a small mark shows the side |
 | `memory` | Memory | Targets light up one after the other, then you hit them in that order |
 
@@ -42,6 +44,9 @@ with a note before the drill and a darker version in Settings.
 | `counter_strafe` | Counter-strafe | Move with A and D. Only shots while standing still are exact |
 | `peek_out` | Peek and shoot | Step out with A and D, shoot, step back before the enemy shoots |
 | `rooms` | Clear the rooms | Small rooms, walking with W, A, S and D |
+
+Hold Shift to walk in all three movement drills. Walking is quiet. Shots require slowing down below the
+accuracy threshold. The modifier and movement keys are configurable in **Settings → Movement**.
 
 Spray patterns feel like known rifles but are made by hand and marked as approximate. No names or art of a game are
 used as if they were official.

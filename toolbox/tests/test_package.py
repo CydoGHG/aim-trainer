@@ -310,6 +310,14 @@ class InstallerTest(unittest.TestCase):
         self.assertEqual(self.uninstall().returncode, 0)
         self.wait_gone(self.dir)
 
+    def test_installer_picks_up_the_shipped_leaderboard_without_a_flag(self):
+        source = package.online_file(os.path.join(package.ROOT, "assets"))
+        self.assertIsNotNone(source)
+        write(os.path.join(self.top, "app", "online.json"), read(source))
+        setup, _ = self.pack()
+        self.assertEqual(self.run_exe(setup).returncode, 0)
+        self.assertEqual(read(self.path("online.json")), read(source))
+
     def test_without_online_file(self):
         setup, text = self.pack()
         self.assertEqual(text.count("no online leaderboard"), 1)

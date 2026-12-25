@@ -78,6 +78,11 @@ namespace AimTrainer.Core
             {
                 Occluder w = walls[i];
                 if (aimPitch < w.PitchBottom || aimPitch > w.PitchTop) continue;
+                if (w.Spherical)
+                {
+                    if (Geo.Dist(w.CentreYaw, w.CentrePitch, aimYaw, aimPitch) <= w.Radius) return true;
+                    continue;
+                }
                 double middle = (w.YawLeft + (double)w.YawRight) / 2, off = aimYaw - middle;
                 off -= 360 * Math.Round(off / 360);
                 if (Math.Abs(off) <= (w.YawRight - (double)w.YawLeft) / 2) return true;

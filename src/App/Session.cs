@@ -47,13 +47,15 @@ namespace AimTrainer.App
         /// <summary>Walking drills: where the player is. Scan codes of the keys, in the order of AimTrainer.Core.MoveKeys.</summary>
         public LiveWalk Walk;
         public int[] MoveKeys = new AppSettings().MoveKeys;
+        public bool WalkByDefault;
+        int Movement { get { return WalkByDefault ? held ^ Core.MoveKeys.Walk : held; } }
         int held;
         public double Yaw, Pitch;
         public bool Scoped;
         public double Now;
         public int Hits, Misses;
         /// <summary>Set by Process when a click hit or missed; the screen reads and clears them.</summary>
-        public bool HitNow, MissNow;
+        public bool HitNow, HeadNow, MissNow;
 
         readonly double degPerCount, scopedDegPerCount;
         readonly bool scopeToggle, canScope;
@@ -106,7 +108,8 @@ namespace AimTrainer.App
             LiveTarget t = Targets[target];
             double wide = t.Body ? Hit.BodyReach(t.Pitch, t.RadiusDeg) : 0;
             for (int i = 0; i < CoverCount; i++)
-                if (t.Yaw - wide > Covers[i].YawLeft && t.Yaw + wide < Covers[i].YawRight && t.Pitch > Covers[i].PitchBottom && t.Pitch < Covers[i].PitchTop) return true;
+                if (Covers[i].Spherical ? SmokeCover.Hides(Covers[i], t.Yaw, t.Pitch, t.RadiusDeg, t.Shape, t.Body)
+                    : t.Yaw - wide > Covers[i].YawLeft && t.Yaw + wide < Covers[i].YawRight && t.Pitch > Covers[i].PitchBottom && t.Pitch < Covers[i].PitchTop) return true;
             return false;
         }
         public bool AllHidden
@@ -125,7 +128,7 @@ namespace AimTrainer.App
             if (running) return;
             start = Now <= 0 && pausedAt == 0 ? qpc : start + (qpc - pausedAt);
             running = true;
-            if (Run.Info.Walk > 0) Run.OnKeys(Now, held);
+            if (Run.Info.Walk > 0) Run.OnKeys(Now, Movement);
         }
 
         /// <summary>A key that changes before the run starts: whoever holds it down then walks at once.</summary>
@@ -157,7 +160,7 @@ namespace AimTrainer.App
             if (!running) return;
             double t = Clock.Seconds(e.Qpc - start);
             if (t < 0) return;
-            if (e.Key != 0) { if (Hold(ref e)) Run.OnKeys(t, held); return; }
+            if (e.Key != 0) { if (Hold(ref e)) Run.OnKeys(t, Movement); return; }
             if (e.Dx != 0 || e.Dy != 0)
             {
                 double k = Scoped ? scopedDegPerCount : degPerCount;
@@ -178,7 +181,7 @@ namespace AimTrainer.App
             {
                 bool on = Run.OnClick(t, (float)Yaw, (float)Pitch);
                 if (Run.Info.IsSpray) { }       // counted bullet by bullet, see Bullets
-                else if (on) { Hits++; HitNow = true; }
+                else if (on) { Hits++; HitNow = true; HeadNow |= Run.LastHitHead; }
                 else { Misses++; MissNow = true; }
             }
             if ((e.Buttons & InputEvent.LeftUp) != 0) Run.OnRelease(t);
