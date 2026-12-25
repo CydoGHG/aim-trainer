@@ -37,6 +37,8 @@ namespace AimTrainer.App
 
         /// <summary>A target that does not want to be shot yet: clearly there, clearly not teal.</summary>
         public const uint Waiting = 0xFF6B757B;
+        /// <summary>The flying flash, and what it turns the screen into: a light grey, or a dark one for sensitive eyes.</summary>
+        public const uint Orb = 0xFFF2EFE4, FlashLight = 0xFFBFC5C9, FlashDark = 0xFF353D43;
 
         public const uint Accent = 0xFF47CBA8;
         public const uint AccentHover = 0xFF70DBBC;

@@ -108,7 +108,7 @@ namespace AimTrainer.App
                     Add(Record("track_smooth", 60, "train", now.AddDays(-33 + i * 3), p, 2000 + i, null));
                 }
             }
-            string[] rest = { "react_simple", "range_medium", "angle_hold", "micro", "switch", "track_react", "speed_grid", "timing_strafe", "scope_flick", "peek", "react_peek" };
+            string[] rest = { "react_simple", "range_medium", "angle_hold", "micro", "switch", "track_react", "speed_grid", "timing_strafe", "scope_flick", "peek", "react_peek", "flash" };
             for (int i = 0; i < rest.Length; i++)
             {
                 SimPlayer p = new SimPlayer(300 + i);
@@ -202,6 +202,64 @@ namespace AimTrainer.App
 
         // ---- every state ----
 
+        static void Moves()
+        {
+            // A wrist that bends its way upwards, more so to one side, over ten runs that get straighter
+            Profile before = a.P, p = a.Data.CreateProfile("Alex");
+            p.Dpi = 800; p.Sens = 0.35; p.SettingsConfirmed = true;
+            a.Profiles.Add(p);
+            a.Use(p);
+            Show("75_movement_none", new MovementScreen("micro", a.Home));
+            for (int i = 0; i < 10; i++)
+            {
+                SimPlayer s = new SimPlayer(500 + i);
+                Random r = new Random(i);
+                double less = i * 0.004;
+                s.Over = 0.25; s.Under = 0.12;
+                s.Bend = delegate(double x, double y) { return (x < 0 && y > 0.4 * -x ? 0.16 : 0.09) - less + 0.05 * (r.NextDouble() - 0.5); };
+                s.Bend = Once(s.Bend);
+                Add(Record("wide_flick", 60, "train", now.AddDays(-20 + 2 * i), s, 5000 + i, null));
+            }
+            SimPlayer straight = new SimPlayer(600);
+            Add(Record("micro", 60, "train", now.AddDays(-1), straight, 5100, null));
+            RunRecord walk = Record("timing_strafe", 60, "train", now.AddDays(-1), straight, 5101, null);
+            Add(walk);
+            RunSummary last = p.History.Find(delegate(RunSummary s) { return s.RunId == "demowideflick5009train"; });
+            RunRecord run = a.Data.LoadRun(last.RunId);
+            RunAnalysis an = Analyzer.Analyze(run);
+            MovementScreen m = new MovementScreen(run, an, a.Home);
+            Show("75_movement_run", m);
+            m.Pick(1, -1); Shot("75_movement_last_runs");
+            m.Pick(1, 3); Shot("75_movement_up_left");
+            m.Pick(1, -1); Shot("75_movement_hover", null, a.U.X0 + 1000, 260);
+            for (int i = 0; i < 3; i++)
+            {
+                SimPlayer s = new SimPlayer(700 + i);
+                Random r = new Random(i);
+                s.Over = 0.1; s.Under = 0.05; s.BendSlow = 1;
+                s.Bend = Once(delegate(double x, double y) { return (x > 0 && y < -0.4 * x ? -0.24 : -0.08) + 0.08 * (r.NextDouble() - 0.5); });
+                Add(Record("flick_long", 60, "train", now.AddHours(-3 + i), s, 5200 + i, null));
+            }
+            Show("75_movement_costs", new MovementScreen("flick_long", a.Home));
+            m = new MovementScreen("flick_long", a.Home);
+            m.Pick(0, 7); Show("75_movement_large_bend", m);
+            m = new MovementScreen("flick_long", a.Home);
+            m.Pick(1, -1); Show("75_movement_all_drills", m);
+            Show("75_movement_straight", new MovementScreen("micro", a.Home));
+            Show("75_movement_moving", new MovementScreen("timing_strafe", a.Home));
+            Show("75_movement_tracking", new MovementScreen("track_smooth", a.Home));
+            Show("75_movement_progress", new ProgressScreen("wide_flick"));
+            a.Use(before);
+            a.Profiles.Remove(p);
+        }
+
+        /// <summary>Rolls its dice once for each flick, not at every report.</summary>
+        static Func<double, double, double> Once(Func<double, double, double> f)
+        {
+            double x0 = 0, y0 = 0, v = 0;
+            return delegate(double x, double y) { if (x != x0 || y != y0) { x0 = x; y0 = y; v = f(x, y); } return v; };
+        }
+
         static void All()
         {
             Show("01_setup_empty", new SetupScreen(null));
@@ -276,6 +334,23 @@ namespace AimTrainer.App
             Count("34_peek_hint", "react_peek");
             Flows.Drill(a, "react_peek", null);
             Shot("34_peek_ready");
+            Playing("35_peek_shot", "react_peek", null, 1, false, delegate(RunSession r) { return Shot(r, 0.15); }, Asleep);
+            Playing("35_peek_late", "react_peek", null, 1, false, delegate(RunSession r) { return r.Run.LastLateMs > 60 && Has(r, TargetState.Waiting); }, Made(1.15, 105, 0));
+            Playing("36_flash_orb", "flash", null, 1, false, delegate(RunSession r) { return r.Flash.Flying && Math.Abs(r.Flash.Yaw) < 8 && Math.Abs(r.Yaw) < 5; }, Stares);
+            Playing("36_flash_away", "flash", null, 1, false, delegate(RunSession r) { return r.Flash.Flying && Math.Abs(r.Yaw) > 60; });
+            Playing("36_flash_blind", "flash", null, 1, false, delegate(RunSession r) { return r.Flash.Cover > 0.9; }, Stares);
+            Playing("36_flash_fading", "flash", null, 1, false, delegate(RunSession r) { return r.Flash.Cover > 0.3 && r.Flash.Cover < 0.5 && r.Run.RoundsDone > 0 && Out(r) > 1; }, Stares);
+            Playing("36_flash_enemy", "flash", null, 5, false, delegate(RunSession r) { return Out(r) > 1.5 && r.Run.LastMs > 0; });
+            a.Settings.DarkFlash = true;
+            Playing("36_flash_dark", "flash", null, 1, false, delegate(RunSession r) { return r.Flash.Cover > 0.9; }, Stares);
+            a.Settings.DarkFlash = false;
+            Count("36_flash_hint", "flash");
+            Flows.Drill(a, "flash", null);
+            Shot("36_flash_ready");
+            a.Settings.HoldFire = true;
+            Flows.Drill(a, "flash", null);
+            Shot("36_flash_ready_calm");
+            a.Settings.HoldFire = false;
             Playing("29_play_range", "range_easy", null, 3, false);
             Playing("29_play_hold", "angle_hold", null, 2, false);
             Playing("29_play_corners", "site_clear", null, 3, false);
@@ -322,6 +397,7 @@ namespace AimTrainer.App
             SimPlayer below = new SimPlayer(57);
             below.Low = 3;
             Result("45_result_peek_low", Record("react_peek", 60, "train", now, below, 57, null));
+            FlashShots();
             ReplayScreen each = new ReplayScreen(peeking, Analyzer.Analyze(peeking), a.Home);
             Show("55_replay_peek_enemy", each);
             each.Seek(0.6);
@@ -359,6 +435,7 @@ namespace AimTrainer.App
             OnlineShots();
 
             SensShots(p);
+            Moves();
 
             foreach (TrainingProgram t in Training.Programs) if (t.Id == "valorant") { p.ProgramId = t.Id; p.ProgramStartedUtc = now.AddDays(-1); }
             Add(Record("peek", 60, "train", now.AddMinutes(-20), new SimPlayer(60), 60, null));
@@ -382,6 +459,43 @@ namespace AimTrainer.App
             a.Profiles.Add(two);
             Show("90_home_long_name", new HomeScreen());
             Show("91_profiles", new ProfilesScreen());
+        }
+
+        static readonly SimPlayer Asleep = Made(0.95, 105, 0), Stares = Made(0.24, 0, 0);
+
+        static SimPlayer Made(double reaction, double turn, double late)
+        {
+            SimPlayer p = new SimPlayer(77);
+            p.Reaction = reaction; p.Turn = turn; p.TurnLate = late;
+            return p;
+        }
+
+        /// <summary>An enemy fired so many seconds ago.</summary>
+        static bool Shot(RunSession r, double since) { return r.Run.ShotAt >= 0 && r.Now - r.Run.ShotAt >= since; }
+
+        static void FlashShots()
+        {
+            SimPlayer late = Made(0.24, 105, 0.3), wide = Made(0.2, 170, 0), good = Made(0.19, 100, 0);
+            good.Chest = wide.Chest = 0; good.Over = 0.05;
+            RunRecord r = Record("flash", 60, "train", now, late, 80, null);
+            Result("45_result_flash_late", r);
+            Result("45_result_flash_far", Record("flash", 60, "train", now, wide, 81, null));
+            Result("45_result_flash_good", Record("flash", 60, "train", now, good, 82, null));
+            ReplayScreen p = new ReplayScreen(r, Analyzer.Analyze(r), a.Home);
+            Show("55_replay_flash", p);
+            p.SetFilter(3);
+            p.Seek(0.7);
+            Shot("55_replay_flash_part");
+            Show("61_progress_flash_one", new ProgressScreen("flash"));
+            int runs = a.P.History.Count;
+            for (int i = 0; i < 7; i++)
+            {
+                SimPlayer s = Made(0.27 - 0.01 * i, 130 - 4 * i, 0.3 - 0.05 * i);
+                RunRecord k = Record("flash", 60, "train", now.AddDays(-14 + 2 * i), s, 90 + i, null);
+                a.P.History.Add(Analyzer.Summarize(k, Analyzer.Analyze(k)));
+            }
+            Show("61_progress_flash", new ProgressScreen("flash"));
+            a.P.History.RemoveRange(runs, a.P.History.Count - runs);
         }
 
         static void OnlineShots()
@@ -484,8 +598,12 @@ namespace AimTrainer.App
             return (t.Yaw < 0 ? t.Yaw - s.Covers[0].YawRight : s.Covers[1].YawLeft - t.Yaw) / t.RadiusDeg;
         }
 
-        static void Playing(string name, string id, RunOptions o, double seconds, bool pause, Predicate<RunSession> when)
+        static void Playing(string name, string id, RunOptions o, double seconds, bool pause, Predicate<RunSession> when) { Playing(name, id, o, seconds, pause, when, null); }
+
+        static void Playing(string name, string id, RunOptions o, double seconds, bool pause, Predicate<RunSession> when, SimPlayer who)
         {
+            SimPlayer usual = sim;
+            if (who != null) { sim = who; a.Input = who; who.Wait(usual.Now > who.Now ? Clock.Seconds(usual.Now - who.Now) : 0); }
             PlayScreen p = Start(id, o);
             int frames = 0;     // a run takes about 7500
             while (!p.IsRunning || p.Session.Now < seconds || (p.Session.AllHidden && !Has(p.Session, TargetState.Waiting)) || !when(p.Session))
@@ -497,6 +615,9 @@ namespace AimTrainer.App
             }
             if (pause) { a.U.In.Escape = true; a.Frame(); }
             Shot(name);
+            if (who == null) return;
+            usual.Wait(Math.Max(0, Clock.Seconds(who.Now - usual.Now)));
+            sim = usual; a.Input = usual;
         }
 
         static bool Has(RunSession s, TargetState state)

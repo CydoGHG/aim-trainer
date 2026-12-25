@@ -40,6 +40,7 @@ namespace AimTrainer.Core
 
         public static void Write(RunAnalysis a, RunExtras x)
         {
+            if (a.Flash != null) { Flash(a); Sort(a); return; }
             bool tracking = a.Tracking != null && a.Tracking.MeanErrorDeg > 0;
             bool flicks = a.Flicks.Count >= MinFlicks;
             if (flicks) Flicks(a, x);
@@ -65,6 +66,11 @@ namespace AimTrainer.Core
                 f.Severity = 0;
                 a.Findings.Add(f);
             }
+            Sort(a);
+        }
+
+        static void Sort(RunAnalysis a)
+        {
             // Biggest problem first, strengths last, otherwise in the order written.
             List<Finding> sorted = new List<Finding>();
             foreach (Finding f in a.Findings)
@@ -112,10 +118,12 @@ namespace AimTrainer.Core
                     F("In {0} of {1} peeks you shot before you could have seen anyone. Every wait is random, so let them come.", r.FalseStarts, r.Played));
             if (r.Missed >= 3 && r.Missed >= 0.2 * r.Played)
                 Add(a, "peek_missed", 0.1 + 1.2 * r.Missed / r.Played, "First shot beside them",
-                    F("{0} of {1} enemies got away after you had shot at them. One sure shot beats three quick ones.", r.Missed, r.Played));
+                    F("You shot at {0} of {1} enemies without hitting them. One sure shot beats three quick ones.", r.Missed, r.Played));
             if (late >= 3 && late >= 0.2 * r.Played)
-                Add(a, "peek_late", 0.1 + 1.2 * late / r.Played, "Gone before your shot",
-                    F("{0} of {1} enemies were back behind the wall before you shot.", late, r.Played));
+                Add(a, "peek_late", 0.1 + 1.2 * late / r.Played, r.ShotFirst >= 0.5 * late ? "They shoot first" : "Gone before your shot",
+                    r.ShotFirst == 0 ? F("{0} of {1} enemies were back behind the wall before you shot.", late, r.Played)
+                        : F("In {0} of {1} peeks you had not fired when they shot or left.", late, r.Played)
+                            + (r.LateMs > 0 ? F(" Your shot came about {0:0.00} s after theirs.", r.LateMs / 1000) : ""));
             if (r.ReactionCount >= 8 && r.ReactionMs > SlowMs)
                 Add(a, "slow_reaction", (r.ReactionMs - NormalMs) / 250, "Slow reaction",
                     F("It takes you {0:0} ms from the first glimpse until your hand answers. About 200 to 300 ms is common.", r.ReactionMs) + Delay);
@@ -131,6 +139,51 @@ namespace AimTrainer.Core
             if (r.Hit >= 8 && r.Heads >= 0.5 * r.Hit)
                 Good(a, "heads", "Good head shots", F("{0} of your {1} hits were on the head.", r.Heads, r.Hit));
             if (r.Hit >= 0.93 * r.Played) Good(a, "none_away", "Hardly anyone got away", F("You hit {0} of {1} enemies.", r.Hit, r.Played));
+        }
+
+        /// <summary>Flash dodge names one thing only: the one that costs the most.</summary>
+        static void Flash(RunAnalysis a)
+        {
+            FlashSummary f = a.Flash;
+            RoundsResult r = a.Rounds;
+            if (r.Played < 8 || f.Flashes < 5)
+            {
+                Finding few = Make("too_short", 0, "Not enough to judge yet", "Play all rounds and you get a real breakdown.", a.ScenarioId, false);
+                few.Severity = 0;
+                a.Findings.Add(few);
+                return;
+            }
+            int caught = f.Flashes - f.Dodged, enemies = r.Played - r.LeaveShown, off = r.Bodies + r.Missed, hasty = r.FalseStarts + r.WrongShots;
+            string[] id = { "flash_late", "flash_far", "flash_back", "flash_head", "false_start" };
+            double[] cost = {
+                f.BlindMs >= 250 && caught >= 3 ? 0.15 + f.BlindMs / 1500.0 : 0,
+                f.Turns >= 5 && f.TurnDeg > 130 ? 0.25 + (f.TurnDeg - 130) / 160 : 0,
+                f.Turns >= 5 && f.TurnDeg <= 130 && f.BackMs > 650 ? 0.2 + (f.BackMs - 650) / 800 : 0,
+                off >= 3 && off >= 0.25 * enemies ? 0.1 + (double)off / enemies : 0,
+                hasty >= 3 ? 0.1 + 1.5 * hasty / r.Played : 0 };
+            int most = 0;
+            for (int i = 1; i < id.Length; i++) if (cost[i] > cost[most]) most = i;
+            if (cost[most] > 0)
+            {
+                f.Focus = id[most];
+                string title = "Shooting too soon", text = F("In {0} of {1} rounds you shot before anyone was there. Sometimes nobody comes, so shoot only at what you see.", hasty, r.Played);
+                if (most == 0)
+                {
+                    title = "Turned away too late";
+                    text = F("{0} of {1} flashes caught you, on average {2:0.0} s blind. ", caught, f.Flashes, f.BlindMs / 1000)
+                        + (f.Turns < 5 ? "You mostly did not turn away at all. Turn as soon as you see the orb." : "Turn at the first sight of the orb, not when you know where it goes.");
+                }
+                else if (most == 1) { title = "Turned too far"; text = F("You turn about {0:0} degrees away. {1:0} are enough, and the way back is much shorter then.", f.TurnDeg, AimTrainer.Core.Flash.SafeDeg + 10); }
+                else if (most == 2) { title = "Slow way back"; text = F("After the flash it takes you {0:0.00} s until you look at the gap again. Start back the moment it goes off.", f.BackMs / 1000); }
+                else if (most == 3)
+                {
+                    title = "Missed the head";
+                    text = F("{0} of {1} enemies were hit in the body or not at all by your shots. Turn back at head height, stop, then shoot once.", off, enemies);
+                }
+                Add(a, id[most], cost[most], title, text);
+            }
+            if (f.Dodged >= 0.8 * f.Flashes) Good(a, "flash_dodged", "Flashes dodged", F("{0} of {1} flashes hardly touched you.", f.Dodged, f.Flashes));
+            if (r.Hit >= 0.7 * enemies) Good(a, "heads", "Good head shots", F("{0} of {1} enemies went down with a hit on the head.", r.Hit, enemies));
         }
 
         static void Height(RunAnalysis a, RunExtras x)
@@ -364,6 +417,9 @@ namespace AimTrainer.Core
                 case "false_start": return List("react_simple", "react_choice", "react_gonogo");
                 case "wrong_target": return List("react_gonogo", "react_choice", "react_simple");
                 case "peek_missed": return List("one_tap", "micro", "range_easy");
+                case "flash_late": return List("react_simple", "react_peek", "flash");
+                case "flash_far": case "flash_back": return List("flick_long", "wide_flick", "flash");
+                case "flash_head": return List("one_tap", "range_easy", "micro");
                 case "peek_late": return List("react_simple", "speed_single", "reflex");
                 case "one_side": return List("peek", "wide_flick", "react_peek");
                 case "uneven_reaction": return List("react_simple", "reflex", "react_choice");

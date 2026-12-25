@@ -11,7 +11,7 @@
 
 | | |
 |---|---|
-| **35 drills** in nine groups | flicking, micro adjusting, switching, tracking, speed, click timing, scoped aim, reaction, tactical |
+| **36 drills** in ten groups | flicking, micro adjusting, switching, tracking, speed, click timing, scoped aim, reaction, tactical, situations |
 | **Sensitivity finder** | about five minutes, blind, and it tells you why |
 | **Every flick measured** | too far, too short, off to the side, late or shaky, with a slow-motion replay |
 | **Six games** | Valorant, CS2, Apex Legends, Overwatch 2, Fortnite, Rainbow Six Siege |
@@ -71,11 +71,18 @@ The averages are over the tests that gave an answer.
 | ![Corner clearing: a target behind one of four walls](docs/readme/corners.png) | ![Reaction test with a bar for every try](docs/readme/reaction.png) |
 | **Peek reaction: enemies swing out from behind a wall** | **Time to hit, reaction and heads for every peek** |
 | ![Peek reaction: a figure steps out from behind the left wall](docs/readme/peek-reaction.png) | ![Result of 15 peeks with a bar for each](docs/readme/peek-result.png) |
+| **Flash dodge: look away in time, turn back, hit the head** | **How late you turned, how long you were blind** |
+| ![Flash dodge: a small bright orb flies in over the walls](docs/readme/flash.png) | ![Result of 16 rounds with a flash, with what to work on](docs/readme/flash-result.png) |
 | **Head range with 30 heads, three difficulties** | **Scoped aim with your game's scopes** |
 | ![Head range: 23 of 30 heads](docs/readme/range.png) | ![Aiming through a scope](docs/readme/scope.png) |
 
-There are warm-ups of 3, 6 and 10 minutes, one for tactical shooters and one made for you, and training programmes with
-a goal for each day.
+In Peek reaction and Flash dodge the enemies shoot back, and you see how late you were. You can turn that off in Settings;
+such runs are not ranked. The flash is one soft change to grey, never two within 4 seconds, and Settings has a darker one
+for sensitive eyes. Its flight paths and times are made by hand and only roughly like the ones in a game.
+
+There are warm-ups of 3, 6 and 10 minutes, one for tactical shooters, one for the first bullet and one made for you, and
+training programmes with a goal for each day. While you play the programme "First bullet", the coach looks at your first
+shots before anything else.
 
 <details>
 <summary><b>All drills</b></summary>

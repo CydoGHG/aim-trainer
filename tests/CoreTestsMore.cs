@@ -21,6 +21,7 @@ public static partial class CoreTests
         Add(l, "coach: gives up on a drill that does not help", NotHelping);
         Add(l, "lessons: one for every finding", AllLessons);
         Add(l, "training: warm-ups and programmes", Routines);
+        Add(l, "training: first bullet", FirstBullet);
         Add(l, "training: today", TodayPlan);
         Add(l, "codes: round trip and tampering", Codes);
         Add(l, "storage: round trip", StorageRoundTrip);
@@ -264,7 +265,7 @@ public static partial class CoreTests
     {
         string[] ids = { "overshoot", "undershoot", "off_axis", "slow_reaction", "hesitation", "many_corrections", "curved_path", "low_accuracy",
             "vanished", "early_click", "late_click", "low_tracking", "tracking_lag", "tracking_ahead", "shaky_tracking", "slow_turns",
-            "false_start", "wrong_target", "uneven_reaction", "crosshair_height", "peek_missed", "peek_late", "one_side" };
+            "false_start", "wrong_target", "uneven_reaction", "crosshair_height", "peek_missed", "peek_late", "one_side", "flash_late", "flash_far", "flash_back", "flash_head" };
         foreach (string id in ids)
         {
             Lesson l = Lessons.Get(id);
@@ -311,6 +312,40 @@ public static partial class CoreTests
         True(last.ScenarioId == "scope_flick" && last.Options.OpticId == "rifle" && last.Options.Style.Shape == TargetShape.Cube, "warm-up for the weak skill");
         True(mine.TotalSeconds >= 240 && mine.TotalSeconds <= 360, "{0} s", mine.TotalSeconds);
         True(Training.WarmupFor(new Profile()).TotalSeconds == 360, "new player");
+    }
+
+    static void FirstBullet()
+    {
+        Routine w = Training.FirstBulletWarmup;
+        True(w.TotalSeconds >= 240 && w.TotalSeconds <= 300 && Scenarios.Get(w.Steps[0].ScenarioId).IsWarmup && !w.Steps[w.Steps.Count - 1].Options.Style.ChangesDifficulty, "{0} s", w.TotalSeconds);
+        True(new List<TrainingProgram>(Training.Programs).Exists(delegate(TrainingProgram t) { return t.Id == Training.FirstBullet; }), "programme");
+
+        // Slow and overshooting: normally the slow start comes first, in the programme the landing.
+        Profile p = new Profile();
+        for (int d = 1; d < 5; d++)
+        {
+            RunSummary r = Past("one_tap", d, 60); r.AccuracyPct = 70; r.OvershootPct = 24; r.MedianReactionMs = 480; p.History.Add(r);
+            r = Past("switch", d, 30); r.AccuracyPct = 92; p.History.Add(r);
+            p.History.Add(Past("track_smooth", d, 70));
+        }
+        CoachReport usual = Coach.Report(p);
+        True(usual.TopFindings[0].Id == "slow_reaction" && usual.Weakest == Skill.Switching && usual.NextScenarioId == "switch", "usual: {0}, {1}", usual.TopFindings[0].Id, usual.NextScenarioId);
+        p.ProgramId = Training.FirstBullet; p.ProgramStartedUtc = DateTime.UtcNow.AddDays(-1);
+        CoachReport c = Coach.Report(p);
+        True(c.Headline == "Work on your first shot" && c.TopFindings[0].Id != "slow_reaction" && c.NextScenarioId == c.TopFindings[0].TrainScenarioId, "{0}: {1}", c.Headline, c.TopFindings[0].Id);
+        Note("{0} | {1}", c.Headline, c.Why);
+        True(Training.Today(p, DateTime.Now).Warmup.Id == "warmup_first", "its own warm-up");
+
+        RunAnalysis a = new RunAnalysis();
+        a.ScenarioId = "wide_flick";
+        foreach (string id in new string[] { "slow_reaction", "overshoot" })
+        {
+            Finding f = new Finding(); f.Id = id; f.Severity = id == "overshoot" ? 0.3f : 0.6f; f.Title = f.Detail = id;
+            a.Findings.Add(f);
+        }
+        True(Coach.AfterRound(p, a)[0].FindingId == "overshoot" && a.Findings[0].Id == "slow_reaction", "after a round, without changing the analysis");
+        p.ProgramId = null;
+        True(Coach.AfterRound(p, a)[0].FindingId == "slow_reaction", "without the programme nothing changes");
     }
 
     static void TodayPlan()

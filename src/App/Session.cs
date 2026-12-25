@@ -36,6 +36,7 @@ namespace AimTrainer.App
         /// <summary>Walls the targets hide behind, in peeking drills.</summary>
         public readonly Occluder[] Covers = new Occluder[16];
         public int CoverCount;
+        public LiveFlash Flash;
         public double Yaw, Pitch;
         public bool Scoped;
         public double Now;
@@ -73,6 +74,7 @@ namespace AimTrainer.App
             fields.StartedUtc = DateTime.UtcNow;
             TargetCount = Run.GetTargets(Targets);
             CoverCount = Run.GetOccluders(Covers);
+            Run.GetFlash(out Flash);
         }
 
         /// <summary>Scoped sensitivities depend on the game, so they are stored as "Valorant_marshal".</summary>
@@ -159,6 +161,7 @@ namespace AimTrainer.App
             Run.Advance(Now);
             TargetCount = Run.GetTargets(Targets);
             CoverCount = Run.GetOccluders(Covers);
+            Run.GetFlash(out Flash);
         }
 
         public RunRecord Finish(double pollingHz)

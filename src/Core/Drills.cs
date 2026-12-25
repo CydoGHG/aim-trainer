@@ -58,6 +58,15 @@ namespace AimTrainer.Core
         /// shoulder peeks, in shuffled order. SignalMin and SignalMax are then the wait before one starts to move.
         /// </summary>
         public bool Figure;
+        /// <summary>
+        /// Figure: a flash flies in before the enemy, see Flash.cs. SignalMin and SignalMax are then the wait before the orb. Two
+        /// rounds of 16 have no flash and two no enemy.
+        /// </summary>
+        public bool Flash;
+        /// <summary>Points rule: a hit on the body gets 25 points and is no win.</summary>
+        public bool HeadOnly;
+        /// <summary>Above 0: an enemy that has been visible this long shoots the player.</summary>
+        public double Fire;
         /// <summary>Points rule: a hit after this many seconds or later gets nothing for speed.</summary>
         public double SlowAt;
         /// <summary>
@@ -160,9 +169,10 @@ namespace AimTrainer.Core
                 Skill.Reaction, 1.7, 0, 0, 16, 7, 0.55), 1.5, 0.3, 0.5), 0.8, 2.2);
             choice.Layout = Layout.Corners; choice.Choices = 4; choice.SlowAt = 1.5;
             d.Add(ByCount(choice, 16, ScoreRule.Points, 45));
-            Drill peeks = Signal(Brief(With(Flick("react_peek", "Peek reaction", "Someone peeks out, left or right. Shoot the moment you see them, head or body. Shooting too soon loses the peek. " + Delay,
+            Drill peeks = Signal(Brief(With(Flick("react_peek", "Peek reaction", "Someone peeks out, left or right. Shoot the moment you see them, head or body. Shooting too soon loses the peek, and if you wait too long they shoot first. " + Delay,
                 Skill.Reaction, 0.8, 0, 0, 12, 0.3, 0.45), Layout.Peek, Motion.Peek), 1.5, 0.5, 0.8), 0.8, 3.6);
             peeks.Figure = peeks.Level = peeks.Info.IsPeek = peeks.Info.CanAdapt = true;
+            peeks.Fire = 1.15;
             d.Add(ByCount(peeks, 15, ScoreRule.Reaction, 50));
             d.Add(Brief(Flick("reflex", "Reflex", "Targets pop up without warning and vanish again. Be quick.",
                 Skill.Reaction, 1.5, 5, 22, 26, 12, 24), 1.0, 0.3, 1.0));
@@ -188,6 +198,14 @@ namespace AimTrainer.Core
             tap.OneShot = true;
             d.Add(tap);
 
+            // Situations
+            Drill flash = Signal(Brief(With(Flick("flash", "Flash dodge", "A flash flies in. Look away before it goes off, turn back and hit the head. Sometimes there is no flash, sometimes nobody comes.",
+                Skill.Reaction, 0.8, 0, 0, 12, 0.3, 0.62), Layout.Peek, Motion.Peek), 2.6, 0.5, 0.8), 0.6, 1.8);
+            flash.Figure = flash.Flash = flash.HeadOnly = flash.Info.IsFlash = flash.Info.CanAdapt = true;
+            flash.Leaves = 2; flash.Fire = flash.SlowAt = 1.3;
+            flash.Info.Group = "Situations";
+            d.Add(ByCount(flash, 16, ScoreRule.Points, 80));
+
             // Warm-up
             d.Add(Warm(Flick("warm_flick", "Easy flicks", "Large targets, short way. Loosen up, no hurry.",
                 Skill.Flicking, 2.6, 6, 20, 24, 10, 60)));
@@ -203,6 +221,7 @@ namespace AimTrainer.Core
                 if (x.Info.Group == null) x.Info.Group = x.Info.IsWarmup ? "Warm-up" : Coach.Name(x.Info.Skill);
                 if (x.Info.IsTracking) x.Info.ScoreRule = ScoreRule.Tracking;
                 if (x.Info.Rounds == 0) x.Info.CanAdapt = true;
+                x.Info.ShootsBack = x.Fire > 0;
                 x.Info.MaxScore = Scoring.MaxScore(x, x.Info.Rounds);
             }
 

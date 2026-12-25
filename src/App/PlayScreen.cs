@@ -17,6 +17,11 @@ namespace AimTrainer.App
         /// <summary>Draws room and targets as seen from the given aim. Allocates nothing.</summary>
         public void Scene(LiveTarget[] targets, int count, Occluder[] covers, int coverCount, float vfov, double yaw, double pitch, SceneColors c)
         {
+            Scene(targets, count, covers, coverCount, new LiveFlash(), vfov, yaw, pitch, c);
+        }
+
+        public void Scene(LiveTarget[] targets, int count, Occluder[] covers, int coverCount, LiveFlash flash, float vfov, double yaw, double pitch, SceneColors c)
+        {
             Begin3D(vfov, yaw, pitch);
             for (int i = 0; i < count; i++)
             {
@@ -25,6 +30,7 @@ namespace AimTrainer.App
                 if (t.Body) D3.Body(t.Yaw, t.Pitch, t.RadiusDeg, color, c.Outline, c.OutlineColor);
                 D3.Target(t.Shape, t.Yaw, t.Pitch, t.RadiusDeg, color, c.Outline, c.OutlineColor);
             }
+            if (flash.Flying) D3.Sphere(flash.Yaw, flash.Pitch, 0.6f, Theme.Orb);
             for (int i = 0; i < coverCount; i++) D3.Occluder(covers[i].YawLeft, covers[i].YawRight, covers[i].PitchBottom, covers[i].PitchTop, Theme.Cover);
             End3D();
         }
@@ -86,7 +92,8 @@ namespace AimTrainer.App
         uint cross;
         long lastFrame;
         bool resumed;
-        readonly char[] digits = new char[16];
+        readonly char[] digits = new char[24];
+        int pops;
         string scopeText;
 
         public PlayScreen(PlaySpec spec, Action<RunRecord> onDone, Action onQuit)
@@ -115,6 +122,8 @@ namespace AimTrainer.App
         void Prepare(App a)
         {
             if (spec.Seed == 0) spec.Seed = a.NextSeed();
+            spec.Options.HoldFire = a.Settings.HoldFire;
+            pops = 0;
             run = new RunSession(spec, a.P, a.Settings.ScopeToggle, a.Win.RefreshHz);
             colors = new SceneColors(spec.Options.Style);
             cross = a.CrosshairArgb;
@@ -185,6 +194,7 @@ namespace AimTrainer.App
                 run.Advance(now);
                 if (run.HitNow) { a.Play(SoundId.Hit); run.HitNow = false; }
                 if (run.MissNow) { a.Play(SoundId.Miss); run.MissNow = false; }
+                if (run.Flash.Pops != pops) { pops = run.Flash.Pops; a.Play(SoundId.Flash); }
                 double dt = Clock.Seconds(now - lastFrame);
                 lastFrame = now;
                 float want = run.Scoped ? scopeFov : hipFov;
@@ -192,7 +202,7 @@ namespace AimTrainer.App
                 if (Math.Abs(fov - want) < 0.05f) fov = want;
             }
 
-            a.Scene(run.Targets, run.TargetCount, run.Covers, run.CoverCount, fov, run.Yaw, run.Pitch, colors);
+            a.Scene(run.Targets, run.TargetCount, run.Covers, run.CoverCount, run.Flash, fov, run.Yaw, run.Pitch, colors);
             float cx = u.W / 2, cy = u.H / 2;
             if (run.Scoped && zoom >= ScopeViewFrom)
             {
@@ -204,6 +214,9 @@ namespace AimTrainer.App
                 a.D2.Rect(cx - 0.5f, cy + 14, 1, r - 14, 0xC0000000);
             }
             a.Crosshair(cx, cy, a.Settings.CrosshairSize, cross);
+
+            if (run.Flash.Cover > 0) a.D2.Rect(0, 0, u.W, u.H, Theme.Alpha(a.Settings.DarkFlash ? Theme.FlashDark : Theme.FlashLight, (float)run.Flash.Cover));
+            if (run.Run.ShotAt >= 0) ShotEdge(a, u, run.Now - run.Run.ShotAt);
 
             if (state == State.Running || state == State.Count || state == State.Paused) Hud(a, u);
             if (state == State.Running)
@@ -242,6 +255,39 @@ namespace AimTrainer.App
 
         // ---- on top of the view ----
 
+        /// <summary>The player was shot: the edge of the view turns warm for a moment and fades. Nothing in the middle changes.</summary>
+        static void ShotEdge(App a, Ui u, double since)
+        {
+            const float strip = 5;
+            const int strips = 22;
+            float s = (float)(Math.Min(1, since / 0.08) * Math.Max(0, 1 - since / 0.9)) * 0.34f;
+            if (s <= 0) return;
+            for (int i = 0; i < strips; i++)
+            {
+                float f = 1 - i / (float)strips, d = i * strip;
+                uint c = Theme.Alpha(Theme.Over, s * f * f);
+                a.D2.Rect(d, d, u.W - 2 * d, strip, c);
+                a.D2.Rect(d, u.H - d - strip, u.W - 2 * d, strip, c);
+                a.D2.Rect(d, d + strip, strip, u.H - 2 * (d + strip), c);
+                a.D2.Rect(u.W - d - strip, d + strip, strip, u.H - 2 * (d + strip), c);
+            }
+        }
+
+        const string tooLate = " s too late";
+
+        static string Lost(TryEnd e)
+        {
+            switch (e)
+            {
+                case TryEnd.TooSoon: return "Too soon";
+                case TryEnd.Missed: return "Missed";
+                case TryEnd.WrongShot: return "Nobody was there";
+                case TryEnd.LeftAlone: return "Nobody came";
+                case TryEnd.Body: return "Not the head";
+                default: return "Too late";
+            }
+        }
+
         void Hud(App a, Ui u)
         {
             // Digits go into a reused buffer, so no strings are made.
@@ -265,10 +311,21 @@ namespace AimTrainer.App
             double score = run.Run.LiveScore;
             n = Append(run.Run.Info.ScoreRule == ScoreRule.Count ? RoundView.Hits(score) : (int)Math.Round(score), 1, 0);
             a.D2.Text(digits, n, cx + 16, 18, Theme.Lead, Theme.Accent, TextAlign.Left, FontWeight.Semibold);
-            if (run.Run.Info.ScoreRule != ScoreRule.Reaction || run.Run.RoundsDone == 0) return;
+            if ((run.Run.Info.ScoreRule != ScoreRule.Reaction && !run.Run.Info.IsFlash) || run.Run.RoundsDone == 0) return;
             // Stays until the next round is over: anything else that changes on the screen could be taken for the signal.
             TryEnd last = run.Run.LastEnd;
-            if (last != TryEnd.Hit) { u.Text(last == TryEnd.TooSoon ? "Too soon" : last == TryEnd.Missed ? "Missed" : "Too late", cx, u.H * 0.68f, Theme.Title, Theme.Over, true, 0.5f); return; }
+            if (last == TryEnd.Shot && run.Run.LastLateMs >= 5)
+            {
+                // "0.12 s too late"
+                int late = (int)Math.Round(run.Run.LastLateMs / 10);
+                n = Append(late / 100, 1, 0);
+                digits[n++] = '.';
+                n = Append(late % 100, 2, n);
+                for (int i = 0; i < tooLate.Length; i++) digits[n++] = tooLate[i];
+                a.D2.Text(digits, n, cx, u.H * 0.68f, Theme.Title, Theme.Over, TextAlign.Center, FontWeight.Semibold);
+                return;
+            }
+            if (last != TryEnd.Hit) { u.Text(Lost(last), cx, u.H * 0.68f, Theme.Title, last == TryEnd.LeftAlone ? Theme.Text : Theme.Over, true, 0.5f); return; }
             n = Append((int)Math.Round(run.Run.LastMs), 1, 0);
             digits[n++] = ' '; digits[n++] = 'm'; digits[n++] = 's';
             a.D2.Text(digits, n, cx, u.H * 0.68f, Theme.Title, Theme.Text, TextAlign.Center, FontWeight.Semibold);
@@ -320,7 +377,9 @@ namespace AimTrainer.App
             const float w = 560, pad = 36;
             bool byCount = info.Rounds > 0;
             float blurb = u.ParaH(info.Blurb, w - 2 * pad, Theme.Body);
-            float h = 398 + blurb + (optic != null ? 58 : 0) - (info.CanAdapt ? 0 : 48);
+            const string soft = "The screen turns grey, softly and at least 4 seconds apart. If your eyes are sensitive to light, use the darker flash or skip this drill.";
+            float note = info.IsFlash ? u.ParaH(soft, w - 2 * pad, Theme.Small) + 60 : 0;
+            float h = 398 + note + blurb + (optic != null ? 58 : 0) - (info.CanAdapt ? 0 : 48);
             float x = (u.W - w) / 2, y = (u.H - h) / 2, r = x + w - pad;
             u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
             x += pad;
@@ -346,6 +405,16 @@ namespace AimTrainer.App
                 u.TextMid("gets harder or easier as you play", x + 76, ry, Theme.Small, Theme.Faint);
                 bool ad = u.Toggle("adaptive", spec.Options.Adaptive, r - 44, ry - 12);
                 if (ad != spec.Options.Adaptive) { spec.Options.Adaptive = a.Adaptive = ad; spec.Options.StartDifficulty = ad ? a.StartDifficulty(info.Id) : 1; changed = true; }
+            }
+
+            if (info.IsFlash)
+            {
+                ry += 48;
+                u.TextMid("Darker flash", x, ry, Theme.Body, Theme.Text);
+                bool dark = u.Toggle("darkflash", a.Settings.DarkFlash, r - 44, ry - 12);
+                if (dark != a.Settings.DarkFlash) { a.Settings.DarkFlash = dark; a.SaveSettings(); }
+                u.Para(soft, x, ry + 20, w - 2 * pad, Theme.Small, Theme.Muted);
+                ry += note - 48;
             }
 
             ry += 48;
@@ -385,6 +454,7 @@ namespace AimTrainer.App
 
             string why = info.IsWarmup ? "Warm-up, not ranked." : spec.Options.Adaptive ? "Not ranked, because the difficulty changes."
                 : spec.Options.Style.ChangesDifficulty ? "Not ranked, because target size or speed is changed."
+                : info.ShootsBack && spec.Options.HoldFire ? "Not ranked, because enemies don't shoot back (Settings)."
                 : !byCount && spec.Seconds != info.DefaultSeconds ? "Not ranked. Only " + Num.Short(info.DefaultSeconds, 0) + " s runs count for the leaderboard." : null;
             if (why != null) u.Text(why, x, y + h - 114, Theme.Small, Theme.Faint);
             if (changed) { Prepare(a); }

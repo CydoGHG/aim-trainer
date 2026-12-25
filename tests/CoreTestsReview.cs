@@ -23,6 +23,7 @@ public static partial class CoreTests
         Add(l, "storage: old on-target colour", OldHotColor);
         Add(l, "storage: two open copies", TwoCopies);
         Add(l, "storage: many programs at once", ManyPrograms);
+        Add(l, "storage: reading while another program saves", ReadWhileSaving);
     }
 
     static readonly string[] FlickDrills = { "wide_flick", "flick_vertical", "flick_long", "micro", "speed_single", "scope_flick",
@@ -318,6 +319,33 @@ public static partial class CoreTests
         return 0;
     }
 
+    static void ReadWhileSaving()
+    {
+        string dir = Folder("reading");
+        try
+        {
+            Store s = new Store(dir);
+            Profile p = s.CreateProfile("Kim");
+            for (int i = 0; i < 20; i++) p.History.Add(Past("micro", i, 50));
+            bool stop = false;
+            Exception wrong = null;
+            int saves = 0, reads = 0, missing = 0;
+            System.Threading.Thread t = new System.Threading.Thread(delegate()
+            {
+                try { while (!System.Threading.Volatile.Read(ref stop)) { s.SaveProfile(p); saves++; } }
+                catch (Exception e) { wrong = e; }
+            });
+            t.Start();
+            // As many as it takes for a good number of saves in between, however busy the computer is
+            try { while (wrong == null && (reads < 300 || System.Threading.Volatile.Read(ref saves) < 300)) { if (new Store(dir).LoadProfiles().Count != 1) missing++; reads++; } }
+            finally { System.Threading.Volatile.Write(ref stop, true); t.Join(); }
+            Note("{0} reads during {1} saves: the profile was missing {2} times", reads, saves, missing);
+            True(wrong == null, "saving failed: {0}", wrong);
+            True(missing == 0, "missing {0} times", missing);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
     static void ManyPrograms()
     {
         string dir = Folder("many");
@@ -332,7 +360,7 @@ public static partial class CoreTests
                 o.UseShellExecute = false;
                 l.Add(Process.Start(o));
             }
-            foreach (Process x in l) { True(x.WaitForExit(60000), "hangs"); True(x.ExitCode == 0, "exit code {0}", x.ExitCode); }
+            foreach (Process x in l) { True(x.WaitForExit(300000), "hangs"); True(x.ExitCode == 0, "exit code {0}", x.ExitCode); }
             int n = s.LoadProfiles()[0].History.Count;
             Note("4 programs saved 15 runs each at the same time: {0} on disk", n);
             True(n == 60, "{0} of 60 runs", n);

@@ -31,7 +31,7 @@ namespace AimTrainer.App
         readonly float[] pts = new float[1200];
 
         // peeks: the same view as for flicks, told in other words
-        readonly bool peeks;
+        readonly bool peeks, flash;
         readonly List<FlickResult> items;
         const double Before = 0.35;     // seconds shown before the enemy can be seen
         readonly float[] body = new float[14];
@@ -46,6 +46,7 @@ namespace AimTrainer.App
             rec = r; an = a; this.back = back;
             tracking = Scenarios.Get(r.ScenarioId).IsTracking;
             peeks = a.Peeks.Count > 0;
+            flash = a.Flash != null;
             items = peeks ? PeekItems(r, a) : a.Flicks;
             if (tracking) { PrepareTracking(); return; }
             // Start with a flick worth looking at.
@@ -81,7 +82,9 @@ namespace AimTrainer.App
                 f.PrimaryEndT = p.ReactionMs > 0 ? k.VisibleT + p.ReactionMs / 1000 : k.EndT;
                 k.PositionAt(k.EndT, out f.TargetYaw, out f.TargetPitch);
                 f.TargetRadius = k.RadiusDeg;
-                f.Class = p.End == TryEnd.Hit ? FlickClass.Clean : p.End == TryEnd.TooSoon ? FlickClass.Overshoot : p.End == TryEnd.TooLate ? FlickClass.Undershoot : FlickClass.OffAxis;
+                f.Class = p.End == TryEnd.Hit || p.End == TryEnd.LeftAlone ? FlickClass.Clean : p.End == TryEnd.TooSoon || p.End == TryEnd.WrongShot ? FlickClass.Overshoot
+                    : p.End == TryEnd.TooLate || p.End == TryEnd.Shot ? FlickClass.Undershoot : FlickClass.OffAxis;
+                foreach (FlashTrack o in r.Flashes) if (o.TargetId == k.Id) f.StartT = Math.Min(f.StartT, o.SpawnT);
                 l.Add(f);
             }
             return l;
@@ -90,7 +93,7 @@ namespace AimTrainer.App
         string NameOf(FlickClass c)
         {
             if (!peeks) return Ui.ClassName(c);
-            return c == FlickClass.Clean ? "Hit" : c == FlickClass.Overshoot ? "Too soon" : c == FlickClass.Undershoot ? "Too late" : "Missed";
+            return c == FlickClass.Clean ? (flash ? "Won" : "Hit") : c == FlickClass.Overshoot ? "Too soon" : c == FlickClass.Undershoot ? "Too late" : flash ? "Not the head" : "Missed";
         }
 
         public int Selected { get { return selected; } }
@@ -173,7 +176,99 @@ namespace AimTrainer.App
             }
             cx = (minX + maxX) / 2; cy = (minY + maxY) / 2;
             span = Math.Max(Math.Max(maxX - minX, (maxY - minY) * 2.1f), f.TargetRadius * 5);
+            if (flash)
+            {
+                // Room to see the way back
+                foreach (FlashTrack o in rec.Flashes) if (o.TargetId == f.TargetId) orb = o;
+                if (orb != null && orb.TargetId != f.TargetId) orb = null;
+                sentence = Explain(an.Flashes[i]);
+                return;
+            }
             sentence = peeks ? Explain(an.Peeks[i], Aim(i)) : Explain(f);
+        }
+
+        FlashTrack orb;         // of the selected round, null without one
+
+        static string Explain(FlashResult f)
+        {
+            string s;
+            switch (f.End)
+            {
+                case TryEnd.Hit: s = "Head hit, " + Num.F(f.HeadMs, 0) + " ms after the enemy showed."; break;
+                case TryEnd.Body: s = "You hit the body. Only the head is a clean win here."; break;
+                case TryEnd.LeftAlone: s = "Nobody came, and you didn't fall for it."; break;
+                case TryEnd.WrongShot: s = "You shot, but nobody was there."; break;
+                case TryEnd.TooSoon: s = "You shot before anyone was there."; break;
+                case TryEnd.Shot: s = f.LateMs > 0 ? "The enemy shot first. You were " + Num.F(f.LateMs / 1000, 2) + " s too late." : "The enemy shot first."; break;
+                default: s = "The enemy got away."; break;
+            }
+            if (!f.HasFlash) return s + " There was no flash this time.";
+            if (f.Behind) return s + " The flash went off behind a wall and could not blind you.";
+            if (!f.Turned) return s + " You did not look away and were blind for " + Num.F(f.BlindMs / 1000, 1) + " s.";
+            if (f.BlindMs < 1000 * Flash.Dodged) return s + " You had looked away in time" + (f.AwayMs > 0 ? ", " + Num.F(f.AwayMs / 1000, 2) + " s before the flash." : ".");
+            return s + " You turned " + Num.F(-f.AwayMs / 1000, 2) + " s too late and were blind for " + Num.F(f.BlindMs / 1000, 1) + " s.";
+        }
+
+        void FlashNumbers(out string[] names, out string[] vals)
+        {
+            FlashResult f = an.Flashes[selected];
+            string none = "\u2013";
+            string[] kind = { "quick and close", "slow curve", "high throw" };
+            names = new string[] { "Flash", "Safe before it", "Turned away", "Blind for", "Looking back after", "Until the head hit", "Crosshair height" };
+            vals = new string[] { !f.HasFlash ? "none" : f.Behind ? "behind a wall" : kind[(int)f.Kind], !f.Turned || f.Behind ? none : f.AwayMs >= 0 ? Num.F(f.AwayMs / 1000, 2) + " s" : Num.F(-f.AwayMs / 1000, 2) + " s too late",
+                f.HasFlash ? Num.F(f.TurnDeg, 0) + "\u00B0" : none, f.HasFlash ? Num.F(f.BlindMs / 1000, 2) + " s" : none, f.BackMs > 0 ? Num.F(f.BackMs / 1000, 2) + " s" : none, f.HeadMs > 0 ? Num.F(f.HeadMs, 0) + " ms" : none,
+                !f.HasEnemy || f.End == TryEnd.TooSoon ? none : Math.Abs(f.HeightDeg) < 0.1f ? "at head height" : Num.F(Math.Abs(f.HeightDeg), 1) + "\u00B0 " + (f.HeightDeg > 0 ? "above" : "below") + " the head" };
+        }
+
+        /// <summary>The round along a time line: how far the view was turned away, the flash, the blindness and the enemy.</summary>
+        void FlashView(Ui u, float x, float y, float w, float h)
+        {
+            u.Round(x, y, w, h, Theme.RoundPanel, Theme.Panel);
+            FlashResult f = an.Flashes[selected];
+            TargetTrack k = Track(f.TargetId);
+            float px = x + 58, pw = w - 82, top = y + 40, foot = y + h - 62, ph = foot - top;
+            float most = 100;
+            for (int i = 0; i < N; i++) most = Math.Max(most, Math.Abs(ax[i]));
+            most = Math.Min(180, (float)Math.Ceiling(most / 20) * 20);
+            Func<double, float> at = delegate(double s) { return px + (float)(Math.Max(0, Math.Min(1, (s - t0) / (t1 - t0))) * pw); };
+            Func<float, float> deg = delegate(float d) { return foot - Math.Min(1, Math.Abs(d) / most) * ph; };
+            if (f.HasEnemy && k.VisibleT < k.EndT)
+            {
+                float e0 = at(k.VisibleT);
+                u.Rect(e0, top, at(k.EndT) - e0, ph, Theme.Alpha(Theme.Accent, 0.13f));
+                u.Text("enemy", Math.Min(e0 + 6, px + pw - 44), top + 4, Theme.Tiny, Theme.Accent);
+            }
+            if (orb != null && f.HasFlash)
+            {
+                float p = at(orb.PopT);
+                const int parts = 40;
+                for (int i = 0; i < parts && f.BlindMs > 0; i++)
+                {
+                    double s0 = f.BlindMs / 1000.0 * i / parts, s1 = f.BlindMs / 1000.0 * (i + 1) / parts;
+                    float b0 = at(orb.PopT + s0), b1 = at(orb.PopT + s1);
+                    if (b1 > b0) u.Rect(b0, top, b1 - b0, ph, Theme.Alpha(Theme.FlashLight, 0.45f * (float)Flash.Cover(f.BlindMs / 1000, (s0 + s1) / 2)));
+                }
+                u.Rect(p, top - 6, 2, ph + 6, Theme.Orb);
+                u.Text("flash", p, top - 24, Theme.Tiny, Theme.Orb, false, 0.5f);
+                for (float dx = px; dx < px + pw; dx += 9) u.Rect(dx, deg((float)Flash.SafeDeg), 5, 1, Theme.Faint);
+                u.Text("safe above this line", px + pw, deg((float)Flash.SafeDeg) - 18, Theme.Tiny, Theme.Faint, false, 1);
+            }
+            u.Rect(px, foot, pw, 1, Theme.Line);
+            for (int d = 0; d <= most; d += most > 120 ? 40 : 20) u.TextMid(d + "\u00B0", px - 8, deg(d), Theme.Tiny, Theme.Faint, false, 1);
+            double play = Math.Min(t, t1);
+            int n = 0;
+            for (int i = 0; i < N && t0 + (t1 - t0) * i / (N - 1) <= play + 1e-9; i++) { pts[2 * n] = px + pw * i / (N - 1); pts[2 * n + 1] = deg(ax[i]); n++; }
+            if (n > 1) u.Lines(pts, n, 2.5f, Theme.Text);
+            foreach (ClickEvent c in rec.Clicks)
+            {
+                if (c.T < t0 || c.T > play) continue;
+                float cx = at(c.T), cy = deg(c.Yaw);
+                if (c.Hit) { u.Ring(cx, cy, 8, 2, c.Head ? Theme.Accent : Theme.Warn); u.Circle(cx, cy, 2.5f, c.Head ? Theme.Accent : Theme.Warn); }
+                else { u.Line(cx - 5, cy - 5, cx + 5, cy + 5, 2, Theme.Warn); u.Line(cx - 5, cy + 5, cx + 5, cy - 5, 2, Theme.Warn); }
+            }
+            if (k.ShotT > 0) { u.Rect(at(k.ShotT), top, 2, ph, Theme.Over); u.Text("they shoot", at(k.ShotT) - 5, top + 4, Theme.Tiny, Theme.Over, false, 1); }
+            for (double s = 0; s <= t1 - t0; s += 0.5) u.Text(Num.F(s, 1) + " s", at(t0 + s), foot + 7, Theme.Tiny, Theme.Faint, false, 0.5f);
+            u.TextMid("How far you look away from the gap", x + 16, y + h - 16, Theme.Tiny, Theme.Muted);
         }
 
         /// <summary>Crosshair above (+) or below (-) the head at the moment the enemy shows.</summary>
@@ -193,6 +288,7 @@ namespace AimTrainer.App
             {
                 case TryEnd.Hit: s = "You hit the " + (p.Head ? "head " : "body ") + Num.F(p.HitMs, 0) + " ms after the first part came out."; break;
                 case TryEnd.TooSoon: return "You shot before you could have seen anyone. The wait is random, so let them come.";
+                case TryEnd.Shot: s = p.LateMs > 0 ? "The enemy shot first. You were " + Num.F(p.LateMs / 1000, 2) + " s too late." : "The enemy shot first."; break;
                 case TryEnd.TooLate: s = "The enemy was gone again before you shot."; break;
                 default: s = "Your shot missed, and the enemy got away."; break;
             }
@@ -259,7 +355,7 @@ namespace AimTrainer.App
 
         public override void Draw(App a, Ui u)
         {
-            if (u.Header(Scenarios.Get(rec.ScenarioId).Name + (tracking ? ", replay" : peeks ? ", every peek" : ", every flick"), null)) { back(); return; }
+            if (u.Header(Scenarios.Get(rec.ScenarioId).Name + (tracking ? ", replay" : flash ? ", every round" : peeks ? ", every peek" : ", every flick"), null)) { back(); return; }
             double dt = lastTime < 0 ? 0 : Math.Min(0.1, a.Time - lastTime);
             lastTime = a.Time;
             if (playing)
@@ -337,23 +433,23 @@ namespace AimTrainer.App
             float top = sy + rows * 22 + 14;
             FlickResult f = items[selected];
             float ph = u.H - top - 188;
-            PathView(a, u, f, x, top, 690, ph);
+            if (flash) FlashView(u, x, top, 690, ph); else PathView(a, u, f, x, top, 690, ph);
             SpeedView(u, f, x, top + ph + 12, 690, 100);
             Controls(u, x, u.H - 58);
-            u.TextMid("Left and right arrow: other " + (peeks ? "peeks" : "flicks"), x + 690, u.H - 38, Theme.Small, Theme.Faint, false, 1);
+            u.TextMid("Left and right arrow: other " + (flash ? "rounds" : peeks ? "peeks" : "flicks"), x + 690, u.H - 38, Theme.Small, Theme.Faint, false, 1);
 
             // In words and numbers
             float rx = x + 730, y = top + 2, rw = 390;
             u.Marker(f.Class, rx + 7, y + 11, 6.5f, Ui.ClassColor(f.Class));
             u.Text(NameOf(f.Class), rx + 24, y, Theme.Lead, Theme.Text, true);
-            u.Text((peeks ? "Peek " : "Flick ") + (selected + 1) + " of " + items.Count, rx + rw, y + 3, Theme.Small, Theme.Faint, false, 1);
+            u.Text((flash ? "Round " : peeks ? "Peek " : "Flick ") + (selected + 1) + " of " + items.Count, rx + rw, y + 3, Theme.Small, Theme.Faint, false, 1);
             y += 36;
             y += u.Para(sentence, rx, y, rw, Theme.Lead, Theme.Text) + 18;
             string[] names = { "Distance", "Reaction", "First movement", "Corrections", "On target before the shot", "Whole time", "Top speed", "Straightness" };
             string[] vals = { Num.F(f.DistanceDeg, 1) + "\u00B0 " + Direction(f.DirectionDeg), Num.F(f.ReactionMs, 0) + " ms", Num.F(f.PrimaryMs, 0) + " ms",
                 f.Corrections + (f.Corrections > 0 ? ", " + Num.F(f.CorrectionMs, 0) + " ms" : ""), Num.F(f.HesitationMs, 0) + " ms", Num.F(f.TotalMs, 0) + " ms",
                 Num.F(f.PeakSpeedDegS, 0) + "\u00B0/s", Num.F(f.PathEfficiency * 100, 0) + "%" };
-            if (peeks) PeekNumbers(f, out names, out vals);
+            if (flash) FlashNumbers(out names, out vals); else if (peeks) PeekNumbers(f, out names, out vals);
             for (int i = 0; i < names.Length && y + 32 < u.H - 24; i++)
             {
                 u.Divider(rx, y, rw);

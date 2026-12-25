@@ -18,6 +18,8 @@ public static partial class CoreTests
         Add(l, "peeks: findings and suggestions", PeekFindings);
         Add(l, "peeks: adaptive", PeekAdaptive);
         Add(l, "peeks: run files, new and old", PeekFiles);
+        Add(l, "shooting back: when, how late, and what it costs", ShotBack);
+        Add(l, "shooting back: can be turned off, then not ranked", ShotBackOff);
     }
 
     static RunRecord Idle(int seed, RunOptions o)
@@ -48,7 +50,7 @@ public static partial class CoreTests
                     for (int seed = 0; seed < 4; seed++)
                     {
                         RunOptions o = Look(shape);
-                        o.Style.SizeScale = size; o.Style.SpeedScale = speed;
+                        o.Style.SizeScale = size; o.Style.SpeedScale = speed; o.HoldFire = true;     // or they leave earlier
                         RunRecord r = Idle(seed, o);
                         True(r.Occluders.Count == 2 && r.Targets.Count == 15, "two walls, 15 enemies");
                         foreach (TargetTrack t in r.Targets)
@@ -130,7 +132,8 @@ public static partial class CoreTests
         List<double> waits = new List<double>();
         for (int seed = 0; seed < 60; seed++)
         {
-            RunRecord r = Idle(seed, new RunOptions());
+            RunOptions calm = new RunOptions(); calm.HoldFire = true;
+            RunRecord r = Idle(seed, calm);
             int left = 0, tight = 0, wide = 0, shoulder = 0;
             double last = 0;
             for (int i = 0; i < 15; i++)
@@ -297,7 +300,8 @@ public static partial class CoreTests
     static void PeekEnds()
     {
         LiveTarget[] live = new LiveTarget[1];
-        IScenarioRun run = New("react_peek", 60, 4);
+        RunOptions calm = new RunOptions(); calm.HoldFire = true;
+        IScenarioRun run = Scenarios.Create("react_peek", 60, 4, GameId.Valorant, calm);
         int stage = -1;
         double seen = 0;
         TryEnd[] want = { TryEnd.TooSoon, TryEnd.TooSoon, TryEnd.Missed, TryEnd.TooLate, TryEnd.Hit };
@@ -490,5 +494,102 @@ public static partial class CoreTests
             Same(old, s.LoadRun("roldhold"), "old run saved again");
         }
         finally { Directory.Delete(dir, true); }
+    }
+
+    static void ShotBack()
+    {
+        // The fourth version of the run file still loads, with the same score.
+        string dir = Folder("shots");
+        try
+        {
+            Store s = new Store(dir);
+            Directory.CreateDirectory(Path.Combine(dir, "runs"));
+            File.WriteAllBytes(Path.Combine(dir, "runs", "roldpeek.run"), Convert.FromBase64String(OldRun4));
+            RunRecord old = s.LoadRun("roldpeek");
+            True(old != null, "version 4: {0}", string.Join("; ", s.LoadWarnings.ToArray()));
+            True(old.Samples.Count == OldSamples4 && old.Targets.Count == OldTargets4 && !old.HoldFire && Scenarios.IsRanked(old), "version 4 lost something");
+            True(old.Targets.TrueForAll(delegate(TargetTrack t) { return t.ShotT == 0; }), "nobody shot back then");
+            Near(Analyzer.Analyze(old).Score, OldScore4, 0, "old score");
+
+            // A player who shoots a chosen time after the first glimpse: right on time, a bit late, or never.
+            int shot = 0, away = 0, hits = 0;
+            double first = 9, last = 0, worst = 0;
+            foreach (double wait in new double[] { 0.7, 1.4, 9 })
+                for (int seed = 0; seed < 6; seed++)
+                {
+                    LiveTarget[] live = new LiveTarget[1];
+                    IScenarioRun run = New("react_peek", 60, seed);
+                    double seen = 0, clicked = 0, told = -1;
+                    List<double> late = new List<double>();
+                    for (int k = 1; !run.Finished; k++)
+                    {
+                        double t = k * 0.001;
+                        int before = run.RoundsDone;
+                        run.Advance(t);
+                        if (run.ShotAt != told) { told = run.ShotAt; True(Math.Abs(told - t) <= 0.0011 && seen > 0, "told at once"); first = Math.Min(first, told - seen); last = Math.Max(last, told - seen); }
+                        if (run.GetTargets(live) == 0 || live[0].State == TargetState.Waiting) { seen = 0; continue; }
+                        if (seen == 0) { seen = t; clicked = 0; }
+                        bool dead = told > seen;
+                        if ((clicked > 0 && !dead) || t < seen + wait) continue;
+                        clicked = t;
+                        bool hit = run.OnClick(t, live[0].Yaw, live[0].Pitch);
+                        True(!hit || !dead, "a hit after being shot");
+                        if (!dead || run.RoundsDone == before) continue;       // the head can be behind the wall again
+                        True(run.LastEnd == TryEnd.Shot && run.RoundsDone == before + 1, "over with the shot: {0}", run.LastEnd);
+                        worst = Math.Max(worst, Math.Abs(run.LastLateMs - 1000 * (t - told)));
+                        late.Add(1000 * (t - told));
+                    }
+                    double score = run.LiveScore;
+                    RunRecord r = run.Finish();
+                    RunAnalysis a = Analyzer.Analyze(r);
+                    Near(a.Score, score, 0, "live score");
+                    True(a.Peeks.Count == 15 && a.Peeks.FindAll(delegate(PeekResult p) { return p.End == TryEnd.Shot; }).Count == a.Rounds.ShotFirst, "every round counted");
+                    int early = r.Clicks.FindAll(delegate(ClickEvent c) { return !c.Late; }).Count;
+                    True(a.Shots == early && a.Hits == a.Rounds.Hit, "late shots are no misses");
+                    late.Sort();
+                    if (late.Count > 0) Near(a.Rounds.LateMs, (late[(late.Count - 1) / 2] + late[late.Count / 2]) / 2, 0.2, "how late"); else True(a.Rounds.LateMs == 0, "never shot");
+                    if (wait > 1) True(Found(a, "peek_late"), "says so");
+                    if (wait > 1 && seed == 0) Note(a.Findings.Find(delegate(Finding f) { return f.Id == "peek_late"; }).Detail);
+                    shot += a.Rounds.ShotFirst; hits += a.Rounds.Hit; away += a.Rounds.TooLate - a.Rounds.ShotFirst;
+                    s.SaveRun(Named(r, "rshot" + seed));
+                    Same(r, s.LoadRun(r.Id), "saved");
+                }
+            Note("they shoot {0:0.00} to {1:0.00} s after the first glimpse; {2} hits, {3} times shot, {4} got away; lateness off by {5:0.000} ms at most", first, last, hits, shot, away, worst);
+            True(first > 0.95 && last < 1.35 && shot > 100 && worst < 0.01, "times");
+        }
+        finally { Directory.Delete(dir, true); }
+
+        // The better the player, the sooner they shoot.
+        double[] time = new double[2];
+        foreach (double d in new double[] { 0.3, 3 })
+        {
+            RunOptions o = new RunOptions(); o.Adaptive = true; o.StartDifficulty = d;
+            IScenarioRun run = Scenarios.Create("react_peek", 60, 2, GameId.Valorant, o);
+            for (int k = 1; run.ShotAt < 0; k++) run.Advance(k * 0.001);
+            RunRecord r = run.Finish();
+            TargetTrack t = r.Targets.Find(delegate(TargetTrack x) { return x.ShotT > 0; });
+            time[d > 1 ? 1 : 0] = t.ShotT - t.VisibleT;
+        }
+        Note("difficulty 0.3: {0:0.00} s, difficulty 3: {1:0.00} s", time[0], time[1]);
+        True(time[0] > 1.4 * time[1], "depends on the difficulty");
+    }
+
+    static RunRecord Named(RunRecord r, string id)
+    {
+        r.Id = id; r.ProfileId = "p1"; r.StartedUtc = new DateTime(2026, 12, 24, 12, 0, 0, DateTimeKind.Utc);
+        return r;
+    }
+
+    static void ShotBackOff()
+    {
+        RunOptions o = new RunOptions(); o.HoldFire = true;
+        RunRecord off = Idle(3, o), on = Idle(3, new RunOptions());
+        True(off.HoldFire && off.Targets.TrueForAll(delegate(TargetTrack t) { return t.ShotT == 0; }), "nobody shoots");
+        True(on.Targets.Exists(delegate(TargetTrack t) { return t.ShotT > 0; }), "they shoot");
+        True(!Scenarios.IsRanked(off) && Scenarios.IsRanked(on), "ranked only when they shoot back");
+        for (int i = 0; i < 15; i++) Near(off.Targets[i].VisibleT - off.Targets[i].SpawnT, on.Targets[i].VisibleT - on.Targets[i].SpawnT, 1e-6, "the same enemies");
+        RunRecord ball = Scenarios.Create("wide_flick", 60, 1, GameId.Valorant, o).Finish();
+        ball.Duration = 60;
+        True(Scenarios.IsRanked(ball) && !Scenarios.Get("wide_flick").ShootsBack && Scenarios.Get("react_peek").ShootsBack, "other drills don't care");
     }
 }

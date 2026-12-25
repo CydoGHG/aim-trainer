@@ -233,6 +233,7 @@ namespace AimTrainer.App
                 if (info.ScoreRule != ScoreRule.Count) { n.Add(info.ScoreRule == ScoreRule.Reaction ? "Good tries" : "Rounds won"); v.Add(s.Won + " of " + info.Rounds); }
                 n.Add("Fastest"); v.Add(Some(s.BestMs, 0, " ms"));
                 if (info.IsPeek) { n.Add("Reaction"); v.Add(Some(s.MedianReactionMs, 0, " ms")); n.Add("On the head"); v.Add(s.Heads + " of " + s.Won); }
+                if (info.IsFlash) { n.Add("Flashes dodged"); v.Add(s.Dodged + " of " + s.Flashes); n.Add("Blind, average"); v.Add(Num.F(s.BlindMs, 0) + " ms"); n.Add("Looking back after"); v.Add(Some(s.BackMs, 0, " ms")); }
                 if (s.PlacementCount > 0) { n.Add("Crosshair away from head height"); v.Add(Num.F(s.PlacementHeightDeg, 1) + "\u00B0"); }
             }
             else
@@ -269,6 +270,13 @@ namespace AimTrainer.App
                 u.LineChart("On target", new Series[] { new Series("On target", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.OnTargetPct; })) }, labels, x2, y, w, h, "%", 0, true, 100);
                 u.LineChart("Following late, ms", new Series[] { new Series("Late", Theme.Accent, dot, Values(delegate(RunSummary s) { return Math.Max(0, s.LagMs); })) }, labels, x, y2, w, h, " ms", 0, true, 0);
                 u.LineChart("Tremble, degrees per second", new Series[] { new Series("Tremble", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.ShakeDegS); })) }, labels, x2, y2, w, h, "\u00B0/s", 1, true, 0);
+                return;
+            }
+            if (info.IsFlash)
+            {
+                u.LineChart("Rounds won", new Series[] { new Series("Won", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.Won; })) }, labels, x2, y, w, h, "", 0, true, info.Rounds);
+                u.LineChart("Blind on average, ms", new Series[] { new Series("Blind", Theme.Accent, dot, Values(delegate(RunSummary s) { return s.BlindMs; })) }, labels, x, y2, w, h, " ms", 0, true, 0);
+                u.LineChart("Looking back after the flash, ms", new Series[] { new Series("Back", Theme.Accent, dot, Values(delegate(RunSummary s) { return Pos(s.BackMs); })) }, labels, x2, y2, w, h, " ms", 0, false, 0);
                 return;
             }
             if (info.Rounds > 0)
@@ -313,6 +321,32 @@ namespace AimTrainer.App
             }
         }
 
+        /// <summary>The last runs of the flash drill, added up.</summary>
+        void FlashSide(Ui u, float x, float y, float w)
+        {
+            int from = Math.Max(0, runs.Count - 10), count = 0, flashes = 0, dodged = 0, won = 0, rounds = 0, first = 0;
+            List<double> away = new List<double>(), back = new List<double>(), head = new List<double>();
+            for (int i = from; i < runs.Count; i++)
+            {
+                RunSummary s = runs[i];
+                count++; flashes += s.Flashes; dodged += s.Dodged; won += s.Won; rounds += s.Rounds; first += s.ShotFirst;
+                if (s.AwayMs != 0) away.Add(s.AwayMs);
+                if (s.BackMs > 0) back.Add(s.BackMs);
+                if (s.MedianMs > 0) head.Add(s.MedianMs);
+            }
+            u.Text("Every flash", x, y, Theme.Body, Theme.Text, true);
+            u.Text("Last " + Num.Count(count, "run", "runs"), x, y + 20, Theme.Tiny, Theme.Faint);
+            string[] n = { "Rounds won", "Flashes dodged", "Safe before the flash", "Looking back after", "Until the head hit", "Enemy shot first" };
+            string[] v = { won + " of " + rounds, dodged + " of " + flashes, away.Count == 0 ? "\u2013" : Middle(away), Middle(back), Middle(head), first.ToString(Num.Inv) };
+            y += 46;
+            for (int i = 0; i < n.Length; i++, y += 36)
+            {
+                u.Divider(x, y, w);
+                u.TextMid(n[i], x, y + 18, Theme.Body, Theme.Muted);
+                u.TextMid(v[i], x + w, y + 18, Theme.Body, Theme.Text, false, 1);
+            }
+        }
+
         static string Middle(List<double> ms)
         {
             if (ms.Count == 0) return "\u2013";
@@ -325,6 +359,7 @@ namespace AimTrainer.App
             RunSummary best = a.Best(info.Id);
             u.Text("Best score", x, y, Theme.Body, Theme.Text, true);
             u.Text(best == null ? "No ranked run yet" : RoundView.Score(info, best) + ", " + Num.Ago(best.StartedUtc, a.UtcNow), x + w, y, Theme.Body, Theme.Muted, false, 1);
+            if (u.Link("How your hand moves", x + w, y + 26, Theme.Small, Theme.Accent, 1)) { a.Go(new MovementScreen(info.Id, delegate { a.Go(this); })); return; }
             if (detail == null) { u.Text("Reading your last runs", x, y + 40, Theme.Small, Theme.Faint); return; }
             if (detail.LastRun != null && ReplayScreen.Has(detail.LastRun, detail.LastAnalysis) && u.Link("Replay the last run", x, y + 26, Theme.Small, Theme.Accent))
             {
@@ -333,6 +368,7 @@ namespace AimTrainer.App
                 return;
             }
             if (info.IsPeek) { PeekSide(u, x, y + 66, w); return; }
+            if (info.IsFlash) { FlashSide(u, x, y + 66, w); return; }
             int flicks = 0;
             foreach (int n in detail.Count) flicks += n;
             if (info.IsTracking || flicks == 0) { u.Para("Directions and distances are measured in drills where you flick to single targets.", x, y + 70, w, Theme.Body, Theme.Faint); return; }

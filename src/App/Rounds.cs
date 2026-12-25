@@ -13,6 +13,8 @@ namespace AimTrainer.App
         public double Ms;
         /// <summary>Only for drills with peeking enemies.</summary>
         public PeekResult Peek;
+        /// <summary>Only for the flash drill.</summary>
+        public FlashResult Flash;
         public bool Won { get { return End == TryEnd.Hit || End == TryEnd.LeftAlone; } }
     }
 
@@ -44,6 +46,7 @@ namespace AimTrainer.App
                 case "react_gonogo": return "Shoot teal, leave orange. They also have different shapes.";
                 case "react_choice": return "Shoot the one that turns teal.";
                 case "react_peek": return "Someone peeks out, left or right. Shoot when you see them.";
+                case "flash": return "See the orb, look away, come back, hit the head.";
                 case "one_tap": return "Only the first shot counts.";
                 case "angle_hold": return "Keep the crosshair at head height beside the edge.";
             }
@@ -72,12 +75,14 @@ namespace AimTrainer.App
             if (a.Rounds == null) return l;
             Dictionary<int, double> end = new Dictionary<int, double>();
             foreach (TargetTrack t in r.Targets) end[t.Id] = t.EndT;
-            HashSet<int> shot = new HashSet<int>(), fired = new HashSet<int>();     // ended by a wrong or early click / shot at
+            HashSet<int> shot = new HashSet<int>(), fired = new HashSet<int>(), head = new HashSet<int>();     // ended by a wrong or early click / shot at / hit on the head
+            bool only = Drills.Get(r.ScenarioId).HeadOnly;
             foreach (ClickEvent c in r.Clicks)
             {
                 double e;
+                if (c.Head) head.Add(c.TargetId);
                 if (c.Hit) continue;
-                fired.Add(c.TargetId);
+                if (!c.Late) fired.Add(c.TargetId);
                 if (end.TryGetValue(c.TargetId, out e) && e == c.T) shot.Add(c.TargetId);
             }
             foreach (TargetTrack t in r.Targets)
@@ -85,8 +90,10 @@ namespace AimTrainer.App
                 if (l.Count >= a.Rounds.Played) break;
                 if (t.Kind == TargetState.Waiting) continue;
                 Try x = new Try();
-                if (t.Killed) { x.End = TryEnd.Hit; x.Ms = 1000 * (t.EndT - Scoring.Start(t)); }
+                if (t.Killed && only && !head.Contains(t.Id)) x.End = TryEnd.Body;
+                else if (t.Killed) { x.End = TryEnd.Hit; x.Ms = 1000 * (t.EndT - Scoring.Start(t)); }
                 else x.End = Tally.EndOf(t, shot.Contains(t.Id), fired.Contains(t.Id));
+                if (l.Count < a.Flashes.Count) x.Flash = a.Flashes[l.Count];
                 if (l.Count < a.Peeks.Count) x.Peek = a.Peeks[l.Count];
                 l.Add(x);
             }
@@ -106,6 +113,15 @@ namespace AimTrainer.App
                 n.Add("too soon"); v.Add(r.FalseStarts.ToString(Num.Inv));
                 n.Add("missed"); v.Add(r.TooLate.ToString(Num.Inv));
                 n.Add("on the head"); v.Add(r.Heads + " of " + r.Hit);
+            }
+            else if (a.Flash != null)
+            {
+                n.Add("won"); v.Add(r.Won + " of " + r.Played);
+                n.Add("flashes dodged"); v.Add(a.Flash.Dodged + " of " + a.Flash.Flashes);
+                n.Add("blind, average"); v.Add(Num.F(a.Flash.BlindMs / 1000, 2) + " s");
+                n.Add("looking back after"); v.Add(a.Flash.BackMs > 0 ? Num.F(a.Flash.BackMs / 1000, 2) + " s" : "\u2013");
+                n.Add("until the head hit"); v.Add(Ms(r.MedianMs));
+                n.Add("enemy shot first"); v.Add(r.ShotFirst.ToString(Num.Inv));
             }
             else if (info.ScoreRule == ScoreRule.Reaction)
             {
@@ -133,9 +149,9 @@ namespace AimTrainer.App
         public static void Chart(Ui u, List<Try> l, RoundsResult all, float x, float y, float w, float h)
         {
             double top = 0;
-            bool lost = false, left = false, heads = false;
+            bool lost = false, left = false, heads = false, bodies = false;
             double median = all.MedianMs;
-            foreach (Try t in l) { heads |= t.Peek != null && t.Peek.Head; top = Math.Max(top, t.Ms); lost |= !t.Won; left |= t.End == TryEnd.LeftAlone; }
+            foreach (Try t in l) { heads |= t.Flash == null && t.Peek != null && t.Peek.Head; bodies |= t.End == TryEnd.Body; top = Math.Max(top, t.Ms); lost |= !t.Won && t.End != TryEnd.Body; left |= t.End == TryEnd.LeftAlone; }
             top = Math.Max(100, Math.Ceiling(top / 100) * 100);
             const float axis = 50;
             float px = x + axis, pw = w - axis, foot = y + h, cell = pw / Math.Max(1, l.Count), bw = Math.Min(36, cell * 0.62f);
@@ -152,9 +168,10 @@ namespace AimTrainer.App
                 {
                     float bh = Math.Max(3, (float)(t.Ms / top) * h);
                     u.Round(cx - bw / 2, foot - bh, bw, bh, 3, over == i ? Theme.AccentHover : Theme.Accent);
-                    if (t.Peek != null && t.Peek.Head) u.Circle(cx, foot - bh + 9, 4, Theme.OnAccent);
+                    if (t.Flash == null && t.Peek != null && t.Peek.Head) u.Circle(cx, foot - bh + 9, 4, Theme.OnAccent);
                     if (cell >= 44 && bh >= 22) u.Text(Num.F(t.Ms, 0), cx, foot - 19, Theme.Tiny, Theme.OnAccent, false, 0.5f);
                 }
+                else if (t.End == TryEnd.Body) u.Ring(cx, foot - 9, 5, 2, Theme.Warn);
                 else if (t.End == TryEnd.LeftAlone) u.Circle(cx, foot - 9, 4, Theme.Clean);
                 else { u.Line(cx - 5, foot - 14, cx + 5, foot - 4, 2, Theme.Over); u.Line(cx - 5, foot - 4, cx + 5, foot - 14, 2, Theme.Over); }
                 if (cell >= 26 || i % 5 == 4 || i == 0) u.Text((i + 1).ToString(Num.Inv), cx, foot + 5, Theme.Tiny, Theme.Faint, false, 0.5f);
@@ -169,15 +186,23 @@ namespace AimTrainer.App
             float lx = px, ly = foot + 34;
             if (left) { u.Circle(lx + 5, ly, 4, Theme.Clean); u.TextMid("rightly left alone", lx + 16, ly, Theme.Tiny, Theme.Muted); lx += 36 + u.TextW("rightly left alone", Theme.Tiny, false); }
             if (lost) { u.Line(lx, ly - 5, lx + 10, ly + 5, 2, Theme.Over); u.Line(lx, ly + 5, lx + 10, ly - 5, 2, Theme.Over); u.TextMid("lost", lx + 18, ly, Theme.Tiny, Theme.Muted); lx += 38 + u.TextW("lost", Theme.Tiny, false); }
+            if (bodies) { u.Ring(lx + 5, ly, 5, 2, Theme.Warn); u.TextMid("body, not the head", lx + 18, ly, Theme.Tiny, Theme.Muted); lx += 38 + u.TextW("body, not the head", Theme.Tiny, false); }
             if (heads) { u.Round(lx, ly - 7, 14, 14, 3, Theme.Accent); u.Circle(lx + 7, ly, 4, Theme.OnAccent); u.TextMid("on the head", lx + 21, ly, Theme.Tiny, Theme.Muted); }
             if (all.LeftMs > 0) u.TextMid("From the left " + Num.F(all.LeftMs, 0) + " ms, from the right " + Num.F(all.RightMs, 0) + " ms", x + w, ly, Theme.Tiny, Theme.Text, false, 1);
             if (over >= 0)
             {
                 Try t = l[over];
                 string s = t.End == TryEnd.Hit ? Num.F(t.Ms, 0) + " ms" : t.End == TryEnd.LeftAlone ? "Rightly left alone" : t.End == TryEnd.TooSoon ? "Clicked too soon"
-                    : t.End == TryEnd.WrongShot ? "Shot the one to leave" : t.End == TryEnd.Missed ? "Missed" : "Not hit in time";
+                    : t.End == TryEnd.WrongShot ? (t.Flash != null ? "Shot at nobody" : "Shot the one to leave") : t.End == TryEnd.Body ? "Hit the body, not the head"
+                    : t.End == TryEnd.Shot ? (t.Peek != null && t.Peek.LateMs > 0 ? Num.F(t.Peek.LateMs / 1000, 2) + " s too late, they shot first" : "They shot first") : t.End == TryEnd.Missed ? "Missed" : "Not hit in time";
                 string[] tip = { "Round " + (over + 1), s };
-                if (t.Peek != null)
+                if (t.Flash != null)
+                {
+                    FlashResult f = t.Flash;
+                    string g = !f.HasFlash ? "No flash" : f.Behind ? "The flash went off behind a wall" : f.BlindMs >= 1000 * Flash.Dodged ? "Blind for " + Num.F(f.BlindMs / 1000, 1) + " s" : "Flash dodged";
+                    tip = new string[] { tip[0], t.End == TryEnd.LeftAlone ? "Nobody came" : s, g };
+                }
+                else if (t.Peek != null)
                 {
                     tip[0] = "Peek " + (over + 1) + (t.Peek.FromLeft ? ", from the left" : ", from the right");
                     if (t.Peek.Head) tip[1] += ", head";

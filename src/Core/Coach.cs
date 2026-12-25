@@ -57,7 +57,7 @@ namespace AimTrainer.Core
 
             r.HasEnoughData = r.SkillScores.Count >= MinSkills;
             r.RecentTrendPct = Trend(runs);
-            Findings(runs, r.TopFindings);
+            Findings(runs, r.TopFindings, p != null && p.ProgramId == Training.FirstBullet);
             if (!r.HasEnoughData)
             {
                 r.NextScenarioId = Scenarios.BalancedOrder[0];
@@ -74,6 +74,14 @@ namespace AimTrainer.Core
             {
                 if (k.Value < low) { low = k.Value; r.Weakest = k.Key; }
                 if (k.Value > high) { high = k.Value; bestSkill = k.Key; }
+            }
+            Finding first = p.ProgramId != Training.FirstBullet ? null : r.TopFindings.Find(IsFirstShot);
+            if (first != null)
+            {
+                r.Headline = "Work on your first shot";
+                r.Why = first.Detail + " " + Reason(first.TrainScenarioId);
+                r.NextScenarioId = first.TrainScenarioId;
+                return r;
             }
             r.NextScenarioId = Weakest(runs, r.Weakest);
             if (high - low < 5)
@@ -171,7 +179,7 @@ namespace AimTrainer.Core
         sealed class Clicks { public double W, Flicks, Over, Under, Off, Acc, React, Placed, Height; }
 
         /// <summary>The same problems as after a run, but from the average of the last runs, for the drill where it is worst.</summary>
-        static void Findings(List<RunSummary> runs, List<Finding> to)
+        static void Findings(List<RunSummary> runs, List<Finding> to, bool firstShots)
         {
             double lag = 0, shake = 0, on = 0, tw = 0, lw = 0, sw = 0, w = 1;
             Dictionary<string, Clicks> by = new Dictionary<string, Clicks>();
@@ -227,7 +235,26 @@ namespace AimTrainer.Core
             });
             for (int i = 0; i < to.Count; i++)      // each problem once, from its worst drill
                 for (int j = to.Count - 1; j > i; j--) if (to[j].Id == to[i].Id) to.RemoveAt(j);
+            if (firstShots) FirstShotsFirst(to);
             if (to.Count > 3) to.RemoveRange(3, to.Count - 3);
+        }
+
+        /// <summary>The reasons why a shot that comes in time still misses.</summary>
+        static bool IsFirstShot(Finding f)
+        {
+            switch (f.Id)
+            {
+                case "overshoot": case "undershoot": case "off_axis": case "crosshair_height": case "low_accuracy": case "peek_missed": case "flash_head": return true;
+                default: return false;
+            }
+        }
+
+        /// <summary>Moves them to the front; the order stays as it was otherwise.</summary>
+        static void FirstShotsFirst(List<Finding> l)
+        {
+            List<Finding> rest = l.FindAll(delegate(Finding f) { return !IsFirstShot(f); });
+            l.RemoveAll(delegate(Finding f) { return !IsFirstShot(f); });
+            l.AddRange(rest);
         }
 
         static void Rate(List<Finding> to, string id, double pct, string title, string text, string played)
@@ -248,7 +275,9 @@ namespace AimTrainer.Core
         public static List<Suggestion> AfterRound(Profile p, RunAnalysis a)
         {
             List<Suggestion> res = new List<Suggestion>();
-            foreach (Finding f in a.Findings)
+            List<Finding> found = new List<Finding>(a.Findings);
+            if (p != null && p.ProgramId == Training.FirstBullet) FirstShotsFirst(found);
+            foreach (Finding f in found)
             {
                 if (res.Count == 3) return res;
                 if (f.IsStrength || f.Severity <= 0) continue;
@@ -350,7 +379,9 @@ namespace AimTrainer.Core
                 case "slow_reaction": unit = " ms"; return s.MedianReactionMs;
                 case "uneven_reaction": unit = " ms"; return s.SpreadMs;
                 case "false_start": unit = " false starts"; return s.FalseStarts;
-                case "peek_missed": case "peek_late": unit = " lost peeks"; return Math.Max(0, s.Rounds - s.Won);
+                case "flash_late": unit = " ms blind"; return s.BlindMs;
+                case "flash_back": case "flash_far": unit = " ms"; return s.BackMs;
+                case "peek_missed": case "peek_late": case "flash_head": unit = " lost peeks"; return Math.Max(0, s.Rounds - s.Won);
                 case "wrong_target": unit = " wrong shots"; return s.WrongShots;
                 case "crosshair_height": unit = " degrees"; return s.PlacementHeightDeg;
                 case "tracking_lag": unit = " ms"; return s.LagMs;

@@ -19,6 +19,10 @@ namespace AimTrainer.Core
         public bool Vsync;
         /// <summary>Right mouse button: false = hold to scope, true = click to scope in and out.</summary>
         public bool ScopeToggle;
+        /// <summary>Enemies don't shoot back; such runs are not ranked.</summary>
+        public bool HoldFire;
+        /// <summary>The flash turns the screen dark grey instead of light grey, for sensitive eyes.</summary>
+        public bool DarkFlash;
         /// <summary>0 = no limit.</summary>
         public int FrameCap;
         public double Volume = 0.5;
@@ -117,18 +121,30 @@ namespace AimTrainer.Core
                         if (File.Exists(file)) File.Replace(tmp, file, old, true); else File.Move(tmp, file);
                         return;
                     }
-                    catch (IOException)
+                    catch (Exception e)
                     {
-                        if (tries >= 4) throw;      // a virus scanner may hold the file for a moment
-                        System.Threading.Thread.Sleep(40);
+                        // A virus scanner may hold the file for a moment, on a busy computer for longer.
+                        if (tries >= Tries || !(e is IOException || e is UnauthorizedAccessException)) throw;
+                        System.Threading.Thread.Sleep(20 * (tries + 1));
                     }
                 }
             }
             finally
             {
-                if (File.Exists(tmp)) File.Delete(tmp);
+                for (int tries = 0; File.Exists(tmp); tries++)
+                {
+                    try { File.Delete(tmp); }
+                    catch (Exception e)
+                    {
+                        if (!(e is IOException || e is UnauthorizedAccessException)) throw;
+                        if (tries >= Tries) break;      // a leftover does no harm, and the first error matters more
+                        System.Threading.Thread.Sleep(20 * (tries + 1));
+                    }
+                }
             }
         }
+
+        const int Tries = 10;       // about one second in all
 
         static FileStream Open(string file)
         {
@@ -137,8 +153,8 @@ namespace AimTrainer.Core
                 try { return new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete); }
                 catch (IOException)
                 {
-                    if (tries >= 4 || !File.Exists(file)) throw;    // another program may be replacing it right now
-                    System.Threading.Thread.Sleep(40);
+                    if (tries >= Tries || !File.Exists(file)) throw;    // another program may be replacing it right now
+                    System.Threading.Thread.Sleep(20 * (tries + 1));
                 }
             }
         }
@@ -248,7 +264,7 @@ namespace AimTrainer.Core
                 name = BitConverter.ToString(h.ComputeHash(Encoding.UTF8.GetBytes(dir.TrimEnd('\\').ToUpperInvariant()))).Replace("-", "");
             Mutex m = new Mutex(false, "Local\\AimTrainer" + name);
             bool mine = false;
-            try { mine = m.WaitOne(10000); }
+            try { mine = m.WaitOne(30000); }
             catch (AbandonedMutexException) { mine = true; }        // the other program was ended while saving; files stay whole
             if (mine) return m;
             m.Dispose();
@@ -364,11 +380,19 @@ namespace AimTrainer.Core
         List<Profile> ReadProfiles()
         {
             List<Profile> l = new List<Profile>();
-            foreach (string file in Files("profiles"))
+            // While another copy replaces a file, that file is missing for a moment. So wait for it, but read in any case.
+            Mutex m = null;
+            try { m = Lock(); }
+            catch (IOException) { }
+            try
             {
-                Profile p = ReadProfile(file);
-                if (p != null) l.Add(p);
+                foreach (string file in Files("profiles"))
+                {
+                    Profile p = ReadProfile(file);
+                    if (p != null) l.Add(p);
+                }
             }
+            finally { if (m != null) { m.ReleaseMutex(); m.Dispose(); } }
             l.Sort(delegate(Profile a, Profile b)
             {
                 int c = a.CreatedUtc.CompareTo(b.CreatedUtc);
@@ -644,8 +668,8 @@ namespace AimTrainer.Core
     internal static class RunFile
     {
         public const int MaxFile = 64 * 1024 * 1024;
-        const int Version = 4;      // 2 added walls and VisibleT, 3 rounds and signals, 4 bodies and hits on the head
-        const int MaxWalls = 64, MaxRounds = 10000;
+        const int Version = 5;      // 2 added walls and VisibleT, 3 rounds and signals, 4 bodies and hits on the head, 5 shooting back and flashes
+        const int MaxFlashes = 10000, MaxFlashPoints = 1000, MaxWalls = 64, MaxRounds = 10000;
         const int MaxSamples = 4000000, MaxEvents = 200000, MaxTargets = 100000, MaxPoints = 4000000;
 
         public static byte[] Pack(RunRecord r)
@@ -659,14 +683,21 @@ namespace AimTrainer.Core
                 w.Write(r.Duration); w.Write(r.Seed); w.Write((int)r.Game);
                 Real(w, r.Dpi); Real(w, r.Sens); Real(w, r.Cm360); Real(w, r.MonitorHz); Real(w, r.PollingHz);
                 Real(w, r.ScopeSensRatio); Real(w, r.SizeScale); Real(w, r.SpeedScale); w.Write(r.Adaptive); Real(w, r.EndDifficulty);
-                w.Write(r.Rounds);
+                w.Write(r.Rounds); w.Write(r.HoldFire);
 
                 w.Write(r.Occluders.Count);
                 foreach (Occluder o in r.Occluders) { w.Write(o.YawLeft); w.Write(o.YawRight); w.Write(o.PitchBottom); w.Write(o.PitchTop); }
+                w.Write(r.Flashes.Count);
+                foreach (FlashTrack f in r.Flashes)
+                {
+                    w.Write(f.TargetId); w.Write((byte)f.Kind); w.Write(f.SpawnT); w.Write(f.PopT); w.Write(f.AngleDeg); w.Write(f.BlindS);
+                    w.Write(f.Points.Count);
+                    foreach (TargetPoint p in f.Points) { w.Write(p.T); w.Write(p.Yaw); w.Write(p.Pitch); }
+                }
                 w.Write(r.Scope.Count);
                 foreach (ScopeEvent e in r.Scope) { w.Write(e.T); w.Write(e.On); }
                 w.Write(r.Clicks.Count);
-                foreach (ClickEvent c in r.Clicks) { w.Write(c.T); w.Write(c.Yaw); w.Write(c.Pitch); w.Write(c.Hit); w.Write(c.TargetId); w.Write(c.Head); }
+                foreach (ClickEvent c in r.Clicks) { w.Write(c.T); w.Write(c.Yaw); w.Write(c.Pitch); w.Write(c.Hit); w.Write(c.TargetId); w.Write(c.Head); w.Write(c.Late); }
 
                 // Differences, one column after the other: that is what makes it small.
                 w.Write(r.Samples.Count);
@@ -681,7 +712,7 @@ namespace AimTrainer.Core
                 foreach (TargetTrack g in r.Targets)
                 {
                     w.Write(g.Id); w.Write(g.SpawnT); w.Write(g.VisibleT); w.Write(g.EndT); w.Write(g.Killed); w.Write(g.RadiusDeg); w.Write((byte)g.Shape);
-                    w.Write(g.GoT); w.Write((byte)g.Kind); w.Write(g.Body);
+                    w.Write(g.GoT); w.Write((byte)g.Kind); w.Write(g.Body); w.Write(g.ShotT);
                     w.Write(g.Points.Count);
                     long pt = 0;
                     int py = 0, pp = 0;
@@ -729,6 +760,7 @@ namespace AimTrainer.Core
                 Check(r.SizeScale > 0 && r.SpeedScale > 0 && r.EndDifficulty > 0);
 
                 r.Rounds = version >= 3 ? Count(d, MaxRounds) : 0;
+                r.HoldFire = version >= 5 && d.ReadBoolean();
                 int n = version >= 2 ? Count(d, MaxWalls) : 0;
                 for (int i = 0; i < n; i++)
                 {
@@ -738,8 +770,21 @@ namespace AimTrainer.Core
                     Check(o.YawRight > o.YawLeft && o.YawRight - o.YawLeft <= 360 && o.PitchTop > o.PitchBottom);
                     r.Occluders.Add(o);
                 }
-                n = Count(d, MaxEvents);
                 double last = 0;
+                n = version >= 5 ? Count(d, MaxFlashes) : 0;
+                for (int i = 0; i < n; i++)
+                {
+                    FlashTrack f = new FlashTrack();
+                    f.TargetId = d.ReadInt32(); f.Kind = (FlashKind)d.ReadByte(); f.SpawnT = d.ReadDouble(); f.PopT = d.ReadDouble();
+                    f.AngleDeg = Angle(d.ReadSingle()); f.BlindS = Angle(d.ReadSingle());
+                    Check(Enum.IsDefined(typeof(FlashKind), f.Kind) && f.SpawnT >= 0 && f.SpawnT <= 3700 && (f.PopT == 0 || f.PopT >= f.SpawnT) && f.PopT <= 3700 && f.BlindS >= 0);
+                    int m = Count(d, MaxFlashPoints);
+                    last = 0;
+                    for (int k = 0; k < m; k++) { double at = Later(d.ReadDouble(), ref last); float yaw = Angle(d.ReadSingle()); f.Points.Add(new TargetPoint(at, yaw, Angle(d.ReadSingle()))); }
+                    r.Flashes.Add(f);
+                }
+                last = 0;
+                n = Count(d, MaxEvents);
                 for (int i = 0; i < n; i++)
                 {
                     ScopeEvent e = new ScopeEvent();
@@ -754,6 +799,7 @@ namespace AimTrainer.Core
                     c.T = Later(d.ReadDouble(), ref last);
                     c.Yaw = Angle(d.ReadSingle()); c.Pitch = Angle(d.ReadSingle()); c.Hit = d.ReadBoolean(); c.TargetId = d.ReadInt32();
                     if (version >= 4) c.Head = d.ReadBoolean();
+                    if (version >= 5) c.Late = d.ReadBoolean();
                     r.Clicks.Add(c);
                 }
 
@@ -778,6 +824,8 @@ namespace AimTrainer.Core
                     g.GoT = version >= 3 ? d.ReadDouble() : g.SpawnT;
                     if (version >= 3) g.Kind = (TargetState)d.ReadByte();
                     if (version >= 4) g.Body = d.ReadBoolean();
+                    if (version >= 5) g.ShotT = d.ReadDouble();
+                    Check(g.ShotT == 0 || (g.ShotT >= g.SpawnT && g.ShotT <= g.EndT));
                     Check(g.GoT >= 0 && g.GoT <= 3700 && Enum.IsDefined(typeof(TargetState), g.Kind));
                     Check(g.SpawnT >= 0 && g.SpawnT <= 3600 && g.EndT >= g.SpawnT && g.EndT <= 3601);
                     Check(g.VisibleT >= 0 && g.VisibleT <= 3601);

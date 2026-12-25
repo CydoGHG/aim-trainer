@@ -19,7 +19,17 @@ namespace AimTrainer.App
         public double Low = 0;
         /// <summary>Share of enemies with a body that are shot in the chest instead of the head.</summary>
         public double Chest = 0.35;
+        /// <summary>Distance across and up to the target -> how far the way bends upwards, as a share of the distance.</summary>
+        public Func<double, double, double> Bend;
+        /// <summary>Extra seconds for a bend as high as the way is long.</summary>
+        public double BendSlow;
 
+        /// <summary>Flash dodge: how far it turns away, and how much later than normal.</summary>
+        public double Turn = 105, TurnLate = 0;
+
+        double turnAt, backAt, turnFrom, turnTo, turnStart, turnPitch;
+        bool turning, orbSeen;
+        int pops;
         readonly Random rng;
         readonly Queue<InputEvent> queue = new Queue<InputEvent>(4096);
         readonly long step;
@@ -116,7 +126,8 @@ namespace AimTrainer.App
                 phase = 2;
                 return InputEvent.LeftDown;
             }
-            if (s.Run.Info.IsPeek && s.Targets[0].State == TargetState.Waiting)
+            if (s.Run.Info.IsFlash && Dodge(s, t, yaw, pitch, ref x, ref y)) return 0;
+            if ((s.Run.Info.IsPeek || s.Run.Info.IsFlash) && s.Targets[0].State == TargetState.Waiting)
             {
                 // Nobody there yet: back to the middle between the walls, at head height
                 if (s.Targets[0].Id != waitId) { waitId = s.Targets[0].Id; jumpAt = rng.NextDouble() < Hasty ? t + 0.5 : double.MaxValue; }
@@ -162,6 +173,7 @@ namespace AimTrainer.App
                 fromYaw = yaw; fromPitch = pitch;
                 toYaw = yaw + dx * gain; toPitch = pitch + dy * gain;
                 moveSecs = 0.09 + 0.0035 * dist;
+                if (Bend != null) moveSecs += BendSlow * Math.Abs(Bend(toYaw - fromYaw, toPitch - fromPitch));
                 phaseStart = t;
                 phase = 1;
             }
@@ -169,6 +181,11 @@ namespace AimTrainer.App
             {
                 double u = Math.Min(1, (t - phaseStart) / moveSecs), m = u * u * u * (10 - 15 * u + 6 * u * u);
                 x = fromYaw + (toYaw - fromYaw) * m; y = fromPitch + (toPitch - fromPitch) * m;
+                if (Bend != null)
+                {
+                    double ax = toYaw - fromYaw, ay = toPitch - fromPitch, h = Bend(ax, ay) * Math.Sin(Math.PI * m) * (ax < 0 ? -1 : 1);
+                    x -= ay * h; y += ax * h;
+                }
                 if (u >= 1) { phase = 2; phaseStart = t; holdFor = 0.07 + 0.03 * rng.NextDouble(); }
                 return 0;
             }
@@ -184,11 +201,47 @@ namespace AimTrainer.App
             return InputEvent.LeftDown;
         }
 
+        /// <summary>Away from an orb it can see, back after it went off. True while that is all it does.</summary>
+        bool Dodge(RunSession s, double t, double yaw, double pitch, ref double x, ref double y)
+        {
+            LiveFlash f = s.Flash;
+            if (!f.Flying) orbSeen = false;
+            else if (!orbSeen)
+            {
+                bool hidden = false;
+                for (int i = 0; i < s.CoverCount; i++) hidden |= f.Yaw > s.Covers[i].YawLeft && f.Yaw < s.Covers[i].YawRight && f.Pitch < s.Covers[i].PitchTop;
+                if (!hidden) { orbSeen = true; turnAt = t + Reaction + TurnLate + 0.02 * Gauss(); turnTo = (f.Yaw > 0 ? -1 : 1) * (Turn + 4 * Gauss()); }
+            }
+            if (f.Pops != pops) { pops = f.Pops; backAt = t + 0.16; }
+            if (turnAt > 0 && t >= turnAt) { turnAt = 0; Begin(t, yaw, pitch); }
+            else if (!turning && turnAt == 0 && Math.Abs(yaw) > 15)
+            {
+                if (backAt == 0 && !f.Flying) backAt = t + 0.3;
+                if (backAt > 0 && t >= backAt) { backAt = 0; turnTo = Gauss(); Begin(t, yaw, pitch); }
+            }
+            if (turning)
+            {
+                double u = Math.Min(1, (t - turnStart) / (0.12 + 0.0017 * Math.Abs(turnTo - turnFrom))), m = u * u * u * (10 - 15 * u + 6 * u * u);
+                x = turnFrom + (turnTo - turnFrom) * m; y = turnPitch + (-Low - turnPitch) * m;
+                if (u >= 1) { turning = false; targetId = -1; }
+                return true;
+            }
+            return Math.Abs(yaw) > 15 || f.Cover > 0.5;
+        }
+
+        void Begin(double t, double yaw, double pitch) { turning = true; turnStart = t; turnFrom = yaw; turnPitch = pitch; }
+
+        void Forget()
+        {
+            targetId = waitId = -1; phase = 0; rightDown = false;
+            turnAt = backAt = 0; turning = orbSeen = false; pops = 0;
+        }
+
         /// <summary>A whole run without a screen.</summary>
         public RunRecord Whole(PlaySpec spec, Profile p, DateTime when)
         {
             RunSession s = new RunSession(spec, p, false, 240);
-            targetId = waitId = -1; rightDown = false; phase = 0;
+            Forget();
             queue.Clear();
             s.Start(now);
             while (!s.Finished)
@@ -204,6 +257,6 @@ namespace AimTrainer.App
         }
 
         /// <summary>Forgets the last run.</summary>
-        public void NewRun() { targetId = waitId = -1; firedAt = -1; phase = 0; rightDown = false; restX = restY = 0; CountsX = CountsY = 0; }
+        public void NewRun() { Forget(); firedAt = -1; restX = restY = 0; CountsX = CountsY = 0; }
     }
 }

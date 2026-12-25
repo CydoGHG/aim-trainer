@@ -38,6 +38,7 @@ export const DRILLS = {
 	angle_hold: { max: 2000, hits: false, fall: 300 },
 	site_clear: { max: 18000, hits: true, fall: 300 },
 	one_tap: { max: 15200, hits: true, fall: 300 },
+	flash: { max: 1500, hits: false, fall: 300 },
 };
 // Drills of the daily challenge, from src/Online/Daily.cs
 export const DAILY = [

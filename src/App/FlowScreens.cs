@@ -180,6 +180,7 @@ namespace AimTrainer.App
                     : "Shake out your hand and put the mouse back in the middle of the pad.")
                 : info.Blurb;
             u.Para(text, x, 268, 600, Theme.Lead, Theme.Muted);
+            if (info.IsFlash) u.Text("The screen turns grey, softly and at least 4 seconds apart. Settings has a darker flash for sensitive eyes.", x, 330, Theme.Body, Theme.Muted);
             if (info.IsScoped) u.Text("The right mouse button scopes in.", x, 330, Theme.Body, Theme.Muted);
             PlayScreen.InexactNote(a, u, x, 442, 0);
             double wait = AutoSeconds - (a.Time - shownAt);
@@ -306,7 +307,7 @@ namespace AimTrainer.App
             float y = 200;
             if (an.Rounds != null)
             {
-                bool height = (info.Id == "angle_hold" || info.IsPeek) && an.PlacementCount > 0;
+                bool height = (info.Id == "angle_hold" || info.IsPeek || info.IsFlash) && an.PlacementCount > 0;
                 RoundView.Chart(u, tries, an.Rounds, x, y, Ui.ContentW - (height ? 320 : 0), 84);
                 if (height) RoundView.Height(u, an, record.Targets[0].RadiusDeg, right - 290, y - 4, 290, 112);
                 y += 140;
@@ -356,7 +357,10 @@ namespace AimTrainer.App
             if (u.ButtonAuto("Play again", bx, by, Theme.Mid, Kind.Normal, out w) || u.In.Space) { Flows.Again(a, spec); return; }
             bx += w + 10;
             w = -10;
-            if (ReplayScreen.Has(record, an) && u.ButtonAuto(info.IsTracking ? "Watch the replay" : info.IsPeek ? "Look at every peek" : "Look at every flick", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new ReplayScreen(record, an, delegate { a.Go(this); })); return; }
+            if (ReplayScreen.Has(record, an) && u.ButtonAuto(info.IsTracking ? "Watch the replay" : info.IsPeek ? "Look at every peek" : info.IsFlash ? "Look at every round" : "Look at every flick", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new ReplayScreen(record, an, delegate { a.Go(this); })); return; }
+            bx += w + 10;
+            w = -10;
+            if (an.Flicks.Count > 0 && u.ButtonAuto("Movement", bx, by, Theme.Mid, Kind.Normal, out w)) { a.Go(new MovementScreen(record, an, delegate { a.Go(this); })); return; }
             bx += w + 10;
             if (u.ButtonAuto("Progress", bx, by, Theme.Mid, Kind.Quiet, out w)) { a.Go(new ProgressScreen(info.Id)); return; }
             bx += w + 10;

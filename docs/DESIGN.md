@@ -113,6 +113,15 @@ friends can also swap short score codes by copy and paste.
   same mix of sides, tight and wide swings and short shoulder peeks. The body is `Hit.OnBody`, drawn by `Draw3D.Body`;
   it stands on the floor 8 m away. Time runs from the exact moment the shoulders pass the edge (`VisibleT`), never from
   a frame. A movement that began before, or within 100 ms, is no reaction. It is the only count drill that may adapt.
+- **Enemies that shoot back** (`Drill.Fire`): seconds after the first glimpse (`VisibleT`), divided by the difficulty and
+  speed. The enemy then stays 0.6 s so that the lateness can be measured; clicks in that time are `ClickEvent.Late`, no
+  hit and no miss. Being hit is a soft tint at the edge. `RunOptions.HoldFire` turns it off; such runs are not ranked.
+- **Flash dodge** (`flash`, group Situations): 16 rounds, always the same mix: 2 without a flash, 2 without an enemy, 2
+  flashes behind a wall. `Flash.cs` holds everything: 80 degrees away or a wall between is safe, up to 1.7 s blind when
+  looked at. For sensitive eyes: pops at least 4 s apart at every speed and difficulty, one soft rise and one fall to a
+  light grey, a note before the drill and a darker version. The result names one thing only, the one that costs most.
+- **First bullet**: a programme (`Training.FirstBullet`) and a warm-up. While the programme is chosen, the coach puts the
+  reasons for missed first shots before all others.
 - **Installer**: `AimTrainerSetup.exe`, per user, no admin rights, start menu entry, clean uninstall that asks before
   removing training data. Installed copies keep data in `%LOCALAPPDATA%\AimTrainerData`; a copy with a
   `portable.txt` beside the exe keeps it in `data` beside the exe.

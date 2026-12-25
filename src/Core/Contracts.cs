@@ -16,9 +16,12 @@ namespace AimTrainer.Core
     public enum TargetState { Normal, Waiting, Go, Leave }
     /// <summary>
     /// How a round ended. TooSoon: a click before the target could be seen or shot, or so soon after that it was a guess.
-    /// Missed: it was shot at, but never hit. TooLate: gone before any shot at it.
+    /// Missed: it was shot at, but never hit. TooLate: gone before any shot at it. Shot: the enemy fired first.
+    /// Body: hit, but not on the head, in drills where only the head is a clean win.
     /// </summary>
-    public enum TryEnd { Hit, LeftAlone, TooSoon, WrongShot, Missed, TooLate }
+    public enum TryEnd { Hit, LeftAlone, TooSoon, WrongShot, Missed, TooLate, Shot, Body }
+    /// <summary>How a flash flies: low and close, a slow curve, or a high throw. Made by hand, not taken from a game.</summary>
+    public enum FlashKind { Quick, Curve, High }
     /// <summary>
     /// How a drill is scored. Hits: 100 per hit, 25 off per miss. Tracking: 100 per second on the target. Count: 100 per
     /// target hit plus up to 99.9 for a short average time, so equal hits are told apart; see Scenarios.HitsFromScore. Points: up to 100 per round, half for the hit and half for speed, 25 off per miss. Reaction: 1000 minus
@@ -45,6 +48,8 @@ namespace AimTrainer.Core
         public int TargetId;
         /// <summary>A hit on the head of a target with a body; false for all others.</summary>
         public bool Head;
+        /// <summary>Fired after the enemy had already shot the player. It is no hit and no miss, it only shows how late the player was.</summary>
+        public bool Late;
     }
 
     public struct TargetPoint
@@ -83,6 +88,8 @@ namespace AimTrainer.Core
         public bool Adaptive;
         /// <summary>Starting difficulty of an adaptive run; 1 = the drill's own.</summary>
         public double StartDifficulty = 1;
+        /// <summary>Enemies don't shoot back. Runs of drills in which they would are then not ranked.</summary>
+        public bool HoldFire;
     }
 
     /// <summary>
@@ -117,6 +124,8 @@ namespace AimTrainer.Core
         /// <summary>Kill or despawn time; the run's end if it was still alive.</summary>
         public double EndT;
         public bool Killed;
+        /// <summary>When it shot the player, 0 = never. The round is lost then; it stays a moment to measure how late the player was.</summary>
+        public double ShotT;
         /// <summary>Ball: angular radius. Cube and Square: angle from the centre to the middle of an edge, seen head-on.</summary>
         public float RadiusDeg;
         public TargetShape Shape;
@@ -125,7 +134,9 @@ namespace AimTrainer.Core
         public List<TargetPoint> Points = new List<TargetPoint>();
 
         /// <summary>Position at time t, linear between points, clamped at both ends.</summary>
-        public void PositionAt(double t, out float yaw, out float pitch)
+        public void PositionAt(double t, out float yaw, out float pitch) { At(Points, t, out yaw, out pitch); }
+
+        internal static void At(List<TargetPoint> Points, double t, out float yaw, out float pitch)
         {
             int n = Points.Count;
             if (n == 0) { yaw = 0; pitch = 0; return; }
@@ -142,6 +153,31 @@ namespace AimTrainer.Core
             yaw = Points[lo].Yaw + (Points[hi].Yaw - Points[lo].Yaw) * f;
             pitch = Points[lo].Pitch + (Points[hi].Pitch - Points[lo].Pitch) * f;
         }
+    }
+
+    /// <summary>One flying flash. It belongs to the round of the target with this id.</summary>
+    public class FlashTrack
+    {
+        public int TargetId;
+        public FlashKind Kind;
+        /// <summary>When it began to fly, and when it went off; PopT 0 = the round was over before that.</summary>
+        public double SpawnT, PopT;
+        /// <summary>Angle between view and orb at that moment, and how long the player was blind.</summary>
+        public float AngleDeg, BlindS;
+        public List<TargetPoint> Points = new List<TargetPoint>();
+        public void PositionAt(double t, out float yaw, out float pitch) { TargetTrack.At(Points, t, out yaw, out pitch); }
+    }
+
+    /// <summary>The flash as the renderer needs it.</summary>
+    public struct LiveFlash
+    {
+        /// <summary>An orb is in the air; walls can hide it.</summary>
+        public bool Flying;
+        public float Yaw, Pitch;
+        /// <summary>0..1: how much of the view the last flash still covers. Changes softly, once up and once down.</summary>
+        public double Cover;
+        /// <summary>Flashes that went off so far, for the sound.</summary>
+        public int Pops;
     }
 
     /// <summary>Everything recorded in one run. Enough to replay and re-analyse it later.</summary>
@@ -170,11 +206,14 @@ namespace AimTrainer.Core
         public bool Adaptive;
         /// <summary>Difficulty reached at the end of an adaptive run.</summary>
         public double EndDifficulty = 1;
+        /// <summary>RunOptions.HoldFire.</summary>
+        public bool HoldFire;
         /// <summary>Finished rounds in drills that end by count (ScenarioInfo.Rounds), otherwise 0.</summary>
         public int Rounds;
         public List<ScopeEvent> Scope = new List<ScopeEvent>();
         /// <summary>Walls. They stand still for the whole run.</summary>
         public List<Occluder> Occluders = new List<Occluder>();
+        public List<FlashTrack> Flashes = new List<FlashTrack>();
         public List<AimSample> Samples = new List<AimSample>();
         public List<ClickEvent> Clicks = new List<ClickEvent>();
         public List<TargetTrack> Targets = new List<TargetTrack>();
@@ -245,8 +284,12 @@ namespace AimTrainer.Core
         /// <summary>Targets that were gone, or in a duel shot first, before the hit.</summary>
         public int TooLate;
         public int BestStreak;
-        /// <summary>Those of TooLate that were shot at.</summary>
+        /// <summary>Those of TooLate that were shot at in time, but not hit.</summary>
         public int Missed;
+        /// <summary>Those of TooLate in which the enemy shot the player.</summary>
+        public int ShotFirst;
+        /// <summary>Median of how much later the player's own shot came in those rounds; 0 = it never came.</summary>
+        public float LateMs;
         /// <summary>Targets with a body: hits on the head.</summary>
         public int Heads;
         /// <summary>
@@ -255,6 +298,8 @@ namespace AimTrainer.Core
         /// </summary>
         public float ReactionMs;
         public int ReactionCount;
+        /// <summary>Hits on the body in drills where only the head is a clean win. They are not in Hit or Won.</summary>
+        public int Bodies;
         /// <summary>Median time to hit by the side they came from. Both 0 unless the difference is clear.</summary>
         public float LeftMs, RightMs;
     }
@@ -269,8 +314,52 @@ namespace AimTrainer.Core
         public bool Head;
         /// <summary>From the first visible part to the hit, 0 without one.</summary>
         public float HitMs;
+        /// <summary>End == Shot: how long after the enemy's shot the player would have hit, 0 = not at all.</summary>
+        public float LateMs;
         /// <summary>From the first visible part to the first movement or click that answers it, 0 = not measured.</summary>
         public float ReactionMs;
+    }
+
+    /// <summary>One round of the flash drill. Times in milliseconds.</summary>
+    public class FlashResult
+    {
+        public int TargetId;
+        public TryEnd End;
+        /// <summary>Some rounds have no flash and some no enemy, so that nobody learns a rhythm.</summary>
+        public bool HasFlash, HasEnemy;
+        /// <summary>It went off behind a wall and could not blind.</summary>
+        public bool Behind;
+        public FlashKind Kind;
+        /// <summary>The view turned away by at least 30 degrees, and how far at most.</summary>
+        public bool Turned;
+        public float TurnDeg;
+        /// <summary>Between view and orb when it went off.</summary>
+        public float AngleDeg;
+        /// <summary>Only when Turned: how long before the flash the view was safe; below 0 = that much too late.</summary>
+        public float AwayMs;
+        public float BlindMs;
+        /// <summary>From the flash until the view was back at the gap, 0 = not measured.</summary>
+        public float BackMs;
+        /// <summary>From the first visible part of the enemy to the hit on the head, 0 without one.</summary>
+        public float HeadMs;
+        public float LateMs;
+        /// <summary>Crosshair above (+) or below (-) the head when the player looked at the gap again and the enemy was there.</summary>
+        public float HeightDeg;
+    }
+
+    /// <summary>All flashes of a run together. The crosshair height is in PlacementHeightDeg.</summary>
+    public class FlashSummary
+    {
+        /// <summary>Flashes that could blind, how many of them hardly did, and those behind a wall.</summary>
+        public int Flashes, Dodged, Behind;
+        /// <summary>Average over Flashes.</summary>
+        public float BlindMs;
+        /// <summary>Medians over the rounds in which the player turned away; Turns = how many those were.</summary>
+        public float AwayMs, TurnDeg;
+        public int Turns;
+        public float BackMs;
+        /// <summary>Finding id of the one thing to work on, null when nothing stands out.</summary>
+        public string Focus;
     }
 
     /// <summary>One mistake or strength, in words the player reads.</summary>
@@ -303,8 +392,11 @@ namespace AimTrainer.Core
         public float MedianReactionMs, MedianTotalMs, MedianPeakSpeed, MeanCorrections;
         /// <summary>Null in drills that end by time.</summary>
         public RoundsResult Rounds;
-        /// <summary>One for each round of a peek drill (ScenarioInfo.IsPeek), otherwise empty. Such drills have no Flicks.</summary>
+        /// <summary>One for each round of a drill with enemies (ScenarioInfo.IsPeek or IsFlash), otherwise empty. Such drills have no Flicks.</summary>
         public List<PeekResult> Peeks = new List<PeekResult>();
+        /// <summary>One for each round of the flash drill (ScenarioInfo.IsFlash), otherwise empty and Flash is null.</summary>
+        public List<FlashResult> Flashes = new List<FlashResult>();
+        public FlashSummary Flash;
         /// <summary>
         /// Crosshair placement, in drills where all targets are at head height: medians of the distance from the aim to the
         /// middle of the target when it appeared, of its up/down part, and of the same with a sign (positive = too high).
@@ -337,8 +429,11 @@ namespace AimTrainer.Core
         public float MedianReactionMs, MedianTotalMs, MedianPeakSpeed;
         public float OnTargetPct, LagMs, ShakeDegS;
         /// <summary>From RoundsResult; all 0 in drills that end by time.</summary>
-        public int Rounds, Won, FalseStarts, WrongShots, Heads;
+        public int Rounds, Won, FalseStarts, WrongShots, Heads, ShotFirst;
         public float MedianMs, BestMs, AverageMs, SpreadMs;
+        /// <summary>From FlashSummary; all 0 in other drills.</summary>
+        public int Flashes, Dodged;
+        public float BlindMs, AwayMs, BackMs;
         /// <summary>From RunAnalysis; 0 when PlacementCount is 0.</summary>
         public float PlacementDeg, PlacementHeightDeg, PlacementUpDeg;
         public int PlacementCount;
@@ -478,13 +573,17 @@ namespace AimTrainer.Core
         /// when all of them were played. RunRecord.Duration is then the time it took and is not compared.
         /// </summary>
         public int Rounds;
-        /// <summary>Heading for lists: the skill's name, "Tactical", or "Warm-up".</summary>
+        /// <summary>Heading for lists: the skill's name, "Tactical", "Situations", or "Warm-up".</summary>
         public string Group;
         public ScoreRule ScoreRule;
         /// <summary>RunOptions.Adaptive works here: all drills that end by time, and those that end by count and allow it.</summary>
         public bool CanAdapt;
         /// <summary>Enemies with head and body peek out from behind walls; see RunAnalysis.Peeks.</summary>
         public bool IsPeek;
+        /// <summary>Enemies here shoot back unless RunOptions.HoldFire is set.</summary>
+        public bool ShootsBack;
+        /// <summary>Flashes fly in: show the note for sensitive eyes before it. See RunAnalysis.Flashes.</summary>
+        public bool IsFlash;
         /// <summary>No honest ranked score is higher. Imports and the online leaderboard use it.</summary>
         public double MaxScore;
         public bool IsTracking;
@@ -509,6 +608,10 @@ namespace AimTrainer.Core
         double LastMs { get; }
         /// <summary>How the last finished round ended; only meaningful when RoundsDone is above 0.</summary>
         TryEnd LastEnd { get; }
+        /// <summary>LastEnd == Shot: how much later than the enemy the player's shot came, in milliseconds; 0 = it never came.</summary>
+        double LastLateMs { get; }
+        /// <summary>When an enemy last shot the player, -1 = not yet.</summary>
+        double ShotAt { get; }
         bool Finished { get; }
         /// <summary>
         /// Live score for the corner of the screen. Reaction drills show it from the first hit on, although a finished run needs five of them.
@@ -521,6 +624,8 @@ namespace AimTrainer.Core
         /// the targets: GetTargets also returns targets that are still hidden.
         /// </summary>
         int GetOccluders(Occluder[] buffer);
+        /// <summary>The flash in the air and how much of the view the last one covers. All 0 in other drills. Allocates nothing.</summary>
+        void GetFlash(out LiveFlash flash);
         void OnMouse(double t, float yaw, float pitch);
         /// <summary>Returns true on a hit.</summary>
         bool OnClick(double t, float yaw, float pitch);

@@ -192,6 +192,7 @@ namespace AimTrainer.App
         {
             Warmup(Training.WarmupFor(a.P));
             Warmup(Training.TacticalWarmup);
+            Warmup(Training.FirstBulletWarmup);
         }
 
         static void Warmup(Routine r)
@@ -424,7 +425,7 @@ namespace AimTrainer.App
         static void Lazy(string dir)
         {
             Screen[] all = { new HomeScreen(), new LibraryScreen(), new TrainingScreen(), new SensScreen(), new ProgressScreen(null), new LeaderboardScreen(null),
-                new SettingsScreen(), new TargetScreen(a.Home), new ProfilesScreen() };
+                new SettingsScreen(), new TargetScreen(a.Home), new ProfilesScreen(), new MovementScreen("wide_flick", a.Home), new MovementScreen("track_smooth", a.Home) };
             foreach (Screen s in all)
             {
                 a.Go(s);

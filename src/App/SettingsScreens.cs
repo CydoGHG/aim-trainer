@@ -230,6 +230,18 @@ namespace AimTrainer.App
             u.TextMid("Right mouse button", x, y, Theme.Body, Theme.Text);
             int hold = u.Segments(new string[] { "Hold to scope", "Click to scope" }, a.Settings.ScopeToggle ? 1 : 0, x + lw - 270, y - 16, 270, Theme.Low);
             if ((hold == 1) != a.Settings.ScopeToggle) { a.Settings.ScopeToggle = hold == 1; setDirty = true; }
+            y += 28;
+            u.Divider(x, y, lw);
+            y += 26;
+            u.TextMid("Enemies shoot back", x, y, Theme.Body, Theme.Text);
+            u.TextMid("off = not ranked", x + 150, y, Theme.Small, Theme.Faint);
+            bool fire = u.Toggle("fire", !a.Settings.HoldFire, x + lw - 44, y - 12);
+            if (fire == a.Settings.HoldFire) { a.Settings.HoldFire = !fire; setDirty = true; }
+            y += 36;
+            u.TextMid("Darker flash", x, y, Theme.Body, Theme.Text);
+            u.TextMid("in Flash dodge, for sensitive eyes", x + 98, y, Theme.Small, Theme.Faint);
+            bool dark = u.Toggle("darkflash", a.Settings.DarkFlash, x + lw - 44, y - 12);
+            if (dark != a.Settings.DarkFlash) { a.Settings.DarkFlash = dark; setDirty = true; }
 
             // Right side: picture, sound, data
             float rx = x + 600, rw = 520, rr = rx + rw;

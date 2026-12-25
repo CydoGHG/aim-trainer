@@ -23,7 +23,9 @@ public static partial class CoreTests
         CollectCover(all);
         CollectModes(all);
         CollectPeeks(all);
+        CollectFlash(all);
         CollectReview(all);
+        CollectMovement(all);
         if (args.Length == 1 && args[0] == "--sens-study")
         {
             all.Clear();
@@ -523,7 +525,7 @@ public static partial class CoreTests
     static void Same(RunRecord a, RunRecord b, string what)
     {
         True(a.Samples.Count == b.Samples.Count && a.Clicks.Count == b.Clicks.Count && a.Targets.Count == b.Targets.Count
-            && a.Rounds == b.Rounds && a.Scope.Count == b.Scope.Count && a.Occluders.Count == b.Occluders.Count && a.Duration == b.Duration && a.EndDifficulty == b.EndDifficulty,
+            && a.Rounds == b.Rounds && a.Scope.Count == b.Scope.Count && a.Occluders.Count == b.Occluders.Count && a.Duration == b.Duration && a.EndDifficulty == b.EndDifficulty && a.HoldFire == b.HoldFire,
             "{0}: samples {1}/{2}, clicks {3}/{4}, targets {5}/{6}", what, a.Samples.Count, b.Samples.Count, a.Clicks.Count,
             b.Clicks.Count, a.Targets.Count, b.Targets.Count);
         for (int i = 0; i < a.Samples.Count; i++) True(a.Samples[i].Equals(b.Samples[i]), "{0}: sample {1}", what, i);
@@ -534,7 +536,7 @@ public static partial class CoreTests
         {
             TargetTrack x = a.Targets[i], y = b.Targets[i];
             True(x.Id == y.Id && x.VisibleT == y.VisibleT && x.SpawnT == y.SpawnT && x.EndT == y.EndT && x.Killed == y.Killed && x.GoT == y.GoT && x.Kind == y.Kind && x.RadiusDeg == y.RadiusDeg
-                && x.Shape == y.Shape && x.Body == y.Body && x.Points.Count == y.Points.Count, "{0}: target {1}", what, i);
+                && x.Shape == y.Shape && x.Body == y.Body && x.ShotT == y.ShotT && x.Points.Count == y.Points.Count, "{0}: target {1}", what, i);
             for (int k = 0; k < x.Points.Count; k++) True(x.Points[k].Equals(y.Points[k]), "{0}: target {1} point {2}", what, i, k);
         }
     }

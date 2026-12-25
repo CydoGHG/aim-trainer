@@ -23,6 +23,7 @@ PICTURES = {
     "progress": "60_progress", "sens-result": "70_sens_result", "sens-details": "70_sens_details",
     "targets": "81_targets_custom", "corners": "29_play_corners", "reaction": "45_result_reaction",
     "peek-reaction": "34_peek_out", "peek-result": "45_result_peek",
+    "flash": "36_flash_orb", "flash-result": "45_result_flash_late",
     "range": "46_result_range", "scope": "25_play_scope", "leaderboard": "69_online",
 }
 PLAYERS = [("overshooter", "Flies past a lot"), ("shaky tracker", "Shaky when tracking"),

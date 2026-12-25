@@ -21,7 +21,7 @@ namespace AimTrainer.Core
         const int LagMin = -100, LagMax = 400;
 
         /// <summary>The aim path at every whole millisecond.</summary>
-        sealed class Path
+        internal sealed class Path
         {
             public int N;
             public double[] X, Y;           // yaw, pitch as recorded
@@ -37,7 +37,7 @@ namespace AimTrainer.Core
             a.ScenarioId = run.ScenarioId;
             Drill drill = extra.Drill = Drills.Get(run.ScenarioId);
 
-            foreach (ClickEvent c in run.Clicks) { a.Shots++; if (c.Hit) a.Hits++; }
+            foreach (ClickEvent c in run.Clicks) { if (c.Late) continue; a.Shots++; if (c.Hit) a.Hits++; }
             a.Kills = a.Hits;
             a.AccuracyPct = a.Shots > 0 ? 100f * a.Hits / a.Shots : 0;
 
@@ -102,7 +102,8 @@ namespace AimTrainer.Core
             Totals(a);
             if (tally != null) a.Rounds = Result(tally, drill);
             if (drill != null && drill.AnyClick) a.MedianReactionMs = a.MedianTotalMs = a.Rounds.MedianMs;
-            if (drill != null && drill.Figure) Peeks(run, path, a);
+            if (drill != null && drill.Flash) { a.Rounds.Heads = a.Rounds.Hit; Late(a); Flash.Judge(run, a); }
+            else if (drill != null && drill.Figure) Peeks(run, path, a);
             if (drill != null && drill.Level) Placement(run, click, a);
             FindingWriter.Write(a, extra);
             return a;
@@ -120,18 +121,18 @@ namespace AimTrainer.Core
             {
                 double e;
                 if (!c.Hit && end.TryGetValue(c.TargetId, out e) && e == c.T) shot.Add(c.TargetId);
-                if (!c.Hit) fired.Add(c.TargetId); else if (c.Head) head.Add(c.TargetId);
+                if (!c.Hit) { if (!c.Late) fired.Add(c.TargetId); } else if (c.Head) head.Add(c.TargetId);
             }
             int rounds = Math.Min(run.Rounds, drill.Info.Rounds);
             foreach (TargetTrack t in run.Targets)
             {
                 if (r.Rounds >= rounds) break;
                 if (t.Kind == TargetState.Waiting) continue;
-                if (t.Killed) r.Hit(t.EndT - Scoring.Start(t)); else r.Over(t, shot.Contains(t.Id), fired.Contains(t.Id));
+                if (t.Killed) r.Hit(t.EndT - Scoring.Start(t), head.Contains(t.Id)); else r.Over(t, shot.Contains(t.Id), fired.Contains(t.Id));
                 if (!drill.Figure || t.Points.Count == 0) continue;
                 PeekResult k = new PeekResult();
                 k.TargetId = t.Id; k.End = r.End; k.FromLeft = t.Points[0].Yaw < 0; k.Head = t.Killed && head.Contains(t.Id);
-                k.HitMs = (float)(1000 * r.Last);
+                k.HitMs = (float)(1000 * r.Last); k.LateMs = (float)(1000 * r.LastLate);
                 peeks.Add(k);
             }
             return r;
@@ -144,16 +145,24 @@ namespace AimTrainer.Core
             r.MedianMs = (float)(t.Median * 1000); r.BestMs = (float)(t.Best * 1000);
             r.AverageMs = (float)(t.Average * 1000); r.SpreadMs = (float)(t.Spread * 1000);
             r.FalseStarts = t.Early; r.WrongShots = t.Wrong; r.LeaveShown = t.Left + t.Wrong; r.TooLate = t.Late;
-            r.BestStreak = t.BestStreak; r.Missed = t.Missed;
+            r.BestStreak = t.BestStreak; r.Missed = t.Missed; r.ShotFirst = t.Shot; r.Bodies = t.Bodies;
             return r;
         }
 
         const int MinReactions = 5, MinSide = 4;
 
+        static void Late(RunAnalysis a)
+        {
+            List<double> late = new List<double>();
+            foreach (PeekResult k in a.Peeks) if (k.LateMs > 0) late.Add(k.LateMs);
+            if (late.Count > 0) a.Rounds.LateMs = (float)Median(late);
+        }
+
         static void Peeks(RunRecord run, Path path, RunAnalysis a)
         {
             Dictionary<int, TargetTrack> byId = new Dictionary<int, TargetTrack>();
             foreach (TargetTrack t in run.Targets) byId[t.Id] = t;
+            Late(a);
             List<double> reaction = new List<double>(), left = new List<double>(), right = new List<double>();
             foreach (PeekResult k in a.Peeks)
             {
@@ -272,12 +281,13 @@ namespace AimTrainer.Core
             s.MedianReactionMs = a.MedianReactionMs; s.MedianTotalMs = a.MedianTotalMs; s.MedianPeakSpeed = a.MedianPeakSpeed;
             if (a.Rounds != null)
             {
-                s.Heads = a.Rounds.Heads;
+                s.Heads = a.Rounds.Heads; s.ShotFirst = a.Rounds.ShotFirst;
                 s.Rounds = a.Rounds.Played; s.Won = a.Rounds.Won; s.FalseStarts = a.Rounds.FalseStarts; s.WrongShots = a.Rounds.WrongShots;
                 s.MedianMs = a.Rounds.MedianMs; s.BestMs = a.Rounds.BestMs; s.AverageMs = a.Rounds.AverageMs; s.SpreadMs = a.Rounds.SpreadMs;
             }
             s.PlacementDeg = a.PlacementDeg; s.PlacementHeightDeg = a.PlacementHeightDeg; s.PlacementUpDeg = a.PlacementUpDeg;
             s.PlacementCount = a.PlacementCount;
+            if (a.Flash != null) { s.Flashes = a.Flash.Flashes; s.Dodged = a.Flash.Dodged; s.BlindMs = a.Flash.BlindMs; s.AwayMs = a.Flash.AwayMs; s.BackMs = a.Flash.BackMs; }
             if (a.Tracking != null)
             {
                 s.OnTargetPct = a.Tracking.OnTargetPct; s.LagMs = a.Tracking.LagMs; s.ShakeDegS = a.Tracking.ShakeDegS;
@@ -321,7 +331,7 @@ namespace AimTrainer.Core
             foreach (ClickEvent c in run.Clicks)
             {
                 TargetTrack t;
-                if (c.Hit || !byId.TryGetValue(c.TargetId, out t) || t.Points.Count < 2) continue;
+                if (c.Hit || c.Late || !byId.TryGetValue(c.TargetId, out t) || t.Points.Count < 2) continue;
                 if (c.T < t.VisibleT || Hit.Covered(run.Occluders, c.Yaw, c.Pitch)) continue;     // shot at the wall
                 float x, y, x2, y2;
                 t.PositionAt(c.T, out x, out y);
@@ -336,7 +346,7 @@ namespace AimTrainer.Core
 
         // ---- path ----
 
-        static Path Resample(RunRecord run)
+        internal static Path Resample(RunRecord run)
         {
             List<AimSample> s = run.Samples;
             double dur = Math.Min(3600, run.Duration);

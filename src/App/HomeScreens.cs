@@ -263,15 +263,19 @@ namespace AimTrainer.App
             u.Text("Warm up", x + pad, y + 20, Theme.Lead, Theme.Text, true);
             u.Text("Easy and large first, normal pace at the end.", x + pad, y + 50, Theme.Body, Theme.Muted);
             float cell = (half - 2 * pad - 48) / 5, bx = x + pad, cy = y + cardH - pad - Theme.Mid;
+            const float few = 62;
             for (int i = 0; i < Training.Warmups.Count; i++)
             {
                 Routine r = Training.Warmups[i];
-                if (u.Button(Num.F(r.TotalSeconds / 60, 0) + " min", bx, cy, cell, Theme.Mid, Kind.Normal)) { Flows.Warmup(a, r); return; }
-                bx += cell + 12;
+                if (u.Button(Num.F(r.TotalSeconds / 60, 0) + " min", bx, cy, few, Theme.Mid, Kind.Normal)) { Flows.Warmup(a, r); return; }
+                bx += few + 12;
             }
-            if (u.Button("Tactical", bx, cy, cell, Theme.Mid, Kind.Normal)) { Flows.Warmup(a, Training.TacticalWarmup); return; }
-            bx += cell + 12;
-            if (u.Button("For you", bx, cy, cell, Theme.Mid, Kind.Normal)) { Flows.Warmup(a, Training.WarmupFor(a.P)); return; }
+            float each = (x + half - pad - bx - 24) / 3;
+            if (u.Button("Tactical", bx, cy, each - 8, Theme.Mid, Kind.Normal)) { Flows.Warmup(a, Training.TacticalWarmup); return; }
+            bx += each + 4;
+            if (u.Button("First bullet", bx, cy, each + 16, Theme.Mid, Kind.Normal)) { Flows.Warmup(a, Training.ForPlayer(a.P, Training.FirstBulletWarmup)); return; }
+            bx += each + 28;
+            if (u.Button("For you", bx, cy, each - 8, Theme.Mid, Kind.Normal)) { Flows.Warmup(a, Training.WarmupFor(a.P)); return; }
 
             u.Round(rx, y, half, cardH, Theme.RoundPanel, Theme.Panel);
             u.Text("Today's plan", rx + pad, y + 20, Theme.Lead, Theme.Text, true);
@@ -534,14 +538,14 @@ namespace AimTrainer.App
             foreach (TrainingProgram t in Training.Programs)
             {
                 bool mine = plan.Chosen && plan.Program.Id == t.Id;
-                float h = 112;
+                const float h = 96;
                 bool over = !mine && u.Over(px, py, pw, h);
                 u.Round(px, py, pw, h, Theme.RoundPanel, over ? Theme.Raised : Theme.Panel);
-                u.Text(t.Name, px + 20, py + 16, Theme.Lead, Theme.Text, true);
-                u.Text(mine ? "Current" : t.Days.Count + " days", px + pw - 20, py + 19, Theme.Small, mine ? Theme.Accent : Theme.Faint, false, 1);
-                u.Para(t.Blurb, px + 20, py + 46, pw - 40, Theme.Body, Theme.Muted, false, 2);
+                u.Text(t.Name, px + 20, py + 12, Theme.Lead, Theme.Text, true);
+                u.Text(mine ? "Current" : t.Days.Count + " days", px + pw - 20, py + 15, Theme.Small, mine ? Theme.Accent : Theme.Faint, false, 1);
+                u.Para(t.Blurb, px + 20, py + 40, pw - 40, Theme.Body, Theme.Muted, false, 2);
                 if (over && u.In.Pressed) { a.P.ProgramId = null; a.Choose(t); Enter(a); return; }
-                py += h + 12;
+                py += h + 10;
             }
         }
 

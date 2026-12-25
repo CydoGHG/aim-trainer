@@ -90,6 +90,13 @@ namespace AimTrainer.Core
             Step("warm_flick", 45, 1.4, 0.8), Step("warm_micro", 45, 1.2, 1), Step("react_peek", 0, 1.2, 1), Step("one_tap", 45, 1.4, 1),
             Step("range_easy", 0, 1.2, 1), Step("angle_hold", 0, 1, 1), Step("site_clear", 30, 1, 1));
 
+        static readonly Routine firstBullet = Warmup("warmup_first", "First bullet warm-up", "Under five minutes before a match: land on the target, stop, and let the first shot count.",
+            Step("warm_micro", 45, 1.4, 0.8), Step("warm_flick", 45, 1.2, 0.8), Step("wide_flick", 45, 1.2, 1), Step("micro", 45, 1.1, 1),
+            Step("one_tap", 60, 1.3, 1), Step("one_tap", 45, 1, 1));
+
+        /// <summary>The programme for players who miss with the first shot. While it is chosen, the coach looks at first shots first.</summary>
+        public const string FirstBullet = "first_bullet";
+
         static readonly IList<TrainingProgram> programs = Array.AsReadOnly(new TrainingProgram[]
         {
             Program("basics", "Solid basics", "One week through every kind of aiming, about ten minutes a day.", null,
@@ -100,7 +107,7 @@ namespace AimTrainer.Core
                 Day("Direction changes", GoalKind.OnTarget, "track_react", 45, "track_react", "track_air", "track_strafe", "track_react"),
                 Day("The right moment", GoalKind.Accuracy, "timing_strafe", 70, "timing_strafe", "timing_cross", "timing_arc", "reflex"),
                 Day("Everything together", GoalKind.Finish, null, 0, "wide_flick", "track_smooth", "micro", "track_react", "switch", "speed_grid")),
-            Program("valorant", "Valorant: first bullet", "Ten days for tactical shooters: level crosshair, one clean shot, angles, duels and scopes.", GameId.Valorant,
+            Program("valorant", "Valorant: ten days", "Ten days for tactical shooters: level crosshair, one clean shot, angles, duels and scopes.", GameId.Valorant,
                 Day("Head height", GoalKind.Won, "range_easy", 24, "range_easy", "peek", "angle_hold", "range_easy"),
                 Day("One tap", GoalKind.Accuracy, "one_tap", 80, "one_tap", "micro", "micro_tiny", "one_tap"),
                 Day("Swing and stop", GoalKind.CleanFlicks, "wide_flick", 50, "wide_flick", "peek", "flick_long", "wide_flick"),
@@ -111,6 +118,14 @@ namespace AimTrainer.Core
                 Day("Shoot first", GoalKind.Won, "duel", 13, "react_choice", "duel", "react_gonogo", "duel"),
                 Day("No overshooting", GoalKind.MaxOvershoot, "wide_flick", 25, "wide_flick", "micro", "wide_flick", "scope_quick"),
                 Day("Match day", GoalKind.Finish, null, 0, "range_medium", "one_tap", "duel", "site_clear", "range_hard")),
+            Program(FirstBullet, "First bullet", "Seven days for players who are in time but miss with the first shot: land, stop, then shoot.", null,
+                Day("Head height", GoalKind.Won, "range_easy", 24, "range_easy", "peek", "angle_hold", "range_easy"),
+                Day("Land on it", GoalKind.CleanFlicks, "wide_flick", 50, "wide_flick", "flick_vertical", "micro", "wide_flick"),
+                Day("Stop, then shoot", GoalKind.Accuracy, "one_tap", 80, "one_tap", "micro_tiny", "one_tap"),
+                Day("No second correction", GoalKind.MaxOvershoot, "micro", 25, "micro", "wide_flick", "micro"),
+                Day("First shot at a peek", GoalKind.Won, "react_peek", 12, "react_peek", "one_tap", "react_peek"),
+                Day("After a flash", GoalKind.Won, "flash", 12, "flash", "flick_long", "flash"),
+                Day("Match day", GoalKind.Finish, null, 0, "range_medium", "one_tap", "react_peek", "flash")),
             Program("tracking", "Tracking week", "Seven days for long fights: Apex, Overwatch and other games with a lot of following.", null,
                 Day("Smooth start", GoalKind.OnTarget, "track_smooth", 55, "track_smooth", "track_strafe", "track_smooth"),
                 Day("Strafes", GoalKind.OnTarget, "track_strafe", 45, "track_strafe", "track_react", "track_strafe"),
@@ -130,6 +145,8 @@ namespace AimTrainer.Core
         public static IList<Routine> Warmups { get { return warmups; } }
         /// <summary>For Valorant and other tactical shooters. Not in Warmups, which are for every game.</summary>
         public static Routine TacticalWarmup { get { return tactical; } }
+        /// <summary>For players who are in time but miss with the first shot. Not in Warmups either.</summary>
+        public static Routine FirstBulletWarmup { get { return firstBullet; } }
         public static IList<TrainingProgram> Programs { get { return programs; } }
 
         static Routine Warmup(string id, string name, string blurb, params RoutineStep[] steps)
@@ -296,7 +313,7 @@ namespace AimTrainer.Core
             d.Completed = d.StepsDone == d.Day.Steps.Count;
             if (d.Completed && d.DayNumber == d.Program.Days.Count) d.ProgramFinished = true;
             d.GoalReached = d.Day.Kind == GoalKind.Finish ? d.Completed : todays.Exists(delegate(RunSummary s) { return Reached(d.Day, s); });
-            d.Warmup = d.Chosen && d.Program.Game == GameId.Valorant ? ForPlayer(p, tactical) : WarmupFor(p);
+            d.Warmup = d.Chosen && d.Program.Id == FirstBullet ? ForPlayer(p, firstBullet) : d.Chosen && d.Program.Game == GameId.Valorant ? ForPlayer(p, tactical) : WarmupFor(p);
 
             List<RunSummary> all;
             if (days.TryGetValue(today, out all)) foreach (RunSummary s in all) d.MinutesToday += Math.Max(0, s.Duration) / 60;

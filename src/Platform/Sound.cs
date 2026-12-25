@@ -5,7 +5,7 @@ using System.Threading;
 
 namespace AimTrainer.Platform
 {
-    public enum SoundId { Hit, Miss, Tick, Done }
+    public enum SoundId { Hit, Miss, Tick, Done, Flash }
 
     /// <summary>
     /// Play only leaves a note for the mixer thread, so it never waits and never allocates. Without an audio device
@@ -16,7 +16,7 @@ namespace AimTrainer.Platform
         struct Request { public int Id; public float Volume; }
         struct Voice { public float[] Data; public int Position; public float Volume; }
 
-        const int QueueSize = 64, Voices = 16, Kinds = 4;
+        const int QueueSize = 64, Voices = 16, Kinds = 5;
         readonly Request[] queue = new Request[QueueSize];
         int head, tail;
         readonly Voice[] voices = new Voice[Voices];
@@ -70,6 +70,7 @@ namespace AimTrainer.Platform
             {
                 case SoundId.Hit: return Tone(rate, 0.09, 1175, 1760, 45, 0.5);
                 case SoundId.Miss: return Tone(rate, 0.09, 190, 150, 40, 0.45);
+                case SoundId.Flash: return Tone(rate, 0.22, 520, 210, 16, 0.4);      // a soft thud, to be heard while looking away
                 case SoundId.Tick: return Tone(rate, 0.04, 900, 900, 110, 0.4);
                 default:
                     float[] a = Tone(rate, 0.5, 659.3, 659.3, 8, 0.32), b = Tone(rate, 0.5, 987.8, 987.8, 8, 0.32);
