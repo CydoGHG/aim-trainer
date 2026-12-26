@@ -9,20 +9,19 @@ using AimTrainer.Platform;
 namespace AimTrainer.App
 {
     /// <summary>
-    /// The one place for colours, text sizes, corners and heights. All greys share one cool hue and differ only in
-    /// lightness; teal is the only accent. The three mistake colours have the same lightness and saturation and are
-    /// always used with a shape or a label. Colours are 0xAARRGGBB.
+    /// Menu colours, text sizes, corners and heights. Theme changes leave the meaning of the
+    /// three labelled mistake colours and the player's own target colours intact. Colours are 0xAARRGGBB.
     /// </summary>
-    public static class Theme
+    public static partial class Theme
     {
         // Greys, dark to light
-        public const uint Bg = 0xFF0C1114;
-        public const uint Panel = 0xFF13191C;
-        public const uint Raised = 0xFF1D2327;
-        public const uint Hover = 0xFF272E33;
-        public const uint Line = 0xFF252B2F;
-        public const uint Faint = 0xFF7E888E;
-        public const uint Muted = 0xFFA3ACB2;
+        public static uint Bg = 0xFF0C1114;
+        public static uint Panel = 0xFF13191C;
+        public static uint Raised = 0xFF1D2327;
+        public static uint Hover = 0xFF272E33;
+        public static uint Line = 0xFF252B2F;
+        public static uint Faint = 0xFF7E888E;
+        public static uint Muted = 0xFFA3ACB2;
         public const uint Text = 0xFFEAEDF0;
         /// <summary>Behind something modal.</summary>
         public const uint Shade = 0xA0070A0C;
@@ -41,9 +40,9 @@ namespace AimTrainer.App
         /// <summary>Flash timeline marker, default wash and darker setting.</summary>
         public const uint Orb = 0xFFFFB46F, FlashLight = 0xFFFFF6E8, FlashDark = 0xFF353D43;
 
-        public const uint Accent = 0xFF47CBA8;
-        public const uint AccentHover = 0xFF70DBBC;
-        public const uint OnAccent = 0xFF022018;
+        public static uint Accent = 0xFF47CBA8;
+        public static uint AccentHover = 0xFF70DBBC;
+        public static uint OnAccent = 0xFF022018;
         public const uint Warn = 0xFFE6B865;
 
         public const uint Over = 0xFFE7885D;
@@ -95,12 +94,16 @@ namespace AimTrainer.App
         public float Wheel;
         public readonly StringBuilder Typed = new StringBuilder();
         public bool Backspace, Enter, Escape, Tab, Left, Right, Space, Paste;
+        public bool Up, DownArrow, Find, Search, SelectAll, PreviousTab, NextTab, Bookmark;
+        public int Destination;
         /// <summary>The key pressed since the last frame, see KeyEvent.Scan; 0 = none.</summary>
         public int Scan;
 
         public void ClearEdges()
         {
             Pressed = Released = Backspace = Enter = Escape = Tab = Left = Right = Space = Paste = false;
+            Up = DownArrow = Find = Search = SelectAll = PreviousTab = NextTab = Bookmark = false;
+            Destination = 0;
             Wheel = 0;
             Scan = 0;
             Typed.Length = 0;
@@ -164,8 +167,9 @@ namespace AimTrainer.App
         /// <summary>Seconds, for the caret and small animations.</summary>
         public double Time;
 
-        string focus;
+        string focus, selectAll;
         string activeDrag;
+        float scrollRight, scrollTop, scrollGrip;
         readonly List<string> fields = new List<string>();
         readonly List<string> lastFields = new List<string>();
         bool blocked;
@@ -193,11 +197,13 @@ namespace AimTrainer.App
                 focus = fields[(i + 1) % fields.Count];
             }
             if (focus != null && !fields.Contains(focus)) focus = null;
+            if (selectAll != focus) selectAll = null;
             if (!In.Down) activeDrag = null;
         }
 
-        public void Focus(string id) { focus = id; }
+        public void Focus(string id) { if (focus != id) selectAll = null; focus = id; }
         public bool HasFocus { get { return focus != null; } }
+        public bool Focused(string id) { return focus == id; }
 
         /// <summary>While true, widgets draw but ignore the mouse (something modal is on top).</summary>
         public bool Blocked { get { return blocked; } set { blocked = value; } }
@@ -312,7 +318,7 @@ namespace AimTrainer.App
         /// <summary>0..1, follows the mouse over the thing at x, y within about 120 ms.</summary>
         public float Ease(float x, float y, bool over)
         {
-            if (Step <= 0) return over ? 1 : 0;
+            if (Step <= 0 || Theme.Reduced) return over ? 1 : 0;
             long key = (long)(x * 4) * 100000 + (long)(y * 4);
             float v;
             eased.TryGetValue(key, out v);
@@ -323,7 +329,7 @@ namespace AimTrainer.App
 
         public bool Over(float x, float y, float w, float h)
         {
-            if (blocked) return false;
+            if (blocked || activeDrag == "scroll") return false;
             if (clipOn && (In.MouseY < clipY || In.MouseY >= clipY + clipH || In.MouseX < clipX || In.MouseX >= clipX + clipW)) return false;
             return In.MouseX >= x && In.MouseX < x + w && In.MouseY >= y && In.MouseY < y + h;
         }
@@ -364,6 +370,13 @@ namespace AimTrainer.App
         }
 
         /// <summary>One of a few choices side by side. Returns the new index.</summary>
+        public int Tabs(string[] labels, int index, float x, float y, float w, float h, bool shortcuts = true)
+        {
+            if (shortcuts && !blocked && (In.PreviousTab || In.NextTab))
+                index = (index + (In.NextTab ? 1 : labels.Length - 1)) % labels.Length;
+            return Segments(labels, index, x, y, w, h);
+        }
+
         public int Segments(string[] labels, int index, float x, float y, float w, float h)
         {
             Round(x, y, w, h, Theme.RoundControl, Theme.Panel);
@@ -413,12 +426,15 @@ namespace AimTrainer.App
             if (text == null) text = "";
             if (has)
             {
-                if (In.Backspace && text.Length > 0) { text = text.Substring(0, text.Length - 1); changed = true; }
+                if (In.SelectAll) selectAll = id;
+                if (In.Pressed) selectAll = null;
+                if (In.Backspace && text.Length > 0) { text = selectAll == id ? "" : text.Substring(0, text.Length - 1); changed = true; selectAll = null; }
                 for (int i = 0; i < In.Typed.Length; i++)
                 {
                     char ch = In.Typed[i];
-                    if (char.IsControl(ch) || text.Length >= maxLen) continue;
+                    if (char.IsControl(ch) || (text.Length >= maxLen && selectAll != id)) continue;
                     if (numeric && !(ch >= '0' && ch <= '9') && ch != '.' && ch != ',') continue;
+                    if (selectAll == id) { text = ""; selectAll = null; }
                     text += ch; changed = true;
                 }
             }
@@ -426,8 +442,12 @@ namespace AimTrainer.App
             string shown = text;
             float room = w - 28;
             while (shown.Length > 1 && TextW(shown, Theme.Body, false) > room) shown = shown.Substring(1);
-            if (shown.Length == 0 && !has) TextMid(Fit(hint, room, Theme.Body), x + 14, y + h / 2, Theme.Body, Theme.Faint);
-            else TextMid(shown, x + 14, y + h / 2, Theme.Body, Theme.Text);
+            if (shown.Length == 0) TextMid(Fit(hint, room, Theme.Body), x + (has ? 19 : 14), y + h / 2, Theme.Body, Theme.Faint);
+            else
+            {
+                if (has && selectAll == id) Round(x + 12, y + h / 2 - 11, TextW(shown, Theme.Body, false) + 4, 22, 3, Theme.Alpha(Theme.Accent, 0.32f));
+                TextMid(shown, x + 14, y + h / 2, Theme.Body, Theme.Text);
+            }
             if (has && (Time % 1.06) < 0.6) Rect(x + 15 + TextW(shown, Theme.Body, false), y + h / 2 - 10, 1.5f, Theme.Lead, Theme.Accent);
             return changed;
         }
@@ -452,10 +472,21 @@ namespace AimTrainer.App
             if (offset > max) offset = max;
             if (offset < 0) offset = 0;
             Clip(x, y, w, h);
-            if (max > 0)
+            if (max > 0 && h > 32)
             {
                 float bar = Math.Max(30, h * h / contentH);
-                Round(x + w - 4, y + (h - bar) * (offset / max), 4, bar, 2, Theme.Hover);
+                float start = y + (h - bar) * (offset / max);
+                bool over = Over(x + w - 12, y, 12, h);
+                if (over && In.Pressed)
+                {
+                    activeDrag = "scroll"; scrollRight = x + w; scrollTop = y;
+                    scrollGrip = In.MouseY >= start && In.MouseY <= start + bar ? In.MouseY - start : bar / 2;
+                }
+                bool drag = !blocked && activeDrag == "scroll" && x + w == scrollRight && y == scrollTop;
+                if (drag && (In.Down || In.Pressed))
+                    offset = max * Math.Min(1, Math.Max(0, (In.MouseY - y - scrollGrip) / (h - bar)));
+                float size = over || drag ? 8 : 5;
+                Round(x + w - size, y + (h - bar) * (offset / max), size, bar, size / 2, drag ? Theme.Accent : over ? Theme.Muted : Theme.Hover);
             }
             return offset;
         }
@@ -468,6 +499,7 @@ namespace AimTrainer.App
         {
             float x = X0;
             bool over = Over(x - 12, 28, 40, 40);
+            if (over) Round(x - 10, 30, 32, 36, Theme.RoundControl, Theme.Raised);
             uint c = over ? Theme.Text : Theme.Muted;
             Line(x + 9, 40, x + 1, 48, 2, c);
             Line(x + 1, 48, x + 9, 56, 2, c);

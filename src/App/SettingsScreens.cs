@@ -27,12 +27,16 @@ namespace AimTrainer.App
                 if (choices[i] == "#000000") u.Ring(cx, cy, 8.5f, 1, Theme.Faint);
                 if (u.Clicked(cx - 13, cy - 14, 27, 28)) { color = choices[i]; changed = true; }
             }
-            if (shown != color) { text = shown = color; }
+            if (shown != color || !u.Focused(id)) text = shown = color;
             if (u.Field(id, ref text, x + 11 + choices.Length * 27, cy - 16, 96, 32, 7, "#RRGGBB", false))
             {
                 string t = text.StartsWith("#", StringComparison.Ordinal) ? text : "#" + text;
-                if (t.Length == 7 && Theme.FromHex(t, 0) != 0) { color = shown = t.ToUpperInvariant(); changed = true; }
+                bool valid = t.Length == 7;
+                for (int j = 1; valid && j < t.Length; j++) valid = Uri.IsHexDigit(t[j]);
+                if (valid) { color = shown = t.ToUpperInvariant(); changed = true; }
             }
+            if (u.Focused(id) && text.Length != 0 && !string.Equals(text.TrimStart('#'), color.Substring(1), StringComparison.OrdinalIgnoreCase))
+                u.Outline(x + 11 + choices.Length * 27, cy - 16, 96, 32, Theme.RoundControl, 1, Theme.Warn);
             return changed;
         }
     }
@@ -59,7 +63,7 @@ namespace AimTrainer.App
             // The same left margin and header as every other page
             float w = u.X0 + 420 + 40;
             // Preview: the real view, shifted so the targets sit in the free part of the window
-            double t = a.Time * s.SpeedScale;
+            double t = Theme.Reduced ? 0 : a.Time * s.SpeedScale;
             float vfov = 50;
             float hfov = (float)(2 * Math.Atan(Math.Tan(vfov * Math.PI / 360) * u.W / u.H) * 180 / Math.PI);
             float shift = hfov * (w / u.W) * 0.46f;
@@ -168,6 +172,8 @@ namespace AimTrainer.App
         bool dirty, setDirty;
         readonly ColorRow cross = new ColorRow("cross");
         readonly MoveKeyRow moveKeys = new MoveKeyRow();
+        internal Action ReturnTo;
+        internal bool Capturing { get { return binding >= 0 || moveKeys.Waiting; } }
 
         public override void Enter(App a)
         {
@@ -181,7 +187,7 @@ namespace AimTrainer.App
 
         public override void Leave(App a)
         {
-            preview = -1; binding = -1;
+            preview = -1; binding = -1; moveKeys.Cancel();
             if (dirty && a.P.Name != oldName) a.SaveNewName(); else if (dirty) a.SaveProfile();
             if (setDirty) a.SaveSettings();
             dirty = setDirty = false;
@@ -192,14 +198,27 @@ namespace AimTrainer.App
             string problem = a.OnlineThere ? a.OnlineProblem : null;
             if (reading && problem != null) { Problem(a, u, problem); return; }
             reading = false;
+            bool capture = Capturing;
             if (Tab == 2 && binding >= 0) Rebind(a, u);
-            if (u.Header("Settings", null)) { a.Home(); return; }
-            u.TextMid("Version " + Program.Version, u.X0 + Ui.ContentW, 48, Theme.Small, Theme.Faint, false, 1);
-            Tab = u.Segments(settingTabs, Tab, u.X0 + 225, 28, 614, Theme.Mid);
+            if (u.Header("Settings", null) && !capture) { if (ReturnTo != null) ReturnTo(); else a.MenuBack(); return; }
+            bool inDrill = ReturnTo != null;
+            if (inDrill)
+            {
+                if (u.Button("Back to drill", u.X0 + Ui.ContentW - 142, 28, 142, Theme.Mid, Kind.Normal)) { ReturnTo(); return; }
+            }
+            else u.TextMid("Version " + Program.Version, u.X0 + Ui.ContentW, 48, Theme.Small, Theme.Faint, false, 1);
+            string[] tabs = inDrill ? inDrillTabs : settingTabs;
+            int index = inDrill ? Math.Max(0, Array.IndexOf(inDrillPages, Tab)) : Tab;
+            index = u.Tabs(tabs, index, u.X0 + 172, 28, inDrill ? 432 : 812, Theme.Mid, !capture);
+            int tab = inDrill ? inDrillPages[index] : index;
+            if (tab != Tab) { moveKeys.Cancel(); binding = -1; u.Focus(null); Tab = tab; }
             if (Tab != 1) preview = -1;
             if (Tab == 1) { AudioPage(a, u); return; }
             if (Tab == 2) { MovementPage(a, u); return; }
             if (Tab == 3) { ReplayPage(a, u); return; }
+            if (Tab == 4) { CrosshairPage(a, u); return; }
+            if (Tab == 5) { InterfacePage(a, u); return; }
+            if (Tab == 6) { PracticePage(a, u); return; }
             float x = u.X0, y = 92;
             const float lw = 530;
             u.Text("Name", x, y, Theme.Small, Theme.Muted);
@@ -280,13 +299,14 @@ namespace AimTrainer.App
             y += 34;
             u.Divider(rx, y, rw);
             y += 32;
-            u.TextMid("Crosshair", rx, y, Theme.Body, Theme.Text);
-            u.Round(rr - 120, y - 16, 120, 84, Theme.RoundControl, Theme.Raised);
-            a.Crosshair(rr - 60, y + 26, s.CrosshairSize, a.CrosshairArgb);
-            double cs = u.Slider("crosssize", s.CrosshairSize, 2, 16, rx + 120, y - 12, 230);
-            if ((int)Math.Round(cs) != s.CrosshairSize) { s.CrosshairSize = (int)Math.Round(cs); setDirty = true; }
+            u.Round(rx, y - 16, 86, 80, Theme.RoundControl, Theme.Raised);
+            u.Clip(rx, y - 16, 86, 80);
+            a.Crosshair(rx + 43, y + 24, s.CrosshairSize, a.CrosshairArgb);
+            u.Unclip();
+            u.TextMid("Crosshair", rx + 104, y + 10, Theme.Body, Theme.Text, true);
+            u.TextMid(sightShapes[s.CrosshairType] + "    " + s.CrosshairColor, rx + 104, y + 37, Theme.Small, Theme.Muted);
+            if (u.Button("Edit crosshair", rr - 146, y + 4, 146, Theme.Mid, Kind.Normal)) Tab = 4;
             y += 48;
-            setDirty |= cross.Draw(u, ref s.CrosshairColor, rx, y);
             y += 54;
             u.TextMid("Targets", rx, y, Theme.Body, Theme.Text);
             u.TextMid(u.Fit(a.StyleText(a.P.Style), 300, Theme.Body), rr - 100, y, Theme.Body, Theme.Muted, false, 1);
@@ -314,7 +334,7 @@ namespace AimTrainer.App
                 u.TextMid(a.OnlineOn ? u.Fit("shown as " + a.P.Name, 300, Theme.Small) : "nothing is sent", rx + 110, y, Theme.Small, Theme.Faint);
                 f = u.Toggle("online", a.OnlineOn, rr - 44, y - 12);
                 // Turning it on goes past the page that says what is sent.
-                if (f && !a.OnlineOn) { a.Go(new LeaderboardScreen(null, true)); return; }
+                if (f && !a.OnlineOn) { a.Navigate(new LeaderboardScreen(null, true)); return; }
                 if (!f && a.OnlineOn) a.AnswerOnline(false);
                 y += 40;
                 if (a.OnlineDeletePending) u.TextMid("Your online scores are deleted as soon as the board can be reached.", rx, y, Theme.Small, Theme.Muted);

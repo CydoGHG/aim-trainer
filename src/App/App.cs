@@ -175,6 +175,8 @@ namespace AimTrainer.App
 
         public void Go(Screen s)
         {
+            find = null;
+            if (s is HomeScreen || s is ProfilesScreen) trail.Clear();
             if (Current != null) Current.Leave(this);
             U.Focus(null);
             U.ForgetHover();
@@ -185,8 +187,17 @@ namespace AimTrainer.App
 
         public void Home() { Go(StartScreen()); }
 
+        public void Start()
+        {
+            Screen s = StartScreen();
+            if (s is HomeScreen && Settings.StartPage == 1) s = new LibraryScreen();
+            else if (s is HomeScreen && Settings.StartPage == 2) s = new ProgressScreen(null);
+            Go(s);
+        }
+
         public void Use(Profile p)
         {
+            trail.Clear();
             P = p;
             OwnDrills.Names(p);
             Settings.LastProfileId = p.Id;
@@ -229,7 +240,7 @@ namespace AimTrainer.App
             {
                 bool aiming = Current != null && Current.Aiming;
                 // Menus do not need hundreds of frames a second.
-                Limiter.Cap = Win.Focused ? (aiming ? Settings.FrameCap : 144) : 30;
+                Limiter.Cap = Win.Focused ? (aiming ? Settings.FrameCap : Settings.MenuLimit) : 30;
                 Limiter.Wait();
                 Win.Pump();
                 Mouse.Active = Win.Focused;
@@ -255,12 +266,27 @@ namespace AimTrainer.App
             i.MouseX = Win.MouseX / s; i.MouseY = Win.MouseY / s;
             i.Pressed = Win.MousePressed; i.Released = Win.MouseReleased; i.Down = Win.MouseDown;
             i.Wheel = Win.WheelDelta / 120f;
+            i.Escape = Win.MouseBack && Current != null && !Current.Aiming && !(Current is PlayScreen);
             KeyEvent k;
             while (Win.TryReadKey(out k))
             {
                 if (!k.Down) continue;
                 if (!k.Repeat) i.Scan = k.Scan;
-                if (k.Ctrl) { if (k.VirtualKey == 0x56) i.Paste = true; continue; }
+                if (k.Ctrl)
+                {
+                    if (k.VirtualKey == 0x56) i.Paste = true;
+                    if (k.VirtualKey == 0x41) i.SelectAll = true;
+                    if (!k.Repeat)
+                    {
+                        if (k.VirtualKey == 0x4B) i.Find = true;
+                        if (k.VirtualKey == 0x46) i.Search = true;
+                        if (k.VirtualKey == 0x44) i.Bookmark = true;
+                        if (k.VirtualKey == 0x09) { if (k.Shift) i.PreviousTab = true; else i.NextTab = true; }
+                        if (k.VirtualKey >= 0x31 && k.VirtualKey <= 0x39) i.Destination = k.VirtualKey - 0x30;
+                        if (k.VirtualKey == 0xBC) i.Destination = 10;
+                    }
+                    continue;
+                }
                 switch (k.VirtualKey)
                 {
                     case 0x08: i.Backspace = true; break;
@@ -268,7 +294,9 @@ namespace AimTrainer.App
                     case 0x1B: if (!k.Repeat) i.Escape = true; break;
                     case 0x09: i.Tab = true; break;
                     case 0x25: i.Left = true; break;
+                    case 0x26: i.Up = true; break;
                     case 0x27: i.Right = true; break;
+                    case 0x28: i.DownArrow = true; break;
                     case 0x20: if (!k.Repeat) i.Space = true; break;
                     case 0x7A: if (!k.Repeat) { Settings.Fullscreen = !Settings.Fullscreen; Win.Fullscreen = Settings.Fullscreen; SaveSettings(); } break;
                 }
@@ -283,14 +311,16 @@ namespace AimTrainer.App
             Work.Pump();
             U.Time = Time;
             U.Begin(PixelW, PixelH);
+            Theme.Apply(Settings);
             Screen s = Current;
             if (!s.FullView) Gl.Clear(Theme.Bg);
             D2.Begin(PixelW, PixelH, U.S);
-            s.Draw(this, U);
+            if (s.FullView || s.Aiming || !MenuPage(s)) s.Draw(this, U);
+            else MenuFrame(s);
             U.DrawTooltip();
             // A new page appears softly. Never while aiming.
             double age = Time - shownAt;
-            if (!Headless && !s.Aiming && s == Current && age < 0.12) U.Rect(0, 0, U.W, U.H, Theme.Alpha(Theme.Bg, (float)(1 - age / 0.12)));
+            if (!Headless && !Theme.Reduced && !s.Aiming && s == Current && age < 0.12) U.Rect(0, 0, U.W, U.H, Theme.Alpha(Theme.Bg, (float)(1 - age / 0.12)));
             if (Notice != null && !s.Aiming)
             {
                 if (Time > noticeUntil) Notice = null;
@@ -311,7 +341,7 @@ namespace AimTrainer.App
         {
             D2.End();
             D3.Begin(PixelW, PixelH, vfov, (float)yaw, (float)pitch);
-            D3.Room(Theme.Floor, Theme.Wall, Theme.Grid, (float)eyeX);
+            D3.Room(Theme.RoomFloor, Theme.RoomWall, Theme.RoomGrid, (float)eyeX);
         }
 
         /// <summary>The same for the drill with rooms; the enemy is part of it, because walls can stand in front of them.</summary>
@@ -319,7 +349,7 @@ namespace AimTrainer.App
         {
             D2.End();
             D3.Begin(PixelW, PixelH, vfov, (float)yaw, (float)pitch);
-            D3.Rooms(ref w, Theme.Floor, Theme.Wall, Theme.Grid, enemy, ref who, c.Color, c.Outline, c.OutlineColor);
+            D3.Rooms(ref w, Theme.RoomFloor, Theme.RoomWall, Theme.RoomGrid, enemy, ref who, c.Color, c.Outline, c.OutlineColor);
         }
 
         public void End3D()

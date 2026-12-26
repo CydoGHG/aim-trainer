@@ -376,7 +376,7 @@ namespace AimTrainer.App
             if (u.Header(Scenarios.Get(rec.ScenarioId).Name + (tracking ? ", replay" : rooms ? ", every room" : flash || steps ? ", every round" : peeks ? ", every peek" : spray ? ", every spray" : memory ? ", every sequence" : ", every flick"), null)) { back(); return; }
             double dt = lastTime < 0 ? 0 : Math.Min(0.1, a.Time - lastTime);
             lastTime = a.Time;
-            if (playing)
+            if (playing && !u.Blocked)
             {
                 t += dt * speeds[speed];
                 if (t >= t1)
@@ -455,7 +455,7 @@ namespace AimTrainer.App
                 }
                 fx += w + 6;
             }
-            int view = memory || steps || rooms ? 0 : u.Segments(spray ? sprayViews : flash ? flashViews : peeks ? peekViews : flickViews, View, x + Ui.ContentW - 252, 84, 252, Theme.Low);
+            int view = memory || steps || rooms ? 0 : u.Tabs(spray ? sprayViews : flash ? flashViews : peeks ? peekViews : flickViews, View, x + Ui.ContentW - 252, 84, 252, Theme.Low);
             if (View != view) { View = view; playing = false; }
             // Strip: in the order they were played
             float cell = 22, sy = 128;
@@ -756,7 +756,7 @@ namespace AimTrainer.App
             u.Text("The last second around the target", x + 16, y + 10, Theme.Tiny, Theme.Muted);
             u.Text(on ? "On target" : Num.F(ErrorAt(t), 1) + "\u00B0 away", x + vw - 16, y + h - 26, Theme.Small, Theme.Text, false, 1);
 
-            View = u.Segments(trackViews, View, x + Ui.ContentW - 246, 32, 246, Theme.Low);
+            View = u.Tabs(trackViews, View, x + Ui.ContentW - 246, 32, 246, Theme.Low);
             // Selected axis over a few seconds
             float wx = x + vw + 16, ww = Ui.ContentW - vw - 16;
             u.Round(wx, y, ww, h, Theme.RoundPanel, Theme.Panel);

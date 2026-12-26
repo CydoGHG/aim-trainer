@@ -49,6 +49,7 @@ namespace AimTrainer.App
                     OnlineTest();
                     FriendsTest(server);
                     BrowserTest();
+                    NavigationTest();
                     WalkKeys();
                     RoundsTest();
                     SensTest(dir);
@@ -454,6 +455,10 @@ namespace AimTrainer.App
             ReplayScreen p = a.Current as ReplayScreen;
             Check(p != null && p.Selected == 1, "timing opens the selected peek");
             if (p == null) return;
+            Press(delegate(UiInput i) { i.NextTab = true; });
+            Check(p.View == 1 && p.Selected == 1, "tabbing into head height keeps the selected peek");
+            Press(delegate(UiInput i) { i.PreviousTab = true; });
+            Check(p.View == 0 && p.Selected == 1, "tabbing back to the path keeps the selection");
             Escape();
             Check(a.Current == res && res.Tab == 1, "return to timing");
             Click(x + 535, 48);
@@ -472,6 +477,10 @@ namespace AimTrainer.App
             Check(res.Tab == 3, "compare halves and sides");
             Click(x + 760, 48);
             Check(res.Tab == 4, "recent run history");
+            Press(delegate(UiInput i) { i.NextTab = true; });
+            Check(res.Tab == 0, "Ctrl+Tab wraps from history to overview");
+            Press(delegate(UiInput i) { i.PreviousTab = true; });
+            Check(res.Tab == 4, "Ctrl+Shift+Tab wraps back to history");
         }
 
         static void ReplayTest(ResultScreen result)

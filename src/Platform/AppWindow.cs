@@ -54,6 +54,7 @@ namespace AimTrainer.Platform
         /// <summary>Left button went down or up since the previous Pump.</summary>
         public bool MousePressed { get; private set; }
         public bool MouseReleased { get; private set; }
+        public bool MouseBack { get; private set; }
         public bool MouseDown { get; private set; }
         /// <summary>Since the previous Pump; 120 per notch, away from the player positive.</summary>
         public int WheelDelta { get; private set; }
@@ -210,6 +211,7 @@ namespace AimTrainer.Platform
         {
             MousePressed = false;
             MouseReleased = false;
+            MouseBack = false;
             WheelDelta = 0;
             MSG msg;
             while (Native.PeekMessageW(&msg, IntPtr.Zero, 0, 0, 1) != 0)
@@ -463,6 +465,9 @@ namespace AimTrainer.Platform
                 case Native.WM_MOUSEWHEEL:
                     WheelDelta += (short)(wp >> 16);
                     return IntPtr.Zero;
+                case Native.WM_XBUTTONDOWN:
+                    if ((wp >> 16 & 0xFFFF) == 1) MouseBack = true;
+                    return new IntPtr(1);
             }
             return Native.DefWindowProcW(h, msg, w, l);
         }

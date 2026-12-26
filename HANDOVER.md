@@ -13,6 +13,10 @@ The outgoing model can pass an assignment and list any work still in progress. F
 
 ## Current feature work
 
+- The menu sidebar, navigation history and Ctrl+K live in `src/App/Navigation.cs` and `QuickFind.cs`. Keep menu shortcuts out of live play and key capture. The default library layout is four cards across. `DrillPicker.cs` switches drills on Progress and Leaderboard without starting a run.
+- `src/Core/Personalization.cs` holds local preferences and the AT1 crosshair code. The actual sight renderer in `src/App/PlayScreen.cs` also draws the previews. `CrosshairSettings.cs`, `PersonalSettings.cs` and `Appearance.cs` handle the editor, practice view and menu appearance. In a paused run, only crosshair, audio and practice options are available.
+- Run `python toolbox/test.py --filter "personal settings"` for code validation and legacy settings. The native app self-test includes `SelfTestNavigation.cs` with keyboard, mouse, search and pause checks. Run the toolbox tests and the core suite one after the other because they both build `build/tests/CoreTests.exe`.
+
 - Flash dodge uses eight original projectile designs. The renderer is in `src/Platform/FlashModels.cs` and `FlashEffects.cs`. Flight paths and exposure are in `src/Core/Scenarios.cs` and `Flash.cs`.
 - The live drill triggers directional approach, impact and running sounds in `src/App/PlayScreen.cs`. The WASAPI mixer in `src/Platform/Sound.cs` loads embedded 48 kHz mono PCM16 from `assets/flash.pcm`, `assets/flash/` and `assets/sound/` at device startup. Keep audio work off the gameplay thread.
 - Flash results compare quick, curved and high throws. The safe angle is 80 degrees. Less than 150 ms blind counts as a dodge. Covered and absent flashes do not enter the dodge rate. See `src/App/Rounds.cs` and `FlowScreens.cs`.

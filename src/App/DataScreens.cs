@@ -6,70 +6,6 @@ using AimTrainer.Online;
 
 namespace AimTrainer.App
 {
-    /// <summary>A button with the drill's name that opens a list of all drills over the page.</summary>
-    public sealed class DrillPicker
-    {
-        public string Id;
-        public bool Open;
-        public DrillPicker(string id) { Id = id; }
-
-        /// <summary>Call first in the frame: the page below must not react while the list is open.</summary>
-        public void Begin(Ui u) { u.Blocked = Open; }
-
-        public void Button(Ui u, float x, float y)
-        {
-            string s = Scenarios.Get(Id).Name;
-            float w = u.TextW(s, Theme.Body, true) + 52;
-            bool over = u.Over(x, y, w, Theme.Low);
-            u.Round(x, y, w, Theme.Low, Theme.RoundControl, over ? Theme.Hover : Theme.Raised);
-            u.TextMid(s, x + 16, y + 16, Theme.Body, Theme.Text, true);
-            float ax = x + w - 20;
-            u.Line(ax - 5, y + 14, ax, y + 19, 1.8f, Theme.Muted);
-            u.Line(ax, y + 19, ax + 5, y + 14, 1.8f, Theme.Muted);
-            if (over && u.In.Pressed) { Open = true; u.In.Pressed = false; }
-        }
-
-        /// <summary>Call last. True when another drill was picked.</summary>
-        public bool List(App a, Ui u, float x, float y)
-        {
-            if (!Open) return false;
-            u.Blocked = false;
-            const float col = 230, row = 30;
-            float w = col * 4 + 32, h = 0;
-            List<string> groups = LibraryScreen.Groups(false);
-            int[] cols = LibraryScreen.Split(groups, 4, 1.2f);
-            for (int pass = 0; pass < 2; pass++)
-            {
-                if (pass == 1) { u.Rect(0, 0, u.W, u.H, Theme.Shade); u.Border(x, y, w, h, Theme.RoundPanel, Theme.Line, Theme.Panel); }
-                float cy = y + 12;
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    string g = groups[i];
-                    if (i > 0 && cols[i] != cols[i - 1]) cy = y + 12;
-                    float cx = x + 16 + cols[i] * col;
-                    if (pass == 1) u.Text(g, cx + 10, cy + 8, Theme.Tiny, Theme.Faint);
-                    cy += 30;
-                    foreach (ScenarioInfo s in Scenarios.All)
-                    {
-                        if (LibraryScreen.GroupOf(s) != g) continue;
-                        if (pass == 1)
-                        {
-                            bool over = u.Over(cx, cy, col - 8, row);
-                            if (over || s.Id == Id) u.Round(cx, cy, col - 8, row, Theme.RoundInner, over ? Theme.Hover : Theme.Raised);
-                            u.TextMid(s.Name, cx + 10, cy + row / 2, Theme.Body, a.Best(s.Id) == null ? Theme.Muted : Theme.Text);
-                            if (over && u.In.Pressed) { Open = false; Id = s.Id; return true; }
-                        }
-                        cy += row;
-                    }
-                    cy += 6;
-                    h = Math.Max(h, cy - y + 10);
-                }
-            }
-            if (u.In.Escape || (u.In.Pressed && !u.Over(x, y, w, h))) Open = false;
-            return false;
-        }
-    }
-
     public sealed class ProgressScreen : Screen
     {
         /// <summary>Flicks of several runs added up.</summary>
@@ -187,8 +123,8 @@ namespace AimTrainer.App
         {
             pick.Begin(u);
             float x = u.X0, right = x + Ui.ContentW;
-            if (u.Header("Progress", null)) { a.Home(); return; }
-            pick.Button(u, x, 88);
+            if (u.Header("Progress", null)) { a.MenuBack(); return; }
+            float drillWidth = pick.Button(u, x, 88);
             int r = u.Segments(new string[] { "7 days", "30 days", "All" }, range, right - 240, 88, 240, Theme.Low);
             if (r != range) { range = r; Load(a); }
             ScenarioInfo info = Scenarios.Get(pick.Id);
@@ -198,16 +134,16 @@ namespace AimTrainer.App
                 foreach (RunSummary s in a.P.History) if (s.ScenarioId == pick.Id) any = true;
                 u.Text(any ? "Nothing in this time range" : "No runs of this drill yet", x, 230, Theme.Title, Theme.Text, true);
                 u.Text(any ? "Pick a longer range above." : "Play it once and your first values show up here.", x, 270, Theme.Body, Theme.Muted);
-                if (!any && u.Button("Start " + info.Name, x, 318, u.TextW("Start " + info.Name, Theme.Lead, true) + 56, Theme.Big, Kind.Primary)) { Flows.Drill(a, info.Id, null); return; }
+                if (!any && u.Button("Start " + info.Name, x, 318, u.TextW("Start " + info.Name, Theme.Lead, true) + 56, Theme.Big, Kind.Primary)) { Flows.Drill(a, info.Id, null, delegate { a.Go(this); }); return; }
             }
             else
             {
-                u.TextMid(Num.Count(runs.Count, "run", "runs"), x + u.TextW(info.Name, Theme.Body, true) + 68, 104, Theme.Small, Theme.Faint);
+                u.TextMid(Num.Count(runs.Count, "run", "runs"), x + drillWidth + 16, 104, Theme.Small, Theme.Faint);
                 if (runs.Count == 1) { if (OneRun(a, u, info, x, 140)) return; }
                 else Charts(a, u, info, x, 140);
                 Side(a, u, info, x + 790, 140, 330);
             }
-            if (pick.List(a, u, x, 126)) Load(a);
+            if (pick.List(a, u)) Load(a);
         }
 
         /// <summary>A chart with one point says nothing, so the numbers of that run are shown instead. True when the screen changed.</summary>
@@ -256,7 +192,7 @@ namespace AimTrainer.App
             }
             u.Rect(x, y, w, 1, Theme.Line);
             if (!u.Button("Play again", x, y + 24, 160, Theme.Big, Kind.Primary)) return false;
-            Flows.Drill(a, info.Id, null);
+            Flows.Drill(a, info.Id, null, delegate { a.Go(this); });
             return true;
         }
         static string Some(double v, int dec, string unit) { return v > 0 ? Num.F(v, dec) + unit : "\u2013"; }
@@ -451,7 +387,7 @@ namespace AimTrainer.App
             pick.Begin(u);
             float x = u.X0, right = x + Ui.ContentW;
             const float w = 720;
-            if (u.Header("Leaderboard", null)) { a.Home(); return; }
+            if (u.Header("Leaderboard", null)) { a.MenuBack(); return; }
             pick.Button(u, x, 88);
             if (a.OnlineThere)
             {
@@ -462,7 +398,7 @@ namespace AimTrainer.App
             if (online && !a.OnlineOn) Ask(a, u, x);
             else if (online) OnlineTab(a, u, x, w);
             else if (!FriendsTab(a, u, x, w)) return;
-            if (pick.List(a, u, x, 126)) Load(a);
+            if (pick.List(a, u)) Load(a);
         }
 
         /// <summary>The one question before anything is sent: what, under which name, who sees it.</summary>
@@ -540,7 +476,7 @@ namespace AimTrainer.App
             if (!u.Button(label, x, 318, u.TextW(label, Theme.Lead, true) + 56, Theme.Big, Kind.Primary)) return false;
             a.RunSeconds = 60;
             a.Adaptive = false;
-            Flows.Drill(a, pick.Id, null);
+            Flows.Drill(a, pick.Id, null, delegate { a.Go(this); });
             return true;
         }
 

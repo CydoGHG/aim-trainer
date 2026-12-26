@@ -353,6 +353,14 @@ static class PlatformTests
         Native.PostMessageW(w.Handle, Native.WM_LBUTTONUP, IntPtr.Zero, IntPtr.Zero);
         w.Pump();
         Check("menu mouse per pump", first && second && w.MouseReleased && !w.MouseDown, "");
+        Native.PostMessageW(w.Handle, Native.WM_XBUTTONDOWN, new IntPtr(1 << 16), IntPtr.Zero);
+        w.Pump();
+        bool back = w.MouseBack && !w.MousePressed;
+        w.Pump();
+        bool cleared = !w.MouseBack;
+        Native.PostMessageW(w.Handle, Native.WM_XBUTTONDOWN, new IntPtr(2 << 16), IntPtr.Zero);
+        w.Pump();
+        Check("Back is one menu action and the other side button is ignored", back && cleared && !w.MouseBack, "");
 
         Check("not closed yet", !w.CloseRequested, "");
         Native.PostMessageW(w.Handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);

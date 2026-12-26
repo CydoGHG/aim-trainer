@@ -41,23 +41,37 @@ namespace AimTrainer.App
 
         static bool Bright(uint c) { return 0.3 * (c >> 16 & 255) + 0.59 * (c >> 8 & 255) + 0.11 * (c & 255) > 60; }
 
-        /// <summary>Open cross with a gap and a solid rim, dark around light colours and light around dark ones, readable on any background.</summary>
-        public void Crosshair(float x, float y, double size, uint color, double spread = 0)
+        // The editor and the arena use the same sight, including scope and motion overrides.
+        public void Crosshair(float x, float y, double size, uint color, double spread = 0, bool scoped = false, float zoom = 1)
         {
-            // Whole pixels, so that the rim is equally wide on all sides: at least 2, more on larger screens.
-            float px = 1 / U.S, e0 = Math.Max(2, (float)Math.Round(1.25f * U.S)) * px;
-            float th = 2 * Math.Max(1, (float)Math.Round(Math.Max(1.4f, size * 0.22) * U.S / 2 + 0.2)) * px;
-            float s = (float)Math.Round(size * U.S) * px, gap = Math.Max((float)Math.Round(size * 0.45 * U.S) * px, e0 + px);
-            gap += (float)Math.Round(spread * U.S) * px;
-            uint rim = Bright(color) ? 0xFF05080A : 0xFFE8EAED;
-            for (int pass = 0; pass < 2; pass++)
+            AppSettings p = Settings;
+            int aim = scoped ? p.ScopeSight : 0;
+            int type = aim == 1 ? 1 : aim == 2 ? 0 : p.CrosshairType;
+            float scale = U.S * zoom, px = 1 / U.S;
+            float outline = (float)Math.Round(p.CrosshairOutline * scale) * px;
+            float th = Math.Max(1, (float)Math.Round((aim == 2 ? 1 : p.CrosshairWidth) * scale)) * px;
+            float length = Math.Max(1, (float)Math.Round((aim == 1 ? 3 : aim == 2 ? 5 : size) * scale)) * px;
+            float move = (float)Math.Round(spread * scale) * px;
+            float gap = (float)Math.Round((aim == 2 ? 2 : p.CrosshairGap) * scale) * px + move;
+            float dot = type == 1 ? length / 2 : aim == 2 ? 0 : (float)Math.Round(p.CrosshairDot * scale) * px / 2;
+            uint rim = p.CrosshairRim == 1 || (p.CrosshairRim == 0 && Bright(color)) ? 0xFF05080A : 0xFFF9FBFF;
+            for (int pass = outline > 0 ? 0 : 1; pass < 2; pass++)
             {
-                float e = pass == 0 ? e0 : 0, w = th + 2 * e;
-                uint c = pass == 0 ? rim : color;
-                D2.Rect(x - gap - s - e, y - w / 2, s + 2 * e, w, c);
-                D2.Rect(x + gap - e, y - w / 2, s + 2 * e, w, c);
-                D2.Rect(x - w / 2, y - gap - s - e, w, s + 2 * e, c);
-                D2.Rect(x - w / 2, y + gap - e, w, s + 2 * e, c);
+                float e = pass == 0 ? outline : 0, w = th + 2 * e;
+                uint c = Theme.Alpha(pass == 0 ? rim : color, p.CrosshairOpacity / 100f);
+                if (type == 2) D2.Ring(x, y, length + move + e, w, c);
+                else if (type == 1)
+                {
+                    if (move > 0) D2.Ring(x, y, dot + move + 3 * zoom + e, zoom + 2 * e, c);
+                }
+                else
+                {
+                    D2.Rect(x - gap - length - e, y - w / 2, length + 2 * e, w, c);
+                    D2.Rect(x + gap - e, y - w / 2, length + 2 * e, w, c);
+                    if (type != 3) D2.Rect(x - w / 2, y - gap - length - e, w, length + 2 * e, c);
+                    D2.Rect(x - w / 2, y + gap - e, w, length + 2 * e, c);
+                }
+                if (dot > 0) D2.Circle(x, y, dot + e, c);
             }
         }
 
@@ -82,7 +96,11 @@ namespace AimTrainer.App
     {
         enum State { Ready, Count, Running, Paused, Done }
 
-        const double CountSeconds = 3;
+        int countSeconds;
+        double lastHit = -1;
+        bool lastHead;
+        long fpsStart;
+        int frameCount, fps;
         const float ScopeViewFrom = 3;   // from this zoom on the round scope picture is shown
 
         readonly PlaySpec spec;
@@ -125,6 +143,7 @@ namespace AimTrainer.App
         {
             if (spec.Seconds <= 0) spec.Seconds = 60;
             if (run == null || state == State.Ready) Prepare(a);
+            else cross = a.CrosshairArgb;
             if (spec.AutoStart && state == State.Ready) BeginCount(a);
         }
 
@@ -157,6 +176,7 @@ namespace AimTrainer.App
             if (spec.Seed == 0) spec.Seed = a.NextSeed();
             spec.Options.HoldFire = a.Settings.HoldFire;
             pops = footfalls = 0;
+            lastHit = -1;
             heardFlight = false;
             raceSecond = 0;
             run = new RunSession(spec, a.P, a.Settings.ScopeToggle, a.Win.RefreshHz);
@@ -192,14 +212,16 @@ namespace AimTrainer.App
                 a.D2.WarmText(Theme.Lead, FontWeight.Semibold);
                 a.D2.WarmText(90, FontWeight.Semibold);
                 a.D2.WarmText(Theme.Title, FontWeight.Semibold);
-                if (spec.Race != null) a.D2.WarmText(Theme.Body, FontWeight.Regular);
+                if (spec.Race != null || a.Settings.ShowFps) a.D2.WarmText(Theme.Body, FontWeight.Regular);
             }
             Calm(true);
             run.MoveKeys = a.Settings.MoveKeys;
             run.WalkByDefault = a.Settings.WalkByDefault;
             a.Input.Listen(run.Run.Info.Walk > 0 ? run.MoveKeys : null);
             countFrom = a.Input.Now;
-            lastTick = 4;
+            countSeconds = resumed ? a.Settings.ResumeCountdown : a.Settings.Countdown;
+            lastTick = countSeconds + 1;
+            frameCount = fps = 0;
             state = State.Count;
         }
 
@@ -251,7 +273,12 @@ namespace AimTrainer.App
                 InputEvent e;
                 while (a.Input.TryRead(out e)) run.Process(ref e);
                 run.Advance(now);
-                if (run.HitNow) { a.Play(run.HeadNow ? SoundId.Head : SoundId.Hit); run.HitNow = run.HeadNow = false; }
+                if (run.HitNow)
+                {
+                    lastHit = run.Now; lastHead = run.HeadNow;
+                    a.Play(run.HeadNow ? SoundId.Head : SoundId.Hit);
+                    run.HitNow = run.HeadNow = false;
+                }
                 if (run.MissNow) { a.Play(SoundId.Miss); run.MissNow = false; }
                 FlashAudio(a, run.Flash);
                 if (footfalls != run.Walk.Footfalls)
@@ -267,7 +294,7 @@ namespace AimTrainer.App
             }
 
             if (run.Walk.Plan != null) { a.BeginRooms(fov, run.Yaw, run.Pitch, ref run.Walk, run.TargetCount > 0, ref run.Targets[0], colors); a.End3D(); }
-            else a.Scene(run.Targets, run.TargetCount, run.Covers, run.CoverCount, run.Flash, fov, run.Yaw, run.Pitch, colors, run.Now, run.Marks, run.MarkCount, run.Walk.X);
+            else a.Scene(run.Targets, run.TargetCount, run.Covers, run.CoverCount, run.Flash, fov, run.Yaw, run.Pitch, colors, run.Now, run.Marks, a.Settings.HideMarks ? 0 : run.MarkCount, run.Walk.X);
             float cx = u.W / 2, cy = u.H / 2;
             if (run.Scoped && zoom >= ScopeViewFrom)
             {
@@ -279,8 +306,15 @@ namespace AimTrainer.App
                 a.D2.Rect(cx - 0.5f, cy + 14, 1, r - 14, 0xC0000000);
             }
             double spread = a.Settings.MovementCrosshair && !run.Walk.Exact && run.Run.Info.Walk > 0
-                ? 2 + 7 * (run.Walk.Speed - Walker.Still) / (Walker.Full - Walker.Still) : 0;
-            a.Crosshair(cx, cy, a.Settings.CrosshairSize, cross, spread);
+                ? 2 + a.Settings.MovementGap * (run.Walk.Speed - Walker.Still) / (Walker.Full - Walker.Still) : 0;
+            a.Crosshair(cx, cy, a.Settings.CrosshairSize, cross, spread, run.Scoped);
+            if (a.Settings.HitMarker && state == State.Running && run.Now - lastHit < 0.13)
+            {
+                uint ink = Theme.Alpha(lastHead ? Theme.Warn : Theme.Text, (float)(1 - (run.Now - lastHit) / 0.13));
+                for (int dx = -1; dx <= 1; dx += 2)
+                    for (int dy = -1; dy <= 1; dy += 2)
+                        u.Line(cx + dx * 9, cy + dy * 9, cx + dx * 14, cy + dy * 14, 2, ink);
+            }
 
             if (run.Run.Info.IsBehind) SideMark(a, u);
             if (run.Walk.Arrow != 0) Side(u, run.Walk.Arrow);
@@ -302,7 +336,7 @@ namespace AimTrainer.App
         void Count(App a)
         {
             // The view stays still, so nobody starts half turned away.
-            double left = (resumed ? 2 : CountSeconds) - Clock.Seconds(a.Input.Now - countFrom);
+            double left = countSeconds - Clock.Seconds(a.Input.Now - countFrom);
             int tick = (int)Math.Ceiling(left);
             if (tick < lastTick && tick > 0) { lastTick = tick; a.Play(SoundId.Tick); }
             // Movement is forgotten until the start, but a key that is held down counts from then on
@@ -310,6 +344,7 @@ namespace AimTrainer.App
             while (a.Input.TryRead(out e)) run.Hold(ref e);
             if (left > 0) return;
             lastFrame = a.Input.Now;
+            fpsStart = Clock.Now;
             run.Start(lastFrame);
             if (!resumed && run.Run.Info.IsSmoke) a.Play(SoundId.Bloom);
             resumed = true;
@@ -408,6 +443,23 @@ namespace AimTrainer.App
 
         void Hud(App a, Ui u)
         {
+            if (a.Settings.ShowFps && state == State.Running)
+            {
+                long now = Clock.Now;
+                double dt = Clock.Seconds(now - fpsStart);
+                frameCount++;
+                if (dt >= 0.35)
+                {
+                    fps = (int)Math.Round(frameCount / dt);
+                    fpsStart = now; frameCount = 0;
+                }
+                if (fps > 0)
+                {
+                    int at = Append(fps, 1, 0);
+                    digits[at++] = ' '; digits[at++] = 'F'; digits[at++] = 'P'; digits[at++] = 'S';
+                    a.D2.Text(digits, at, u.W - 22, 18, Theme.Body, Theme.Muted, TextAlign.Right, FontWeight.Regular);
+                }
+            }
             // Digits go into a reused buffer, so no strings are made.
             // Fights are counted, not the enemies in them.
             int n = 0, each = Math.Max(1, Math.Max(run.Run.Info.Fight, run.Run.Info.Magazine)), rounds = run.Run.Info.Rounds / each;
@@ -434,7 +486,8 @@ namespace AimTrainer.App
                 n = Append(left % 60, 2, n);
             }
             float cx = u.W / 2;
-            a.D2.Text(digits, n, spec.Blind ? cx : cx - 16, 18, Theme.Lead, Theme.Text, spec.Blind ? TextAlign.Center : TextAlign.Right, FontWeight.Semibold);
+            bool timer = !a.Settings.HideClock, showScore = !spec.Blind && !a.Settings.HideScore;
+            if (timer) a.D2.Text(digits, n, showScore ? cx - 16 : cx, 18, Theme.Lead, Theme.Text, showScore ? TextAlign.Right : TextAlign.Center, FontWeight.Semibold);
             if (spec.Blind)
             {
                 // What comes now may be known; which sensitivity it is may not.
@@ -443,7 +496,7 @@ namespace AimTrainer.App
             }
             double score = run.Run.LiveScore;
             n = Append(run.Run.Info.ScoreRule == ScoreRule.Count ? RoundView.Hits(score) : (int)Math.Round(score), 1, 0);
-            a.D2.Text(digits, n, cx + 16, 18, Theme.Lead, Theme.Accent, TextAlign.Left, FontWeight.Semibold);
+            if (showScore) a.D2.Text(digits, n, timer ? cx + 16 : cx, 18, Theme.Lead, Theme.Accent, timer ? TextAlign.Left : TextAlign.Center, FontWeight.Semibold);
             if (spec.Race != null && !a.Settings.HideRace) RaceNumber(a, score);
             if (run.Run.Info.Walk > 0 && state == State.Running) SpeedMeter(a, u);
             // Lives: a dot for each one left, a ring for each one lost
@@ -500,9 +553,9 @@ namespace AimTrainer.App
 
         void DrawCount(App a, Ui u)
         {
-            int n = Append(Math.Max(1, lastTick), 1, 0);
-            if (lastTick > 3) n = Append(3, 1, 0);
+            int n = Append(Math.Min(countSeconds, Math.Max(1, lastTick)), 1, 0);
             a.D2.Text(digits, n, u.W / 2, u.H * 0.22f, 90, Theme.Text, TextAlign.Center, FontWeight.Semibold);
+            if (a.Settings.HideHints) return;
             string hint = RoundView.Hint(run.Run.Info);
             if (hint != null) u.Text(hint, u.W / 2, u.H * 0.68f, Theme.Body, Theme.Text, false, 0.5f);
         }
@@ -530,12 +583,21 @@ namespace AimTrainer.App
                 BeginCount(a);
                 return;
             }
-            if (u.Button(spec.Step != null ? "Stop here" : "Quit", x + 32, y + 192, w - 64, Theme.Mid, Kind.Quiet)) onQuit();
+            if (u.Button("Settings", x + 32, y + 192, 134, Theme.Mid, Kind.Normal) || u.In.Destination == 9 || u.In.Destination == 10)
+            { EditView(a); return; }
+            if (u.Button(spec.Step != null ? "Stop here" : "Quit", x + 174, y + 192, 134, Theme.Mid, Kind.Quiet)) onQuit();
+        }
+
+        void EditView(App a)
+        {
+            a.Go(new SettingsScreen { Tab = 4, ReturnTo = delegate { a.Go(this); } });
         }
 
         void ReadyPanel(App a, Ui u)
         {
             u.Rect(0, 0, u.W, u.H, Theme.Shade);
+            if (!moveKeys.Waiting && (u.Button("Crosshair", u.W - 164, 24, 138, Theme.Mid, Kind.Normal) || u.In.Destination == 9 || u.In.Destination == 10))
+            { EditView(a); return; }
             ScenarioInfo info = run.Run.Info;
             OpticInfo optic = Optics.Get(a.P.Game, spec.Options.OpticId);
             const float w = 560, pad = 36;
@@ -549,7 +611,7 @@ namespace AimTrainer.App
             x += pad;
             u.Text(info.Name, x, y + 28, Theme.Title, Theme.Text, true);
             RunSummary best = a.Best(info.Id);
-            if (best != null) u.Text("Best " + RoundView.Score(info, best), r, y + 38, Theme.Small, Theme.Muted, false, 1);
+            if (best != null && !a.Settings.HideBestScores) u.Text("Best " + RoundView.Score(info, best), r, y + 38, Theme.Small, Theme.Muted, false, 1);
             u.Para(info.Blurb, x, y + 68, w - 2 * pad, Theme.Body, Theme.Muted);
 
             float ry = y + 112 + blurb;
@@ -633,7 +695,7 @@ namespace AimTrainer.App
             bool start = u.Button("Start", x, y + h - 84, 200, Theme.Big, Kind.Primary) || (u.In.Enter && !u.HasFocus);
             if (u.Button("Back", x + 212, y + h - 84, 100, Theme.Big, Kind.Quiet) || u.In.Escape) { onQuit(); return; }
             if (best == null) u.TextMid("Esc pauses", r, y + h - 60, Theme.Small, Theme.Faint, false, 1);
-            else if (u.Button("Race your best", r - 140, y + h - 84, 140, Theme.Big, Kind.Quiet)) { a.Go(new RaceScreen(Race.Own(info.Id, best), a.Home)); return; }
+            else if (u.Button("Race your best", r - 140, y + h - 84, 140, Theme.Big, Kind.Quiet)) { a.Go(new RaceScreen(Race.Own(info.Id, best), onQuit)); return; }
             InexactNote(a, u, u.W / 2, y + h + 18, 0.5f);
             if (start) BeginCount(a);
         }

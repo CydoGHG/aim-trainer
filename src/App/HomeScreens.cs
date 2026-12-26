@@ -227,7 +227,19 @@ namespace AimTrainer.App
         public override void Draw(App a, Ui u)
         {
             float x = u.X0, right = x + Ui.ContentW;
-            u.Text("Aim Trainer", x, 32, Theme.Body, Theme.Muted, true);
+            NavIcon.Draw(u, 9, x + 11, 48, Theme.Accent);
+            u.TextMid("Aim Trainer", x + 34, 48, Theme.Lead, Theme.Text, true);
+            float search = x + 320;
+            bool over = u.Over(search, 27, 445, 42);
+            u.Border(search, 27, 445, 42, 10, over ? Theme.Accent : Theme.Line, over ? Theme.Raised : Theme.Panel);
+            NavIcon.Draw(u, 0, search + 23, 48, Theme.Muted);
+            u.TextMid("Find a drill or setting", search + 47, 48, Theme.Body, Theme.Muted);
+            if (!a.Settings.HideShortcuts)
+            {
+                u.Round(search + 372, 35, 61, 26, 6, Theme.Hover);
+                u.TextMid("Ctrl+K", search + 402, 48, Theme.Small, Theme.Text, false, 0.5f);
+            }
+            if (over && u.In.Pressed) a.OpenFind();
             string who = u.Fit(a.P.Name, 260, Theme.Body);
             if (u.Link(who, right, 32, Theme.Body, Theme.Text, 1)) { a.Go(new ProfilesScreen()); return; }
             u.Text(Games.Get(a.P.Game).Name + ", " + Num.F(a.Cm360, 1) + " cm/360", right, 54, Theme.Small, Theme.Faint, false, 1);
@@ -292,6 +304,24 @@ namespace AimTrainer.App
             if (DailyScreen.Card(a, u, daily, x, y + cardH + 16, Ui.ContentW, 64)) { a.Go(new DailyScreen()); return; }
 
             y = 624;
+            if (a.Settings.Sidebar != 2)
+            {
+                float sy = y + 20;
+                if (QuickLink(u, x, sy, 146, 2, "All drills")) { a.Visit(2); return; }
+                if (QuickLink(u, x + 156, sy, 166, 17, "Bookmarks")) { a.Visit(17); return; }
+                if (QuickLink(u, x + 332, sy, 153, 9, "Crosshair")) { a.Visit(9); return; }
+                for (int i = a.P.History.Count - 1; i >= 0; i--)
+                {
+                    ScenarioInfo last = Scenarios.Get(a.P.History[i].ScenarioId);
+                    if (last == null || OwnDrills.Is(last.Id)) continue;
+                    u.TextMid("Last played", x + 523, sy + 20, Theme.Small, Theme.Faint);
+                    if (u.Link(u.Fit(last.Name, 305, Theme.Body), x + 611, sy + 10, Theme.Body, Theme.Accent))
+                        Flows.Drill(a, last.Id, null);
+                    break;
+                }
+                if (u.Link("Quit", right, sy + 10, Theme.Body, Theme.Faint, 1)) a.Quit = true;
+                return;
+            }
             string[] nav = { "All drills", "Training", "Sensitivity finder", "Progress", "Leaderboard", "Settings" };
             float nx = x;
             for (int i = 0; i < nav.Length; i++)
@@ -310,6 +340,15 @@ namespace AimTrainer.App
             }
             // Full screen has no close button of its own.
             if (u.Link("Quit", right, y + 26, Theme.Body, Theme.Faint, 1)) a.Quit = true;
+        }
+
+        static bool QuickLink(Ui u, float x, float y, float width, int icon, string label)
+        {
+            bool over = u.Over(x, y, width, 40);
+            u.Round(x, y, width, 40, Theme.RoundControl, over ? Theme.Hover : Theme.Raised);
+            NavIcon.Draw(u, icon, x + 22, y + 20, over ? Theme.Accent : Theme.Muted);
+            u.TextMid(label, x + 43, y + 20, Theme.Body, Theme.Text, true);
+            return over && u.In.Pressed;
         }
 
         public static void Dots(Ui u, float x, float cy, int n, int done)
@@ -348,47 +387,17 @@ namespace AimTrainer.App
         public LibraryScreen(string group)
         {
             this.group = group;
-            groups = Groups(true);
+            groups = Groups();
         }
 
-        /// <summary>The groups in the order of the drills.</summary>
-        public static List<string> Groups(bool warmups)
+        // Preserve the order in the drill catalogue.
+        static List<string> Groups()
         {
             List<string> all = new List<string>();
             foreach (ScenarioInfo s in Scenarios.All)
-                if ((warmups || !s.IsWarmup) && !all.Contains(GroupOf(s))) all.Add(GroupOf(s));
+                if (!all.Contains(s.Group)) all.Add(s.Group);
             return all;
         }
-
-        /// <summary>Which column each group goes into, in order, so that the longest column is as short as possible.</summary>
-        public static int[] Split(List<string> groups, int columns, float heading)
-        {
-            int[] col = new int[groups.Count];
-            for (float limit = 1; ; limit += 0.5f)
-            {
-                int c = 0;
-                float used = 0;
-                bool fits = true;
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    float need = Size(groups[i]) + heading;
-                    if (used > 0 && used + need > limit) { c++; used = 0; }
-                    fits &= need <= limit;
-                    used += need;
-                    col[i] = c;
-                }
-                if (fits && c < columns) return col;
-            }
-        }
-
-        public static string GroupOf(ScenarioInfo s) { return s.Group; }
-        public static int Size(string g)
-        {
-            int n = 0;
-            foreach (ScenarioInfo s in Scenarios.All) if (GroupOf(s) == g) n++;
-            return n;
-        }
-
     }
 
     public sealed class LessonScreen : Screen
@@ -424,7 +433,7 @@ namespace AimTrainer.App
         {
             string streak = plan.StreakDays > 1 ? plan.StreakDays + " days in a row" : null;
             if (plan.MinutesToday >= 0.5) streak = (streak == null ? "" : streak + ", ") + Num.F(plan.MinutesToday, 0) + " min today";
-            if (u.Header("Training", streak)) { a.Home(); return; }
+            if (u.Header("Training", streak)) { a.MenuBack(); return; }
             float x = u.X0, y = 104;
             const float lw = 600;
             u.Text(plan.Chosen ? "Day " + plan.DayNumber + " of " + plan.Program.Days.Count + ", " + plan.Program.Name : "Our pick for you: " + plan.Program.Name, x, y, Theme.Small, Theme.Muted);

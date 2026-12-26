@@ -10,7 +10,7 @@ using System.Web.Script.Serialization;
 
 namespace AimTrainer.Core
 {
-    public class AppSettings
+    public partial class AppSettings
     {
         /// <summary>Null = the normal data folder.</summary>
         public string DataDirOverride;
@@ -700,7 +700,7 @@ namespace AimTrainer.Core
             bool good = s.MoveKeys != null && s.MoveKeys.Length == 5;
             for (int i = 0; good && i < 5; i++) good = s.MoveKeys[i] > 1 && s.MoveKeys[i] < 0x200 && Array.IndexOf(s.MoveKeys, s.MoveKeys[i]) == i;
             if (!good) s.MoveKeys = d.MoveKeys;
-            s.CrosshairSize = Math.Max(1, Math.Min(100, s.CrosshairSize));
+            s.RepairAppearance();
         }
 
         public void SaveSettings(AppSettings s)

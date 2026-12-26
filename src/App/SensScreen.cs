@@ -67,7 +67,7 @@ namespace AimTrainer.App
             }
             if (view == View.Open) { Unfinished(a, u); return; }
             float x = u.X0;
-            if (u.Header("Sensitivity finder", null)) { a.Home(); return; }
+            if (u.Header("Sensitivity finder", null)) { a.MenuBack(); return; }
             if (a.P.SensPoints.Count == 0) { Intro(a, u, x); return; }
 
             const float lw = 650;
@@ -126,7 +126,7 @@ namespace AimTrainer.App
         void Unfinished(App a, Ui u)
         {
             float x = u.X0, w;
-            if (u.Header("Sensitivity finder", null)) { a.Home(); return; }
+            if (u.Header("Sensitivity finder", null)) { a.MenuBack(); return; }
             const int part = SensTestPlan.PartRounds;
             bool whole = open.Kind == SensKind.Full, fresh = open.Done % part == 0;
             u.Text(whole && fresh ? "Part " + open.Done / part + " of " + SensTestPlan.Parts + " done" : (whole ? "Full" : "Quick") + " test, " + open.Done + " of " + open.Total + " rounds",

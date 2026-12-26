@@ -50,7 +50,7 @@ namespace AimTrainer.App
             string board = Daily.BoardId(a.UtcNow);
             float x = u.X0, right = x + Ui.ContentW;
             const float w = 500;
-            if (u.Header("Daily challenge", a.UtcNow.ToString("d MMMM yyyy", Num.Inv))) { a.Home(); return; }
+            if (u.Header("Daily challenge", a.UtcNow.ToString("d MMMM yyyy", Num.Inv))) { a.MenuBack(); return; }
             if (a.OnlineThere && u.Link("Copy public link", right - 160, 40, Theme.Small, Theme.Accent, 1)) a.CopyBoardLink(board);
             u.Text(info.Name, x, 104, Theme.Hero, Theme.Text, true);
             float y = 160 + u.Para(info.Blurb, x, 160, w, Theme.Lead, Theme.Muted) + 10;
@@ -105,7 +105,7 @@ namespace AimTrainer.App
             if (log.Tries.Count > 9) u.Text("and " + (log.Tries.Count - 9) + " more", x, y + 10, Theme.Small, Theme.Faint);
             if (!a.OnlineThere) return;
             u.Para("With online scores you also see how everybody else did today.", x, u.H - 110, w - 160, Theme.Body, Theme.Muted);
-            if (u.Button("See what is sent", x + w - 140, u.H - 112, 140, Theme.Mid, Kind.Normal)) a.Go(new LeaderboardScreen(null, true));
+            if (u.Button("See what is sent", x + w - 140, u.H - 112, 140, Theme.Mid, Kind.Normal)) a.Navigate(new LeaderboardScreen(null, true));
         }
 
         void Ranking(App a, Ui u, ScenarioInfo info, string board, float x, float w)

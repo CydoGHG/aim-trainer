@@ -37,7 +37,7 @@ namespace AimTrainer.App
             }
             float x = u.X0;
             float left = Math.Max(240, u.TextW(info.Name, Theme.Title, true) + 52);
-            Tab = u.Segments(labels, Math.Min(Tab, labels.Length - 1), x + left, 28, Math.Min(567, Ui.ContentW - left - 290), 40);
+            Tab = u.Tabs(labels, Math.Min(Tab, labels.Length - 1), x + left, 28, Math.Min(567, Ui.ContentW - left - 290), 40);
             if (Tab == 0) { Overview(a, u, info, an, x, x + Ui.ContentW); return; }
             if (review == null) review = new RunBreakdown(record, an);
             switch (labels[Tab])

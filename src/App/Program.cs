@@ -54,7 +54,7 @@ namespace AimTrainer.App
                 a.Mouse.Start();
                 a.Input = new RealInput(a.Mouse);
                 a.Snd = new Sound();
-                a.Home();
+                a.Start();
                 a.Loop();
                 a.Dispose();
                 return 0;

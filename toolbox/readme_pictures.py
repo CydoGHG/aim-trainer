@@ -29,6 +29,9 @@ PICTURES = {
     "drills-five": "11_library_five", "drills-details": "11_library_details",
     "smoke": "39_smoke_out", "smoke-timing": "45_result_smoke_timing", "smoke-map": "45_result_smoke_map",
     "stops": "45_result_stops", "replay-error": "55_replay_smoke_error", "flash-rush": "45_result_flash_rush_flashes",
+    "find": "10_find_smoke", "switch-drill": "63_progress_list",
+    "crosshair": "82_settings_crosshair", "crosshair-ring": "82_settings_ring",
+    "interface": "82_settings_interface", "practice": "82_settings_practice",
 }
 PLAYERS = [("overshooter", "Flies past a lot"), ("shaky tracker", "Shaky when tracking"),
            ("slow arm", "Slow on wide flicks"), ("all-rounder", "All-rounder")]

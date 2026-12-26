@@ -241,7 +241,7 @@ namespace AimTrainer.App
             Details(u, detail, 4, "Duration", Num.F(pick.Duration, 1) + " s");
             Details(u, detail, 5, "Sensitivity", Num.F(pick.Cm360, 1) + " cm/360");
             if (u.Button("All progress", detail + 18, PlotTop + PlotHeight - 60, DetailWidth - 36, Theme.Mid, Kind.Normal))
-                a.Go(new ProgressScreen(info.Id));
+                a.Navigate(new ProgressScreen(info.Id));
             Tip(u, recent.Count == 1 ? "Play again to start a trend" : recent.Count + " recent runs in this drill",
                 "The chart separates practice and ranked scores. It matches the rules and optic, plus duration for timed drills. Scores are in points.");
         }

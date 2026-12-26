@@ -24,7 +24,7 @@ namespace AimTrainer.App
 
         public override void Draw(App a, Ui u)
         {
-            if (u.Header("Own drills", null)) { a.Go(new LibraryScreen()); return; }
+            if (u.Header("Own drills", null)) { a.MenuBack(); return; }
             float x = u.X0, right = x + Ui.ContentW;
             List<OwnDrill> all = a.P.OwnDrills;
             bool room = all.Count < OwnDrills.Most;

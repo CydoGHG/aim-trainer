@@ -197,6 +197,11 @@ namespace AimTrainer.App
             Fill();
             a.Data.SaveProfile(p);
             Show("10_home", new HomeScreen());
+            a.OpenFind();
+            Shot("10_find");
+            a.U.In.Typed.Append("smoke");
+            a.Frame();
+            Shot("10_find_smoke");
             Show("11_library", new LibraryScreen());
             Shot("12_library_hover", null, a.U.X0 + 366, 205);
             a.Settings.LibraryLayout = 1;
@@ -387,6 +392,18 @@ namespace AimTrainer.App
             Show("82_settings_audio", new SettingsScreen { Tab = 1 });
             Show("82_settings_motion", new SettingsScreen { Tab = 2 });
             Show("82_settings_replay", new SettingsScreen { Tab = 3 });
+            Show("82_settings_crosshair", new SettingsScreen { Tab = 4 });
+            Show("82_settings_interface", new SettingsScreen { Tab = 5 });
+            Show("82_settings_practice", new SettingsScreen { Tab = 6 });
+            AppSettings keep = a.Settings;
+            a.Settings = new AppSettings { Palette = 1, AccentIndex = 2, Sidebar = 1, Arena = 1, HitMarker = true, ShowFps = true };
+            a.Settings.CrosshairSlots[0] = a.Settings.SightCode();
+            a.Settings.ReadSight("AT1-FFD54A-2-7-2-3-1-100-2-0-1-1-7");
+            a.Settings.CrosshairSlots[1] = a.Settings.SightCode();
+            Show("82_settings_ring", new SettingsScreen { Tab = 4 });
+            Show("82_midnight", new LibraryScreen());
+            a.Settings = keep;
+            Show("82_settings_return", new SettingsScreen { Tab = 4, ReturnTo = a.Home });
             a.Tell("Copied. Paste it into a chat with your friend.");
             Shot("83_settings_notice");
 

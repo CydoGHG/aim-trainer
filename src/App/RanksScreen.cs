@@ -31,7 +31,7 @@ namespace AimTrainer.App
 
         public override void Draw(App a, Ui u)
         {
-            if (u.Header("Ranks", null)) { a.Home(); return; }
+            if (u.Header("Ranks", null)) { a.MenuBack(); return; }
             float x = u.X0, right = x + Ui.ContentW, y = 92;
             u.Text("The best " + Ranks.Need + " of your last " + Ranks.Look + " ranked runs in a skill count, so trying something hard never costs a rank.", x, y, Theme.Body, Theme.Muted);
             y += 40;
@@ -58,7 +58,7 @@ namespace AimTrainer.App
             }
             u.Para("The scale comes from four simulated players, from beginner to very good, not from real ones. It is ours and says nothing about your rank in a game. "
                 + "The scores named here are without misses. The Memory drill does not count, too much of it is luck.", x, y + 18, Ui.ContentW, Theme.Small, Theme.Faint);
-            if (play != null) Flows.Drill(a, play, null);
+            if (play != null) Flows.Drill(a, play, null, delegate { a.Go(this); });
         }
 
         const float x0Bar = 270;

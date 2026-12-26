@@ -98,7 +98,7 @@ namespace AimTrainer.Platform
             WM_INPUT = 0xFF, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_CHAR = 0x102, WM_DEADCHAR = 0x103,
             WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105, WM_SYSCHAR = 0x106, WM_SYSCOMMAND = 0x112,
             WM_MENUCHAR = 0x120, WM_MOUSEMOVE = 0x200, WM_LBUTTONDOWN = 0x201, WM_LBUTTONUP = 0x202,
-            WM_MOUSEWHEEL = 0x20A, WM_CAPTURECHANGED = 0x215, WM_EXITSIZEMOVE = 0x232, WM_DPICHANGED = 0x2E0;
+            WM_MOUSEWHEEL = 0x20A, WM_XBUTTONDOWN = 0x20B, WM_CAPTURECHANGED = 0x215, WM_EXITSIZEMOVE = 0x232, WM_DPICHANGED = 0x2E0;
 
         [DllImport("kernel32.dll")] public static extern int QueryPerformanceCounter(long* value);
         [DllImport("kernel32.dll")] public static extern int QueryPerformanceFrequency(long* value);

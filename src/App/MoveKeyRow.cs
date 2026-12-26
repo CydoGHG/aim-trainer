@@ -10,6 +10,8 @@ namespace AimTrainer.App
         const float KeyW = 92, SlimW = 84;
         static readonly string[] names = { "Left", "Right", "Ahead", "Back" };
         int waiting = -1;
+        internal bool Waiting { get { return waiting >= 0; } }
+        internal void Cancel() { waiting = -1; }
         int[] shown;
         bool four;
         readonly string[] texts = new string[names.Length];

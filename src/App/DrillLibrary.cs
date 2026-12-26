@@ -14,6 +14,7 @@ namespace AimTrainer.App
         readonly Dictionary<string, RunSummary> best = new Dictionary<string, RunSummary>();
         string query = "";
         float offset;
+        int selected = -1;
 
         public override void Enter(App a)
         {
@@ -29,10 +30,12 @@ namespace AimTrainer.App
 
         public override void Draw(App a, Ui u)
         {
-            if (u.In.Escape && (u.HasFocus || query.Length > 0)) { query = ""; offset = 0; u.Focus(null); u.In.Escape = false; }
-            if (u.Header("All drills", null)) { a.Home(); return; }
+            if (u.In.Escape && (u.HasFocus || query.Length > 0)) { query = ""; offset = 0; selected = -1; u.Focus(null); u.In.Escape = false; }
+            if (u.Header("All drills", null)) { a.MenuBack(); return; }
+            if (u.In.Search) { u.Focus("searchDrills"); u.In.SelectAll = true; }
+            if (u.In.Pressed || u.In.Wheel != 0) selected = -1;
             float x = u.X0, right = x + Ui.ContentW;
-            if (u.Button("Own drills", x + 157, 29, 116, 38, Kind.Normal)) { a.Go(new OwnDrillsScreen()); return; }
+            if (u.Button("Own drills", x + 157, 29, 116, 38, Kind.Normal)) { a.Navigate(new OwnDrillsScreen()); return; }
             int li = a.RunSeconds <= 30 ? 0 : a.RunSeconds <= 60 ? 1 : 2;
             li = u.Segments(lengths, li, right - 212, 29, 212, 38);
             a.RunSeconds = li == 0 ? 30 : li == 1 ? 60 : 120;
@@ -42,7 +45,7 @@ namespace AimTrainer.App
 
             const float side = 213, top = 159;
             float left = x + side + 27, area = right - left;
-            if (u.Field("searchDrills", ref query, x, 101, side - (query.Length > 0 ? 38 : 0), 40, 40, "Search drills", false)) offset = 0;
+            if (u.Field("searchDrills", ref query, x, 101, side - (query.Length > 0 ? 38 : 0), 40, 40, "Search drills", false)) { offset = 0; selected = query.Length > 0 ? 0 : -1; }
             if (query.Length > 0 && u.Button("×", x + side - 34, 101, 34, 40, Kind.Normal)) { query = ""; u.Focus("searchDrills"); offset = 0; }
             string term = query.Trim();
             matches.Clear();
@@ -67,7 +70,25 @@ namespace AimTrainer.App
             float gap = layout == 1 ? 10 : 13, height = layout == 0 ? 159 : layout == 1 ? 119 : 117;
             float width = (area - 14 - (cols - 1) * gap) / cols, viewport = u.H - top - 54;
             int rows = (matches.Count + cols - 1) / cols;
-            string hint = "Scroll for more drills. Use the bookmark on a card to save it. Best scores come from ranked runs.";
+            string hint = a.Settings.HideShortcuts ? "Use the bookmark in the corner of a card to save it." :
+                "Ctrl+F   Search drills        Arrow keys   Select        Enter   Open        Ctrl+D   Bookmark        Ctrl+K   Find anything";
+            if (selected >= matches.Count) selected = matches.Count - 1;
+            if (matches.Count > 0 && (u.In.Up || u.In.DownArrow || u.In.Left || u.In.Right || u.In.Bookmark))
+            {
+                int step = u.In.Up ? -cols : u.In.DownArrow ? cols : u.In.Left ? -1 : u.In.Right ? 1 : 0;
+                int firstVisible = (int)Math.Ceiling(offset / (height + gap)) * cols;
+                selected = Math.Max(0, Math.Min(matches.Count - 1, selected < 0 ? firstVisible : selected + step));
+                float start = selected / cols * (height + gap);
+                offset = Math.Max(start + height - viewport, Math.Min(offset, start));
+                if (u.In.Bookmark)
+                {
+                    ScenarioInfo item = matches[selected];
+                    bool removed = saved.Remove(item.Id);
+                    if (!removed) saved.Add(item.Id);
+                    a.SaveSettings();
+                    a.Tell((removed ? "Removed from bookmarks    " : "Bookmarked    ") + item.Name);
+                }
+            }
             if (matches.Count == 0)
             {
                 bool empty = group == Saved && query.Length == 0;
@@ -85,15 +106,16 @@ namespace AimTrainer.App
                 if (y + height < top || y >= top + viewport) continue;
                 float px = left + (i % cols) * (width + gap);
                 if (Card(a, u, matches[i], px, y, width, height, layout, ref hint)) launch = matches[i].Id;
+                if (selected == i) u.Outline(px + 1, y + 1, width - 2, height - 2, 11, 2, Theme.Accent);
             }
             u.EndScroll();
             u.Divider(x, u.H - 44, Ui.ContentW);
             u.TextMid(u.Fit(hint, Ui.ContentW, Theme.Small), x, u.H - 23, Theme.Small, Theme.Muted);
-            if (u.HasFocus && u.In.Enter && matches.Count == 1) launch = matches[0].Id;
+            if (u.In.Enter && matches.Count > 0 && (selected >= 0 || u.HasFocus)) launch = matches[Math.Max(0, selected)].Id;
             if (launch != null) { u.Focus(null); Flows.Drill(a, launch, null, delegate { a.Go(this); }); }
         }
 
-        static bool Matches(ScenarioInfo s, string filter, string term, List<string> saved)
+        internal static bool Matches(ScenarioInfo s, string filter, string term, List<string> saved)
         {
             if (filter == Saved ? !saved.Contains(s.Id) : filter != null && s.Group != filter) return false;
             return term.Length == 0 || s.Name.IndexOf(term, StringComparison.OrdinalIgnoreCase) >= 0
@@ -183,7 +205,7 @@ namespace AimTrainer.App
             if (details) u.Para(s.Blurb, tx, y + 43, tw + 18, Theme.Small, Theme.Muted, false, 2);
             string length = s.Lives > 0 ? "3 lives" : RoundView.Length(s, a.RunSeconds);
             RunSummary b;
-            string score = best.TryGetValue(s.Id, out b) ? "Best  " + RoundView.Score(s, b) : null;
+            string score = best.TryGetValue(s.Id, out b) && !a.Settings.HideBestScores ? "Best  " + RoundView.Score(s, b) : null;
             if (score == null && (s.Id == "smoke_tap" || s.Id == "flash_rush")) score = "New";
             u.TextMid(length, tx, y + h - 21, Theme.Tiny, Theme.Muted);
             if (score != null)

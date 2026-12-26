@@ -114,7 +114,7 @@ namespace AimTrainer.App
             ScenarioInfo info = Scenarios.Get(drill);
             if (u.Header("Movement", info.Name)) { back(); return; }
             string[] names = record != null ? new string[] { "This run", "Last 10 runs" } : new string[] { "This drill", "All drills" };
-            int pick = u.Segments(names, shown, x, 84, 240, Theme.Low);
+            int pick = u.Tabs(names, shown, x, 84, 240, Theme.Low);
             if (pick != shown) { shown = pick; direction = -1; }
             if (failed) { u.Text("These runs could not be read.", x, 170, Theme.Lead, Theme.Text); return; }
             Look k = looks[shown];

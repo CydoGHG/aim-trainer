@@ -12,6 +12,7 @@
 | | |
 |---|---|
 | **50 ranked drills and 3 warm-ups** | Search, filter by skill, bookmark favourites and switch between three layouts |
+| **Your setup** | Customise the crosshair, sidebar, menu colours, room and in-game display |
 | **Sensitivity finder** | nine kinds of aiming, blind, in about six minutes, and it tells you why |
 | **Every flick measured** | too far, too short, off to the side, late or shaky, with a slow-motion replay |
 | **Six games** | Valorant, CS2, Apex Legends, Overwatch 2, Fortnite, Rainbow Six Siege |
@@ -91,6 +92,26 @@ The averages are over the tests that gave an answer.
 
 </details>
 
+## Find your way around
+
+Click **Find** or press **Ctrl+K** from a menu. Type a drill name or a setting such as `footsteps`, `gap` or `countdown`.
+Recent drills and bookmarks appear first when the search is empty. Press **Esc** to close the search and stay on the same page.
+
+| Shortcut | What it does |
+|---|---|
+| Ctrl+1 through Ctrl+4 | Open Home, Drills, Training or Daily |
+| Ctrl+5 through Ctrl+8 | Open Progress, Ranks, Leaderboard or Sensitivity finder |
+| Ctrl+9 or Ctrl+, | Open Crosshair or General settings |
+| Ctrl+F | Search the current drill list in Drills, Progress or Leaderboard |
+| Arrow keys and Enter | Select and open a card or search result |
+| Ctrl+D | Toggle the selected drill's bookmark in Drills |
+| Ctrl+Tab or Ctrl+Shift+Tab | Cycle forward or back through Settings, result tabs and available replay views |
+| Esc or the mouse Back button | Go back in menus. During play, press Esc to pause. |
+
+| Find a drill or setting | Switch drills in Progress or Leaderboard |
+|---|---|
+| ![Quick search showing the two smoke drills and the Audio tab](docs/readme/find.png) | ![Four columns of drill icons with search, Played and Bookmarks](docs/readme/switch-drill.png) |
+
 ## Drills
 
 Open **All drills** to search and filter the library. Click the bookmark on a card to save it on this PC.
@@ -112,7 +133,7 @@ or [two detailed columns](docs/readme/drills-details.png).
 | ![Head range: 23 of 30 heads](docs/readme/range.png) | ![Aiming through a scope](docs/readme/scope.png) |
 
 In **Smoke**, you can shoot again after a miss. **Smoke one tap** gives you a single chance on each of 20 peeks.
-The round smoke blocks shots along its curved edge. Switch off smoke animation in **Settings → Sound & effects** to
+The round smoke blocks shots along its curved edge. Switch off smoke animation in **Settings → Audio** to
 freeze the surface. The cover and timing stay the same.
 
 | Smoke at the edge of cover | Shot timing relative to the stop |
@@ -139,7 +160,7 @@ Settings makes the run unranked. Each Flash dodge set includes eight animated pr
 At normal speed, throws take 0.5, 0.6, 1.0 or 1.6 seconds to go off.
 Turn away when you see one and turn back at the pop. Walls muffle the blast. Direct exposure adds a brief ringing sound.
 Flashes fade in and out at least 4 seconds apart. The designs and sounds are original.
-**Settings → Sound & effects** lets you preview each throw from either side or the centre, adjust ringing,
+**Settings → Audio** lets you preview each throw from either side or the centre, adjust ringing,
 footsteps and feedback levels separately, and choose a darker flash.
 
 Click a result bar to replay that round. Choose **Quick**, **Curve** or **High** to inspect the longest blind time for
@@ -149,6 +170,25 @@ timeline at detonation. An angle of 80 degrees or more prevents blindness. Under
 There are warm-ups of 3, 6 and 10 minutes, one for tactical shooters, one for the first bullet and one made for you, and
 training programmes with a goal for each day. While you play the programme "First bullet", the coach looks at your first
 shots before anything else.
+
+## Set up your view
+
+Open **Crosshair** from the sidebar, the start panel or **Pause → Settings**. Compare the game-size sight and a
+magnified preview on the room, a light background or a target. Choose **Moving** to check movement feedback or
+**Scoped** to preview a different sight while aiming down sights.
+
+Start from a preset, then adjust the shape, colour, line length, thickness, centre gap, dot, opacity and outline.
+Save up to three crosshairs on this PC. Select **Copy code** to share a setup, or **Paste code** to apply an
+Aim Trainer code beginning with `AT1-`. A code contains only the crosshair settings.
+
+| Crosshair editor | A ring with a scoped dot and the Midnight theme |
+|---|---|
+| ![Crosshair previews, precise controls and save slots](docs/readme/crosshair.png) | ![Ring sight on a dark blue background with purple accents](docs/readme/crosshair-ring.png) |
+
+In [**Settings → Interface**](docs/readme/interface.png), choose a theme, accent, sidebar style, launch page, card layout
+and menu frame limit. Higher contrast, reduced motion and shortcut hints are independent options.
+[**Settings → Practice**](docs/readme/practice.png) controls the room, grid, countdowns, timer, score, race difference,
+hit marker, bullet marks and frame rate display. These preferences leave scoring and replay data unchanged.
 
 ## Your targets, your progress
 

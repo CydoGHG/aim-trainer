@@ -34,6 +34,7 @@ public static partial class CoreTests
         CollectMovement(all);
         CollectSensAll(all);
         CollectFriends(all);
+        CollectPersonal(all);
         if (args.Length == 1 && (args[0] == "--sens-study" || args[0] == "--sens-parts"))
         {
             all.Clear();
