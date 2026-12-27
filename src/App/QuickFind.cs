@@ -18,7 +18,7 @@ namespace AimTrainer.App
         static readonly string[] terms = { "", "start overview coach warmup", "library modes cards filter", "plan routine programme lesson",
             "today challenge streak", "statistics analytics history replay review results records", "rank skill tier",
             "scores friends share online server", "sensitivity finder calibration", "reticle sight dot length gap width color colour outline thickness opacity code preset scope",
-            "general settings profile dpi sensitivity game volume scope frame cap limit vsync fullscreen name data online", "sound audio effects volume master headshot hits miss throw pop ringing footsteps darker flash smoke animation",
+            "general settings profile dpi sensitivity game volume scope frame cap limit vsync display mode borderless fullscreen windowed monitor f11 alt+enter name data online", "sound audio effects volume master headshot hits miss throw pop ringing footsteps darker flash smoke animation",
             "movement keyboard bind keys strafe walking shift hud speed meter", "replay speed loop markers graph aim error",
             "interface ui theme appearance layout palette sidebar accent contrast motion menu fps startup default page",
             "practice settings hud timer time score clock countdown hit marker hints marks fps grid room arena race",

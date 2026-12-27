@@ -102,6 +102,7 @@ Recent drills and bookmarks appear first when the search is empty. Press **Esc**
 | Ctrl+1 through Ctrl+4 | Open Home, Drills, Training or Daily |
 | Ctrl+5 through Ctrl+8 | Open Progress, Ranks, Leaderboard or Sensitivity finder |
 | Ctrl+9 or Ctrl+, | Open Crosshair or General settings |
+| F11 or Alt+Enter | Switch between Windowed and Borderless fullscreen |
 | Ctrl+F | Search the current drill list in Drills, Progress or Leaderboard |
 | Arrow keys and Enter | Select and open a card or search result |
 | Ctrl+D | Toggle the selected drill's bookmark in Drills |
@@ -185,6 +186,12 @@ shots before anything else.
 
 ## Set up your view
 
+Choose **Windowed** or **Borderless fullscreen** in [**Settings → General → Display mode**](docs/readme/display.png).
+Press **F11** or **Alt+Enter** to switch, even during a drill. The trainer remembers your choice on this PC.
+Borderless fills the current monitor at its desktop resolution and refresh rate. To play on another display,
+switch to Windowed, move the window there and switch back. **Alt+Tab** pauses an active run and releases the mouse.
+You can also change the display mode from [**Pause → Settings**](docs/readme/display-paused.png).
+
 Open **Crosshair** from the sidebar, the start panel or **Pause → Settings**. Compare the game-size sight and a
 magnified preview on the room, a light background or a target. Choose **Moving** to check movement feedback or
 **Scoped** to preview a different sight while aiming down sights.
@@ -217,8 +224,8 @@ See how you improve in each drill, and in which direction and at which distance 
 ## Start
 
 Download `AimTrainerSetup.exe` from the [latest release](https://github.com/CydoGHG/aim-trainer/releases/latest) and run it. It needs Windows 10 or 11 (64 bit) and nothing else.
-Type in your game, mouse DPI and in-game sensitivity once. Esc pauses a run and goes back everywhere else, F11
-switches full screen, the right mouse button scopes in.
+Enter your game, mouse DPI and in-game sensitivity once. Press **Esc** to pause a run or go back in menus.
+Use **F11** or **Alt+Enter** for borderless fullscreen and the right mouse button to scope in.
 
 Your runs are in `%LOCALAPPDATA%\AimTrainerData`. For a copy that keeps them beside itself (on a USB stick, for example),
 put an empty file called `portable.txt` next to `AimTrainer.exe`; the data is then in the folder `data` beside it.

@@ -389,6 +389,10 @@ namespace AimTrainer.App
             p.Style.Name = "Yellow cubes";
             Show("81_targets_custom", new TargetScreen(a.Home));
             Show("82_settings", new SettingsScreen());
+            bool full = a.Settings.Fullscreen;
+            a.Settings.Fullscreen = false;
+            Show("82_settings_windowed", new SettingsScreen());
+            a.Settings.Fullscreen = full;
             Show("82_settings_audio", new SettingsScreen { Tab = 1 });
             Show("82_settings_motion", new SettingsScreen { Tab = 2 });
             Show("82_settings_replay", new SettingsScreen { Tab = 3 });

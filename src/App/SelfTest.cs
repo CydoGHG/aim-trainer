@@ -50,6 +50,7 @@ namespace AimTrainer.App
                     FriendsTest(server);
                     BrowserTest();
                     NavigationTest();
+                    DisplayTest();
                     RecoilTest();
                     WalkKeys();
                     RoundsTest();

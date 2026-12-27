@@ -15,6 +15,7 @@ namespace AimTrainer.Core
         /// <summary>Null = the normal data folder.</summary>
         public string DataDirOverride;
         public string LastProfileId;
+        /// <summary>True fills the current monitor with a borderless window. Keep this key for older installs.</summary>
         public bool Fullscreen = true;
         public bool Vsync;
         /// <summary>Right mouse button: false = hold to scope, true = click to scope in and out.</summary>

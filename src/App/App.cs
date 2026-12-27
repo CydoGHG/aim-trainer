@@ -226,7 +226,20 @@ namespace AimTrainer.App
         {
             if (Headless) return;
             Win.Fullscreen = Settings.Fullscreen;
+            if (Win.Fullscreen != Settings.Fullscreen)
+            {
+                Settings.Fullscreen = Win.Fullscreen;
+                Tell("Could not switch display mode. The previous mode is still active.");
+            }
             Win.SetVsync(Settings.Vsync);
+        }
+
+        internal void SetDisplayMode(bool borderless)
+        {
+            if (Settings.Fullscreen == borderless) return;
+            Settings.Fullscreen = borderless;
+            ApplyVideo();
+            if (Settings.Fullscreen == borderless) SaveSettings();
         }
 
         // ---- loop ----
@@ -235,6 +248,7 @@ namespace AimTrainer.App
         public void Loop()
         {
             ApplyVideo();
+            Win.Show();
             long begin = Clock.Now;
             while (!Quit && !Win.CloseRequested)
             {
@@ -252,13 +266,14 @@ namespace AimTrainer.App
                 PixelW = Win.Width; PixelH = Win.Height;
                 Frame();
                 if (Current != null && Current.Aiming != Win.MouseCaptured && Win.Focused) Win.CaptureMouse(Current.Aiming);
-                Win.Swap();
+                // A settings click can resize the surface in the middle of drawing the menu.
+                if (PixelW == Win.Width && PixelH == Win.Height) Win.Swap();
             }
             if (Current != null) Current.Leave(this);
             Work.WaitIdle(); // a run that was just finished still has to be written
         }
 
-        void ReadInput()
+        internal void ReadInput()
         {
             UiInput i = U.In;
             i.ClearEdges();
@@ -271,6 +286,13 @@ namespace AimTrainer.App
             while (Win.TryReadKey(out k))
             {
                 if (!k.Down) continue;
+                // Consume repeats and the scan code too. Alt+Enter must never start or resume a drill.
+                if ((k.VirtualKey == 0x7A && !k.Ctrl && !k.Alt) || (k.VirtualKey == 0x0D && k.Alt))
+                {
+                    if (!k.Repeat && (Win.Focused || Headless)) SetDisplayMode(!Settings.Fullscreen);
+                    continue;
+                }
+                if (k.Alt && k.VirtualKey == 0x09) continue;
                 if (!k.Repeat) i.Scan = k.Scan;
                 if (k.Ctrl)
                 {
@@ -298,7 +320,6 @@ namespace AimTrainer.App
                     case 0x27: i.Right = true; break;
                     case 0x28: i.DownArrow = true; break;
                     case 0x20: if (!k.Repeat) i.Space = true; break;
-                    case 0x7A: if (!k.Repeat) { Settings.Fullscreen = !Settings.Fullscreen; Win.Fullscreen = Settings.Fullscreen; SaveSettings(); } break;
                 }
                 if (k.Char != '\0') i.Typed.Append(k.Char);
             }

@@ -35,8 +35,13 @@ public static partial class CoreTests
         {
             Store store = new Store(dir);
             string file = Path.Combine(dir, "settings.json");
+            File.WriteAllText(file, "{\"Version\":1,\"Settings\":{\"Fullscreen\":false}}");
+            True(!store.LoadSettings().Fullscreen, "keep a windowed install windowed");
+            File.WriteAllText(file, "{\"Version\":1,\"Settings\":{\"Fullscreen\":true}}");
+            True(store.LoadSettings().Fullscreen, "keep a fullscreen install borderless");
             File.WriteAllText(file, "{\"Version\":1,\"Settings\":{\"CrosshairSize\":12,\"CrosshairColor\":\"#33AA77\",\"MovementCrosshair\":true}}");
             AppSettings s = store.LoadSettings();
+            True(s.Fullscreen, "default to borderless fullscreen when display mode is missing");
             True(s.SightCode() == "AT1-33AA77-0-12-2-3-2-100-0-0-0-1-7", "legacy sight {0}", s.SightCode());
             True(s.Countdown == 3 && s.ResumeCountdown == 2 && s.MenuLimit == 144 && s.LibraryLayout == 0 && s.GridOpacity == 100, "legacy defaults");
             string code = s.SightCode();

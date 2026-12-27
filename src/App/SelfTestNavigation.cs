@@ -1,5 +1,6 @@
 using System;
 using AimTrainer.Core;
+using AimTrainer.Platform;
 
 namespace AimTrainer.App
 {
@@ -16,6 +17,78 @@ namespace AimTrainer.App
         {
             SettingsScreen p = a.Current as SettingsScreen;
             return p != null && p.Tab == page;
+        }
+
+        // Send only to the hidden test window. The player's keyboard and other apps are left alone.
+        static void DisplayShortcut(bool altEnter)
+        {
+            long bits = altEnter ? 0x201C0001L : 0x00570001L;
+            IntPtr key = new IntPtr(altEnter ? 13 : 0x7A);
+            uint down = altEnter ? Native.WM_SYSKEYDOWN : Native.WM_KEYDOWN;
+            Native.PostMessageW(a.Win.Handle, down, key, new IntPtr(bits));
+            Native.PostMessageW(a.Win.Handle, down, key, new IntPtr(bits | 0x40000000L));
+            Native.PostMessageW(a.Win.Handle, altEnter ? Native.WM_SYSKEYUP : Native.WM_KEYUP, key, new IntPtr(bits | 0xC0000000L));
+            a.Win.Pump();
+            a.ReadInput();
+            Check(!a.U.In.Enter && a.U.In.Scan == 0 && a.U.In.Typed.Length == 0,
+                (altEnter ? "Alt+Enter" : "F11") + " stays out of menu and binding input");
+            Frame(0.01);
+        }
+
+        static void DisplayTest()
+        {
+            a.Home();
+            AppSettings keep = a.Settings;
+            a.Settings = new AppSettings();
+            try
+            {
+                float x = a.U.X0;
+                SearchFor("borderless fullscreen");
+                Check(AtSettings(0), "find the display mode by name");
+                Click(x + 834, 110);
+                Check(!a.Settings.Fullscreen && !a.Data.LoadSettings().Fullscreen, "windowed mode saves immediately");
+                Click(x + 1020, 110);
+                Check(a.Settings.Fullscreen && a.Data.LoadSettings().Fullscreen, "borderless mode saves immediately");
+                Escape();
+                PlayScreen p = new PlayScreen(Flows.Spec("wide_flick", 30, "train", null), delegate { a.Home(); }, a.Home);
+                a.Go(p);
+                DisplayShortcut(true);
+                Check(a.Current == p && !p.Aiming && !a.Settings.Fullscreen && !a.Data.LoadSettings().Fullscreen,
+                    "held Alt+Enter toggles once without starting a run");
+                DisplayShortcut(false);
+                Check(a.Current == p && !p.Aiming && a.Settings.Fullscreen && a.Data.LoadSettings().Fullscreen,
+                    "held F11 toggles once and keeps the start panel");
+                Enter();
+                bool running = PlayUntil(delegate { return p.IsRunning && p.Session.Now > 0.1; }, 8);
+                Check(running, "plain Enter still starts the drill");
+                if (!running) return;
+                RunSession session = p.Session;
+                DisplayShortcut(true);
+                Check(a.Current == p && p.IsRunning && session == p.Session && !a.Settings.Fullscreen,
+                    "switch display mode during a run without replacing the session");
+                Native.PostMessageW(a.Win.Handle, Native.WM_KILLFOCUS, IntPtr.Zero, IntPtr.Zero);
+                Native.PostMessageW(a.Win.Handle, Native.WM_ACTIVATEAPP, new IntPtr(1), IntPtr.Zero);
+                a.Win.Pump();
+                Frame(0.01);
+                Check(p.IsPaused && !a.Settings.Fullscreen, "switching away and back within a frame pauses the run");
+                double at = session.Now;
+                DisplayShortcut(true);
+                Check(p.IsPaused && a.Settings.Fullscreen && session.Now == at, "Alt+Enter leaves the pause panel paused");
+                Press(delegate(UiInput i) { i.Destination = 10; });
+                Click(x + 724, 48);
+                Check(AtSettings(4) && !a.Settings.Fullscreen, "choose windowed from paused settings");
+                Click(x + 877, 48);
+                Check(AtSettings(4) && a.Settings.Fullscreen, "choose borderless from paused settings");
+                Escape();
+                Check(a.Current == p && p.IsPaused && p.Session == session && session.Now == at,
+                    "changing display modes in settings preserves paused run time");
+                Click(a.U.W / 2 + 68, a.U.H / 2 + 84);
+            }
+            finally
+            {
+                a.Win.Pump();
+                a.Home(); a.Settings = keep; a.SaveSettings(); a.Notice = null; Settle();
+            }
         }
 
         static void NavigationTest()

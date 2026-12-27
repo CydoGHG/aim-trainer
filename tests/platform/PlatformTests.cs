@@ -329,6 +329,99 @@ static class PlatformTests
 
     // ---- window ----
 
+    static unsafe bool FillsMonitor(AppWindow w)
+    {
+        MONITORINFOEX mi;
+        mi.Size = sizeof(MONITORINFOEX);
+        POINT origin = new POINT();
+        if (Native.GetMonitorInfoW(Native.MonitorFromWindow(w.Handle, 2), &mi) == 0 ||
+            Native.ClientToScreen(w.Handle, &origin) == 0) return false;
+        RECT m = mi.Monitor;
+        long style = Native.GetWindowLongPtrW(w.Handle, -16).ToInt64();
+        return w.Fullscreen && (style & 0x80000000L) != 0 && (style & 0x00CF0000) == 0 &&
+            origin.X == m.Left && origin.Y == m.Top && w.Width == m.Right - m.Left && w.Height == m.Bottom - m.Top;
+    }
+
+    static unsafe void DisplayModes(AppWindow w)
+    {
+        // Use the real HWND and WM_MOVE/WM_SIZE messages. No visible window, input injection or resolution change.
+        RECT before, after;
+        Native.GetWindowRect(w.Handle, &before);
+        int width = w.Width, height = w.Height;
+        double hz = w.RefreshHz;
+        w.Fullscreen = true;
+        w.Show();
+        w.Pump();
+        Check("borderless popup fills the whole monitor before it is shown", FillsMonitor(w) &&
+            Native.IsWindowVisible(w.Handle) == 0 && !w.MouseCaptured && !w.Focused, F("{0} x {1}", w.Width, w.Height));
+        int fullW = w.Width, fullH = w.Height;
+
+        RECT m;
+        Native.GetWindowRect(w.Handle, &m);
+        Native.SetWindowPos(w.Handle, IntPtr.Zero, m.Left + 10, m.Top + 16, fullW - 25, fullH - 48, 0x14);
+        w.Pump();
+        Check("a displaced borderless window is refitted", FillsMonitor(w), "");
+        Native.PostMessageW(w.Handle, Native.WM_DISPLAYCHANGE, IntPtr.Zero, IntPtr.Zero);
+        Native.PostMessageW(w.Handle, Native.WM_KILLFOCUS, IntPtr.Zero, IntPtr.Zero);
+        w.Pump();
+        Check("focus loss keeps the display mode and releases capture", w.LostFocus && FillsMonitor(w) &&
+            !w.MouseCaptured && !w.Focused && w.RefreshHz == hz, "");
+        w.Pump();
+        Check("focus loss is reported for one pump", !w.LostFocus, "");
+        Native.PostMessageW(w.Handle, Native.WM_SIZE, new IntPtr(1), IntPtr.Zero);
+        Native.PostMessageW(w.Handle, Native.WM_DISPLAYCHANGE, IntPtr.Zero, IntPtr.Zero);
+        w.Pump();
+        bool minimized = w.Minimized && w.Fullscreen && w.Width == fullW && w.Height == fullH;
+        Native.PostMessageW(w.Handle, Native.WM_SIZE, IntPtr.Zero, new IntPtr((fullH << 16) | fullW));
+        w.Pump();
+        Check("minimize keeps the last size and defers refitting until restore", minimized && !w.Minimized && FillsMonitor(w), "");
+
+        bool exact = true;
+        for (int i = 0; i < 5; i++)
+        {
+            w.Fullscreen = true;
+            w.Pump();
+            exact &= FillsMonitor(w);
+            w.Fullscreen = false;
+            w.Pump();
+            Native.GetWindowRect(w.Handle, &after);
+            long style = Native.GetWindowLongPtrW(w.Handle, -16).ToInt64();
+            exact &= !w.Fullscreen && (style & 0x00CF0000) == 0x00CF0000 && (style & 0x80000000L) == 0 &&
+                w.Width == width && w.Height == height && before.Left == after.Left && before.Right == after.Right &&
+                before.Top == after.Top && before.Bottom == after.Bottom && w.RefreshHz == hz &&
+                Native.IsWindowVisible(w.Handle) == 0 && !w.Focused && !w.MouseCaptured;
+        }
+        Check("five toggles restore the window bounds, frame, client size and refresh rate", exact,
+            F("{0} x {1} restored as {2} x {3}", width, height, w.Width, w.Height));
+
+        // Moving via a keyboard shortcut can omit WM_EXITSIZEMOVE. The refresh rate
+        // must already match the new display before the next change of window style.
+        foreach (System.Windows.Forms.Screen screen in System.Windows.Forms.Screen.AllScreens)
+        {
+            System.Drawing.Rectangle b = screen.Bounds;
+            Native.SetWindowPos(w.Handle, IntPtr.Zero, b.X, b.Y, b.Width, b.Height, 0x14);
+            w.Pump();
+            double movedHz = w.RefreshHz;
+            w.Fullscreen = true;
+            w.Pump();
+            Check("borderless follows the current display and its refresh rate", FillsMonitor(w) && movedHz == w.RefreshHz &&
+                w.Width == b.Width && w.Height == b.Height, F("{0} x {1}, {2} Hz", b.Width, b.Height, w.RefreshHz));
+            w.Fullscreen = false;
+        }
+        Native.SetWindowPos(w.Handle, IntPtr.Zero, before.Left, before.Top, before.Right - before.Left, before.Bottom - before.Top, 0x14);
+        w.Pump();
+
+        Native.PostMessageW(w.Handle, Native.WM_SYSKEYDOWN, new IntPtr(13), new IntPtr(0x201C0001));
+        Native.PostMessageW(w.Handle, Native.WM_SYSKEYDOWN, new IntPtr(13), new IntPtr(0x601C0001));
+        Native.PostMessageW(w.Handle, Native.WM_SYSKEYUP, new IntPtr(13), new IntPtr(0xE01C0001L));
+        w.Pump();
+        KeyEvent first, held, up, extra;
+        Check("Alt+Enter preserves modifier and repeat without typing", w.TryReadKey(out first) && first.Alt &&
+            first.Down && first.VirtualKey == 13 && !first.Repeat && first.Char == 0 &&
+            w.TryReadKey(out held) && held.Repeat && held.Alt && held.Char == 0 &&
+            w.TryReadKey(out up) && !up.Down && !w.TryReadKey(out extra), "");
+    }
+
     static void Window(AppWindow w)
     {
         Check("window has a size, a refresh rate and a DPI", w.Width > 0 && w.Height > 0 && w.RefreshHz >= 24 && w.DpiScale >= 1,
@@ -362,6 +455,7 @@ static class PlatformTests
         w.Pump();
         Check("Back is one menu action and the other side button is ignored", back && cleared && !w.MouseBack, "");
 
+        DisplayModes(w);
         Check("not closed yet", !w.CloseRequested, "");
         Native.PostMessageW(w.Handle, Native.WM_CLOSE, IntPtr.Zero, IntPtr.Zero);
         w.Pump();

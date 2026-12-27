@@ -174,6 +174,13 @@ namespace AimTrainer.App
         readonly MoveKeyRow moveKeys = new MoveKeyRow();
         internal Action ReturnTo;
         internal bool Capturing { get { return binding >= 0 || moveKeys.Waiting; } }
+        static readonly string[] displayModes = { "Windowed", "Borderless fullscreen" };
+
+        static void DisplayMode(App a, Ui u, float x, float y, float width)
+        {
+            int mode = u.Segments(displayModes, a.Settings.Fullscreen ? 1 : 0, x, y, width, Theme.Mid);
+            a.SetDisplayMode(mode == 1);
+        }
 
         public override void Enter(App a)
         {
@@ -204,12 +211,14 @@ namespace AimTrainer.App
             bool inDrill = ReturnTo != null;
             if (inDrill)
             {
+                u.Rect(u.X0 + 655, 35, 1, 26, Theme.Line);
+                DisplayMode(a, u, u.X0 + 668, 28, 294);
                 if (u.Button("Back to drill", u.X0 + Ui.ContentW - 142, 28, 142, Theme.Mid, Kind.Normal)) { ReturnTo(); return; }
             }
             else u.TextMid("Version " + Program.Version, u.X0 + Ui.ContentW, 48, Theme.Small, Theme.Faint, false, 1);
             string[] tabs = inDrill ? inDrillTabs : settingTabs;
             int index = inDrill ? Math.Max(0, Array.IndexOf(inDrillPages, Tab)) : Tab;
-            index = u.Tabs(tabs, index, u.X0 + 172, 28, inDrill ? 510 : 812, Theme.Mid, !capture);
+            index = u.Tabs(tabs, index, u.X0 + 172, 28, inDrill ? 470 : 812, Theme.Mid, !capture);
             int tab = inDrill ? inDrillPages[index] : index;
             if (tab != Tab) { moveKeys.Cancel(); binding = -1; u.Focus(null); Tab = tab; }
             if (Tab != 1) preview = -1;
@@ -275,13 +284,13 @@ namespace AimTrainer.App
             float rx = x + 600, rw = 520, rr = rx + rw;
             y = 110;
             AppSettings s = a.Settings;
-            u.TextMid("Full screen", rx, y, Theme.Body, Theme.Text);
-            bool f = u.Toggle("full", s.Fullscreen, rr - 44, y - 12);
-            if (f != s.Fullscreen) { s.Fullscreen = f; setDirty = true; a.ApplyVideo(); }
+            u.TextMid("Display mode", rx, s.HideShortcuts ? y : y - 8, Theme.Body, Theme.Text, true);
+            if (!s.HideShortcuts) u.TextMid("F11 or Alt+Enter", rx, y + 11, Theme.Small, Theme.Muted);
+            DisplayMode(a, u, rr - 352, y - 20, 352);
             y += 44;
             u.TextMid("Vsync", rx, y, Theme.Body, Theme.Text);
             u.TextMid("no tearing, but more delay", rx + 60, y, Theme.Small, Theme.Faint);
-            f = u.Toggle("vsync", s.Vsync, rr - 44, y - 12);
+            bool f = u.Toggle("vsync", s.Vsync, rr - 44, y - 12);
             if (f != s.Vsync) { s.Vsync = f; setDirty = true; a.ApplyVideo(); }
             y += 44;
             u.TextMid("Frame limit", rx, y, Theme.Body, Theme.Text);

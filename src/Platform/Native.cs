@@ -93,7 +93,7 @@ namespace AimTrainer.Platform
     [SuppressUnmanagedCodeSecurity]
     internal static unsafe class Native
     {
-        public const uint WM_SIZE = 0x5, WM_KILLFOCUS = 0x8, WM_CLOSE = 0x10, WM_QUIT = 0x12, WM_ERASEBKGND = 0x14,
+        public const uint WM_MOVE = 0x3, WM_SIZE = 0x5, WM_KILLFOCUS = 0x8, WM_CLOSE = 0x10, WM_QUIT = 0x12, WM_ERASEBKGND = 0x14,
             WM_ACTIVATEAPP = 0x1C, WM_SETCURSOR = 0x20, WM_GETMINMAXINFO = 0x24, WM_DISPLAYCHANGE = 0x7E,
             WM_INPUT = 0xFF, WM_KEYDOWN = 0x100, WM_KEYUP = 0x101, WM_CHAR = 0x102, WM_DEADCHAR = 0x103,
             WM_SYSKEYDOWN = 0x104, WM_SYSKEYUP = 0x105, WM_SYSCHAR = 0x106, WM_SYSCOMMAND = 0x112,
@@ -142,6 +142,7 @@ namespace AimTrainer.Platform
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
         [DllImport("user32.dll")] public static extern int SetForegroundWindow(IntPtr hwnd);
         [DllImport("user32.dll")] public static extern int GetClientRect(IntPtr hwnd, RECT* rect);
+        [DllImport("user32.dll")] public static extern int GetWindowRect(IntPtr hwnd, RECT* rect);
         [DllImport("user32.dll")] public static extern int ClientToScreen(IntPtr hwnd, POINT* pt);
         [DllImport("user32.dll")] public static extern int ScreenToClient(IntPtr hwnd, POINT* pt);
         [DllImport("user32.dll")] public static extern int GetCursorPos(POINT* pt);
@@ -159,6 +160,7 @@ namespace AimTrainer.Platform
         [DllImport("user32.dll")] public static extern int GetMonitorInfoW(IntPtr monitor, MONITORINFOEX* info);
         [DllImport("user32.dll")] public static extern int EnumDisplaySettingsW(char* device, uint mode, byte* devMode);
         [DllImport("user32.dll")] public static extern IntPtr SetWindowLongPtrW(IntPtr hwnd, int index, IntPtr value);
+        [DllImport("user32.dll")] public static extern IntPtr GetWindowLongPtrW(IntPtr hwnd, int index);
         [DllImport("user32.dll")]
         public static extern int SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int w, int h, uint flags);
         [DllImport("user32.dll")] public static extern int GetWindowPlacement(IntPtr hwnd, WINDOWPLACEMENT* p);

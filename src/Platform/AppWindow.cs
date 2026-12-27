@@ -16,6 +16,7 @@ namespace AimTrainer.Platform
         public bool Down;
         /// <summary>Ctrl is held; false for AltGr, so Ctrl shortcuts do not fire while typing @ or {.</summary>
         public bool Ctrl;
+        public bool Alt;
         public bool Shift;
         /// <summary>Sent again because the key is held.</summary>
         public bool Repeat;
@@ -32,7 +33,7 @@ namespace AimTrainer.Platform
         readonly KeyEvent[] keys = new KeyEvent[256];
         IntPtr hwnd;
         int keyHead, keyTail;
-        bool fullscreen, captured, vsync;
+        bool fullscreen, captured, vsync, monitorDirty;
         WINDOWPLACEMENT restore;
         POINT cursorBefore;
 
@@ -43,6 +44,8 @@ namespace AimTrainer.Platform
         /// <summary>Set once the player closes the window. The window stays until Dispose.</summary>
         public bool CloseRequested { get; private set; }
         public bool Focused { get; private set; }
+        /// <summary>Also catches a switch away and back between two frames.</summary>
+        public bool LostFocus { get; private set; }
         /// <summary>Whole Hz as Windows reports it, for the monitor the window is on.</summary>
         public double RefreshHz { get; private set; }
         /// <summary>1.0 at 100 %, 1.5 at 150 %.</summary>
@@ -62,7 +65,9 @@ namespace AimTrainer.Platform
         public bool MouseCaptured { get { return captured; } }
 
         /// <summary>A hidden window is never shown, never focused, and never touches the cursor.</summary>
-        public AppWindow(string title, bool hidden)
+        public AppWindow(string title, bool hidden) : this(title, hidden, false) { }
+
+        public AppWindow(string title, bool hidden, bool deferShow)
         {
             this.hidden = hidden;
             EnableDpiAwareness();
@@ -104,12 +109,16 @@ namespace AimTrainer.Platform
             if (!hidden) CentreOnMonitor();
             UpdateSize();
             SetVsync(false);
-            if (!hidden)
-            {
-                Native.ShowWindow(hwnd, 5);
-                Native.SetForegroundWindow(hwnd);
-                Focused = Native.GetForegroundWindow() == hwnd;
-            }
+            if (!deferShow) Show();
+        }
+
+        /// <summary>The app can load its preferred frame style before making its first window visible.</summary>
+        public void Show()
+        {
+            if (hidden || Native.IsWindowVisible(hwnd) != 0) return;
+            Native.ShowWindow(hwnd, 5);
+            Native.SetForegroundWindow(hwnd);
+            Focused = Native.GetForegroundWindow() == hwnd;
         }
 
         static void EnableDpiAwareness()
@@ -165,50 +174,79 @@ namespace AimTrainer.Platform
             Height = r.Bottom;
         }
 
-        /// <summary>Borderless on the monitor the window is on. The desktop's display mode is never changed.</summary>
+        const int WindowStyle = -16;
+        const uint FrameChanged = 0x20, NoZOrder = 0x4, NoActivate = 0x10, NoMoveNoSize = 0x3;
+
+        /// <summary>Fill the current display at its desktop resolution, keeping Windows in charge of focus.</summary>
         public bool Fullscreen
         {
             get { return fullscreen; }
             set
             {
-                if (value == fullscreen || hidden) return;
-                const int Style = -16;
-                const uint FrameChanged = 0x20, NoZOrder = 0x4, NoMoveNoSize = 0x3;
-                WINDOWPLACEMENT p;
-                if (value)
+                if (value == fullscreen || Minimized) return;
+                WINDOWPLACEMENT before;
+                before.Length = sizeof(WINDOWPLACEMENT);
+                MONITORINFOEX mi;
+                if (Native.GetWindowPlacement(hwnd, &before) == 0 || !ReadMonitor(&mi)) return;
+
+                // Do not show a window still being prepared for its first frame, or a hidden test window.
+                uint visible = Native.IsWindowVisible(hwnd) != 0 ? Visible : 0u;
+                uint style = (value ? Popup : OverlappedWindow) | visible | ClipChildren;
+                IntPtr previous = Native.SetWindowLongPtrW(hwnd, WindowStyle, new IntPtr((long)style));
+                if (previous == IntPtr.Zero) return;
+                fullscreen = value;
+                if (value) restore = before;
+                bool ok = value ? FitMonitor(mi.Monitor) : RestoreWindow(restore, visible != 0);
+                if (!ok)
                 {
-                    p.Length = sizeof(WINDOWPLACEMENT);
-                    Native.GetWindowPlacement(hwnd, &p);
-                    restore = p;
-                    fullscreen = true;
-                    Native.SetWindowLongPtrW(hwnd, Style, new IntPtr((long)(Popup | Visible | ClipChildren)));
-                    FitMonitor();
-                }
-                else
-                {
-                    p = restore;
-                    fullscreen = false;
-                    Native.SetWindowLongPtrW(hwnd, Style, new IntPtr((long)(OverlappedWindow | Visible | ClipChildren)));
-                    Native.SetWindowPlacement(hwnd, &p);
-                    Native.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, FrameChanged | NoZOrder | NoMoveNoSize);
+                    fullscreen = !value;
+                    Native.SetWindowLongPtrW(hwnd, WindowStyle, previous);
+                    if (fullscreen) FitMonitor(mi.Monitor);
+                    else RestoreWindow(before, visible != 0);
                 }
                 UpdateMonitor();
                 UpdateSize();
+                if (captured && Focused) ConfineCursor();
             }
         }
 
-        void FitMonitor()
+        bool RestoreWindow(WINDOWPLACEMENT p, bool visible)
         {
+            // Preserve a maximized window's normal rectangle as well as its maximized state.
+            if (!visible) p.ShowCmd = 0;
+            else if (p.ShowCmd == 0) p.ShowCmd = 1;
+            return Native.SetWindowPlacement(hwnd, &p) != 0 &&
+                Native.SetWindowPos(hwnd, IntPtr.Zero, 0, 0, 0, 0, FrameChanged | NoZOrder | NoActivate | NoMoveNoSize) != 0;
+        }
+
+        bool FitMonitor(RECT m)
+        {
+            return Native.SetWindowPos(hwnd, IntPtr.Zero, m.Left, m.Top, m.Right - m.Left, m.Bottom - m.Top,
+                FrameChanged | NoZOrder | NoActivate) != 0;
+        }
+
+        // Coalesce move, DPI and display changes after Windows has finished moving the window.
+        // Never fit a minimized window, or take focus from an app the player switched to.
+        void RefreshDisplay()
+        {
+            if (!monitorDirty || Minimized) return;
+            monitorDirty = false;
             MONITORINFOEX mi;
-            if (!ReadMonitor(&mi)) return;
-            RECT m = mi.Monitor;
-            const uint FrameChanged = 0x20, NoZOrder = 0x4;
-            Native.SetWindowPos(hwnd, IntPtr.Zero, m.Left, m.Top, m.Right - m.Left, m.Bottom - m.Top, FrameChanged | NoZOrder);
+            RECT r;
+            if (fullscreen && ReadMonitor(&mi) && Native.GetWindowRect(hwnd, &r) != 0)
+            {
+                RECT m = mi.Monitor;
+                if (r.Left != m.Left || r.Top != m.Top || r.Right != m.Right || r.Bottom != m.Bottom)
+                    FitMonitor(m);
+            }
+            UpdateMonitor();
+            UpdateSize();
         }
 
         /// <summary>Handles everything Windows sent. Call once per frame. Blocks while the player drags the window.</summary>
         public void Pump()
         {
+            LostFocus = false;
             MousePressed = false;
             MouseReleased = false;
             MouseBack = false;
@@ -221,6 +259,7 @@ namespace AimTrainer.Platform
                 if (down || msg.Message == Native.WM_KEYUP || msg.Message == Native.WM_SYSKEYUP) OnKey(&msg, down);
                 Native.DispatchMessageW(&msg);
             }
+            RefreshDisplay();
             Focused = !hidden && !Minimized && Native.GetForegroundWindow() == hwnd;
             if (captured)
             {
@@ -235,11 +274,16 @@ namespace AimTrainer.Platform
             e.VirtualKey = (int)msg->WParam.ToInt64();
             e.Down = down;
             e.Scan = (int)(msg->LParam.ToInt64() >> 16) & 0x1FF;
-            bool ctrl = Native.GetKeyState(0x11) < 0, alt = Native.GetKeyState(0x12) < 0;
+            // Hidden windows receive synthetic messages only. The thread's inherited
+            // modifier state must not turn a scripted F11 into Ctrl+F11 or Alt+F11.
+            bool ctrl = !hidden && Native.GetKeyState(0x11) < 0;
+            // The context bit belongs to this event even if Alt was released before the next frame.
+            bool alt = (msg->LParam.ToInt64() & 0x20000000) != 0 || (!hidden && Native.GetKeyState(0x12) < 0);
             e.Ctrl = ctrl && !alt;
-            e.Shift = Native.GetKeyState(0x10) < 0;
+            e.Alt = alt;
+            e.Shift = !hidden && Native.GetKeyState(0x10) < 0;
             e.Repeat = down && (msg->LParam.ToInt64() & 0x40000000) != 0;
-            if (!down) { AddKey(ref e); return; }
+            if (!down || (alt && e.VirtualKey == 0x0D)) { AddKey(ref e); return; }
 
             // TranslateMessage queues what the key typed; fetch it now so key and character arrive as one event.
             Native.TranslateMessage(msg);
@@ -404,15 +448,19 @@ namespace AimTrainer.Platform
                 case Native.WM_ERASEBKGND:
                     return new IntPtr(1);
                 case Native.WM_SIZE:
-                    if (h == hwnd) UpdateSize();
+                    if (wp == 1) Minimized = true; // SIZE_MINIMIZED
+                    else if (h == hwnd) UpdateSize();
+                    if (fullscreen) monitorDirty = true;
                     return IntPtr.Zero;
+                case Native.WM_MOVE:
+                    // A keyboard move to another display need not send WM_EXITSIZEMOVE.
                 case Native.WM_EXITSIZEMOVE:
                 case Native.WM_DISPLAYCHANGE:
-                    UpdateMonitor();
-                    if (fullscreen) FitMonitor();
+                    monitorDirty = true;
                     break;
                 case Native.WM_DPICHANGED:
                     DpiScale = (wp & 0xFFFF) / 96.0;
+                    monitorDirty = true;
                     if (!fullscreen && !hidden)
                     {
                         RECT* r = (RECT*)l;
@@ -480,6 +528,7 @@ namespace AimTrainer.Platform
 
         void LoseFocus()
         {
+            LostFocus = true;
             Focused = false;
             MouseDown = false;
             ReleaseMouse(false);

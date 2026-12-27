@@ -46,7 +46,7 @@ namespace AimTrainer.App
             {
                 Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
                 Directory.CreateDirectory(dir);
-                AppWindow w = new AppWindow("Aim Trainer", false);
+                AppWindow w = new AppWindow("Aim Trainer", false, true);
                 a = new App(w, false);
                 a.OpenData(dir);
                 a.SetOnline(AimTrainer.Online.OnlineBoard.ReadAddress(AppDomain.CurrentDomain.BaseDirectory));

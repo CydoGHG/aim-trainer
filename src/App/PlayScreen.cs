@@ -255,7 +255,7 @@ namespace AimTrainer.App
         public override void Draw(App a, Ui u)
         {
             long begin = Clock.Now;
-            bool focused = a.Headless || a.Win.Focused;
+            bool focused = (a.Headless || a.Win.Focused) && !a.Win.LostFocus;
             if (Aiming && (u.In.Escape || !focused))
             {
                 // Escape during the very first countdown goes back to the start panel.
