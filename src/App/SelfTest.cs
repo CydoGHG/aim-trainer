@@ -50,6 +50,7 @@ namespace AimTrainer.App
                     FriendsTest(server);
                     BrowserTest();
                     NavigationTest();
+                    RecoilTest();
                     WalkKeys();
                     RoundsTest();
                     SensTest(dir);
@@ -416,6 +417,7 @@ namespace AimTrainer.App
                 if (ok && info.ScoreRule == ScoreRule.Count) ok = RoundView.Hits(res.Run.Summary.Score) == hits;
                 Check(ok, info.Name + " ends after " + (info.Lives > 0 ? "the third miss" : info.Rounds + " rounds") + ", is ranked, and the single tries add up (" + won + " won)");
                 if (ok && info.IsFlash) ReplayTest(res);
+                if (ok && info.IsSpray) SprayReplayTest(res);
                 if (ok && info.IsSmoke) ReviewTest(res);
                 if (ok && info.Id == "counter_strafe") StopReviewTest(res);
             }

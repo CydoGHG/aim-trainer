@@ -830,6 +830,7 @@ namespace AimTrainer.Core
     /// <summary>A bullet hole of a spray drill.</summary>
     public struct BulletMark
     {
+        public double T; // Shot time on the same clock as the recorded click.
         public float Yaw, Pitch;
         public bool Hit;
     }

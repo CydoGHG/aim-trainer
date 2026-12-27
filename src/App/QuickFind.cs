@@ -22,7 +22,8 @@ namespace AimTrainer.App
             "movement keyboard bind keys strafe walking shift hud speed meter", "replay speed loop markers graph aim error",
             "interface ui theme appearance layout palette sidebar accent contrast motion menu fps startup default page",
             "practice settings hud timer time score clock countdown hit marker hints marks fps grid room arena race",
-            "target colour color size outline shape cube", "favorites favourites saved starred", "custom create own drills editor" };
+            "target colour color size outline shape cube", "favorites favourites saved starred", "custom create own drills editor",
+            "tracers spray rifle bullets impact marks visibility shot map trail glow brightness pulse" };
 
         readonly List<Entry> all = new List<Entry>(), shown = new List<Entry>();
         string query = "";
@@ -49,8 +50,8 @@ namespace AimTrainer.App
                 ScenarioInfo d = Scenarios.Get(id);
                 if (d != null) Add(d, "Saved");
             }
-            int[] order = { 2, 9, 5, 7, 10, 4, 3, 6, 8, 11, 12, 13, 14, 15, 16, 17, 18, 1 };
-            foreach (int i in order) all.Add(new Entry { Order = all.Count, Page = i, Title = App.destinations[i], Extra = terms[i], Group = i >= 9 && i <= 16 ? "Settings" : "Page" });
+            int[] order = { 2, 9, 5, 7, 10, 4, 3, 6, 8, 11, 12, 13, 14, 15, 19, 16, 17, 18, 1 };
+            foreach (int i in order) all.Add(new Entry { Order = all.Count, Page = i, Title = App.destinations[i], Extra = terms[i], Group = (i >= 9 && i <= 16) || i == 19 ? "Settings" : "Page" });
             foreach (ScenarioInfo d in Scenarios.All) if (ids.Add(d.Id)) Add(d, d.Group);
             foreach (OwnDrill custom in a.P.OwnDrills)
             {

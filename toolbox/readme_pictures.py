@@ -32,6 +32,7 @@ PICTURES = {
     "find": "10_find_smoke", "switch-drill": "63_progress_list",
     "crosshair": "82_settings_crosshair", "crosshair-ring": "82_settings_ring",
     "interface": "82_settings_interface", "practice": "82_settings_practice",
+    "spray": "39_spray_half", "spray-replay": "55_replay_spray_one", "recoil": "82_settings_recoil",
 }
 PLAYERS = [("overshooter", "Flies past a lot"), ("shaky tracker", "Shaky when tracking"),
            ("slow arm", "Slow on wide flicks"), ("all-rounder", "All-rounder")]

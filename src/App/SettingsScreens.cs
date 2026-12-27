@@ -209,7 +209,7 @@ namespace AimTrainer.App
             else u.TextMid("Version " + Program.Version, u.X0 + Ui.ContentW, 48, Theme.Small, Theme.Faint, false, 1);
             string[] tabs = inDrill ? inDrillTabs : settingTabs;
             int index = inDrill ? Math.Max(0, Array.IndexOf(inDrillPages, Tab)) : Tab;
-            index = u.Tabs(tabs, index, u.X0 + 172, 28, inDrill ? 432 : 812, Theme.Mid, !capture);
+            index = u.Tabs(tabs, index, u.X0 + 172, 28, inDrill ? 510 : 812, Theme.Mid, !capture);
             int tab = inDrill ? inDrillPages[index] : index;
             if (tab != Tab) { moveKeys.Cancel(); binding = -1; u.Focus(null); Tab = tab; }
             if (Tab != 1) preview = -1;
@@ -219,6 +219,7 @@ namespace AimTrainer.App
             if (Tab == 4) { CrosshairPage(a, u); return; }
             if (Tab == 5) { InterfacePage(a, u); return; }
             if (Tab == 6) { PracticePage(a, u); return; }
+            if (Tab == 7) { RecoilPage(a, u); return; }
             float x = u.X0, y = 92;
             const float lw = 530;
             u.Text("Name", x, y, Theme.Small, Theme.Muted);

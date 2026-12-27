@@ -500,6 +500,17 @@ void main() {
 
         V3 View(V3 world) { return new V3(world.Dot(right), world.Dot(up), world.Dot(forward)); }
 
+        /// <summary>Project a shot through the last scene camera, in pixels from the top left.
+        /// Keep its world direction fixed even if the player has turned since firing.</summary>
+        public bool TryProject(float yaw, float pitch, out float x, out float y)
+        {
+            V3 p = View(Direction(yaw, pitch));
+            if (p.Z <= 0.00001) { x = y = 0; return false; }
+            x = (float)((1 + p.X / (p.Z * tanX)) * width * 0.5);
+            y = (float)((1 - p.Y / (p.Z * tanY)) * height * 0.5);
+            return x >= 0 && x < width && y >= 0 && y < height;
+        }
+
         static uint Shade(uint c, double f)
         {
             uint r = (uint)Math.Min(255, ((c >> 16) & 255) * f + 0.5), g = (uint)Math.Min(255, ((c >> 8) & 255) * f + 0.5);

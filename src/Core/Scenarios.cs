@@ -662,7 +662,7 @@ namespace AimTrainer.Core
             cur.Spray.Land(i, aimYaw, aimPitch, out c.Yaw, out c.Pitch);
             c.Hit = Hit.Contains(k.Shape, mid.Yaw, mid.Pitch, k.RadiusDeg, c.Yaw, c.Pitch);
             rec.Clicks.Add(c);
-            marks[i].Yaw = c.Yaw; marks[i].Pitch = c.Pitch; marks[i].Hit = c.Hit;
+            marks[i].T = c.T; marks[i].Yaw = c.Yaw; marks[i].Pitch = c.Pitch; marks[i].Hit = c.Hit;
             firedAll++;
             if (c.Hit) { hitAll++; kills++; tally.Hit(0, false); } else { misses++; tally.Skip(1); }
             // Counted from the first one, so that rounding never adds up

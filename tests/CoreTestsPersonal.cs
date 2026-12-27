@@ -66,6 +66,8 @@ public static partial class CoreTests
                 ReduceMotion = true, HideBestScores = true, HideShortcuts = true, MenuLimit = 90, StartPage = 2, Arena = 3, GridOpacity = 37,
                 Countdown = 1, ResumeCountdown = 5, HitMarker = true, ShowFps = true, HideClock = true, HideScore = true, HideHints = true, HideMarks = true, HideRace = true };
             s.Bookmarks.Add("smoke_tap");
+            s.TracerMode = 1; s.TracerOrigin = 2; s.TracerLife = 187; s.TracerStrength = 64;
+            s.ImpactScale = 123; s.SprayPanel = 1; s.HideImpactPulse = s.HideSprayTrail = true;
             s.CrosshairSlots[0] = s.SightCode();
             True(s.ReadSight("AT1-113355-2-14-3-4-1-72-1-0-1-1-6"), "read sight");
             s.CrosshairSlots[2] = s.SightCode();
@@ -74,6 +76,15 @@ public static partial class CoreTests
             True(t.Palette == 2 && t.AccentIndex == 5 && t.Sidebar == 2 && t.LibraryLayout == 1 && t.StrongContrast && t.ReduceMotion && t.HideBestScores && t.HideShortcuts && t.MenuLimit == 90 && t.StartPage == 2, "interface round trip");
             True(t.Arena == 3 && t.GridOpacity == 37 && t.Countdown == 1 && t.ResumeCountdown == 5 && t.HitMarker && t.ShowFps && t.HideClock && t.HideScore && t.HideHints && t.HideMarks && t.HideRace, "practice round trip");
             True(t.SightCode() == s.SightCode() && t.CrosshairSlots[0] == s.CrosshairSlots[0] && t.CrosshairSlots[2] == t.SightCode(), "crosshair round trip");
+            True(t.TracerMode == 1 && t.TracerOrigin == 2 && t.TracerLife == 187 && t.TracerStrength == 64 &&
+                t.ImpactScale == 123 && t.SprayPanel == 1 && t.HideSprayTrail && t.HideImpactPulse, "recoil display round trip");
+            t.TracerMode = 7; t.TracerOrigin = -1; t.SprayPanel = 3; t.TracerLife = 0; t.TracerStrength = 999; t.ImpactScale = -1;
+            store.SaveSettings(t); t = store.LoadSettings();
+            True(t.TracerMode == 0 && t.TracerOrigin == 0 && t.SprayPanel == 0 && t.TracerLife == 60 &&
+                t.TracerStrength == 100 && t.ImpactScale == 60, "repair out-of-range recoil controls");
+            t.ResetRecoil();
+            True(t.TracerLife == 140 && t.TracerStrength == 85 && t.ImpactScale == 100 && !t.HideImpactPulse &&
+                !t.HideSprayTrail && !t.HideMarks && t.HideClock && t.SightCode() == s.SightCode(), "reset only recoil");
             t.ResetPractice();
             True(t.Arena == 0 && t.GridOpacity == 100 && t.Countdown == 3 && t.ResumeCountdown == 2 && !t.HitMarker && !t.HideRace && t.Palette == 2 && t.LibraryLayout == 1, "reset only practice");
             t.ResetInterface();

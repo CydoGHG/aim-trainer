@@ -20,7 +20,7 @@ namespace AimTrainer.App
             Scene(targets, count, covers, coverCount, new LiveFlash(), vfov, yaw, pitch, c);
         }
 
-        public void Scene(LiveTarget[] targets, int count, Occluder[] covers, int coverCount, LiveFlash flash, float vfov, double yaw, double pitch, SceneColors c, double elapsed = 0, BulletMark[] marks = null, int markCount = 0, double eyeX = 0)
+        public void Scene(LiveTarget[] targets, int count, Occluder[] covers, int coverCount, LiveFlash flash, float vfov, double yaw, double pitch, SceneColors c, double elapsed = 0, double eyeX = 0)
         {
             Begin3D(vfov, yaw, pitch, eyeX);
             for (int i = 0; i < count; i++)
@@ -31,7 +31,6 @@ namespace AimTrainer.App
                 D3.Target(t.Shape, t.Yaw, t.Pitch, t.RadiusDeg, color, c.Outline, c.OutlineColor);
                 if (t.Body && t.State == TargetState.Leave) D3.Mark(t.Yaw, t.Pitch, t.RadiusDeg, color);
             }
-            for (int i = 0; i < markCount; i++) D3.Target(TargetShape.Ball, marks[i].Yaw, marks[i].Pitch, 0.13f, marks[i].Hit ? Theme.Accent : Theme.Warn, true, 0xFF05080A);
             if (flash.Flying) D3.Projectile(flash);
             for (int i = 0; i < coverCount; i++)
                 if (covers[i].Spherical) D3.Smoke(covers[i], Settings.StillSmoke ? 0 : elapsed);
@@ -120,6 +119,7 @@ namespace AimTrainer.App
         bool heardFlight;
         string scopeText;
         readonly MoveKeyRow moveKeys = new MoveKeyRow();
+        readonly RecoilFeedback recoil = new RecoilFeedback();
         int raceSecond, ahead;      // the last full second and how many points ahead of the other run it was
 
         public PlayScreen(PlaySpec spec, Action<RunRecord> onDone, Action onQuit)
@@ -294,7 +294,9 @@ namespace AimTrainer.App
             }
 
             if (run.Walk.Plan != null) { a.BeginRooms(fov, run.Yaw, run.Pitch, ref run.Walk, run.TargetCount > 0, ref run.Targets[0], colors); a.End3D(); }
-            else a.Scene(run.Targets, run.TargetCount, run.Covers, run.CoverCount, run.Flash, fov, run.Yaw, run.Pitch, colors, run.Now, run.Marks, a.Settings.HideMarks ? 0 : run.MarkCount, run.Walk.X);
+            else a.Scene(run.Targets, run.TargetCount, run.Covers, run.CoverCount, run.Flash, fov, run.Yaw, run.Pitch, colors, run.Now, run.Walk.X);
+            if (run.Run.Info.IsSpray && run.TargetCount > 0 && run.MarkCount > 0)
+                recoil.Draw(a, u, run);
             float cx = u.W / 2, cy = u.H / 2;
             if (run.Scoped && zoom >= ScopeViewFrom)
             {
@@ -584,20 +586,20 @@ namespace AimTrainer.App
                 return;
             }
             if (u.Button("Settings", x + 32, y + 192, 134, Theme.Mid, Kind.Normal) || u.In.Destination == 9 || u.In.Destination == 10)
-            { EditView(a); return; }
+            { EditView(a, u.In.Destination == 9); return; }
             if (u.Button(spec.Step != null ? "Stop here" : "Quit", x + 174, y + 192, 134, Theme.Mid, Kind.Quiet)) onQuit();
         }
 
-        void EditView(App a)
+        void EditView(App a, bool sight)
         {
-            a.Go(new SettingsScreen { Tab = 4, ReturnTo = delegate { a.Go(this); } });
+            a.Go(new SettingsScreen { Tab = !sight && run.Run.Info.IsSpray ? 7 : 4, ReturnTo = delegate { a.Go(this); } });
         }
 
         void ReadyPanel(App a, Ui u)
         {
             u.Rect(0, 0, u.W, u.H, Theme.Shade);
-            if (!moveKeys.Waiting && (u.Button("Crosshair", u.W - 164, 24, 138, Theme.Mid, Kind.Normal) || u.In.Destination == 9 || u.In.Destination == 10))
-            { EditView(a); return; }
+            if (!moveKeys.Waiting && (u.Button(run.Run.Info.IsSpray ? "Recoil" : "Crosshair", u.W - 164, 24, 138, Theme.Mid, Kind.Normal) || u.In.Destination == 9 || u.In.Destination == 10))
+            { EditView(a, u.In.Destination == 9); return; }
             ScenarioInfo info = run.Run.Info;
             OpticInfo optic = Optics.Get(a.P.Game, spec.Options.OpticId);
             const float w = 560, pad = 36;

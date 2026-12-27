@@ -7,9 +7,9 @@ namespace AimTrainer.App
 {
     public sealed partial class SettingsScreen
     {
-        static readonly string[] settingTabs = { "General", "Audio", "Movement", "Replay", "Crosshair", "Interface", "Practice" };
-        static readonly string[] inDrillTabs = { "Crosshair", "Audio", "Practice" };
-        static readonly int[] inDrillPages = { 4, 1, 6 };
+        static readonly string[] settingTabs = { "General", "Audio", "Movement", "Replay", "Crosshair", "Interface", "Practice", "Recoil" };
+        static readonly string[] inDrillTabs = { "Crosshair", "Audio", "Recoil", "Practice" };
+        static readonly int[] inDrillPages = { 4, 1, 7, 6 };
         static readonly string[] keyLabels = { "Left", "Right", "Forward", "Back", "Walk" };
         static readonly string[] sideNames = { "Left", "Centre", "Right" };
         internal int Tab;

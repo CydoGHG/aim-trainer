@@ -434,7 +434,17 @@ static class PlatformTests
                 // An off-centre ball looks slightly stretched outwards; its middle moves by well under a pixel here.
                 Check(F("ball at yaw {0}, pitch {1}", at[i], at[i + 1]), Math.Abs(x - ex) < 0.2 && Math.Abs(y - ey) < 0.2,
                     F("at {0:0.00}, {1:0.00}, expected {2:0.00}, {3:0.00}", x, y, ex, ey));
+                float sx, sy;
+                Check("shot marker on rendered ball", d.TryProject((float)at[i], (float)at[i + 1], out sx, out sy)
+                    && Math.Abs(x - sx) < 0.25 && Math.Abs(y - sy) < 0.25, F("projected {0}, {1}", sx, sy));
             }
+            d.Begin(W, H, 36, 441, -31);
+            d.End();
+            float px, py;
+            Check("centre after turning and zooming", d.TryProject(81, -31, out px, out py) &&
+                Math.Abs(px - W * 0.5) < 0.001 && Math.Abs(py - H * 0.5) < 0.001, F("at {0}, {1}", px, py));
+            Check("no tracers behind or outside the view", !d.TryProject(261, 31, out px, out py) &&
+                !d.TryProject(81, 5, out px, out py), "behind camera and above viewport");
         }
     }
 
@@ -756,6 +766,13 @@ static class PlatformTests
             double area, x, y;
             Measure(p, W, out area, out x, out y);
             Check("Rect with scale 2", area == 60 * 10 && x == 50 && y == 45 && p[40 * W + 20] == Black && p[40 * W + 19] == White, "");
+
+            p = Paint(t, d, 2, delegate { d.Streak(25, 75, 175, 75, 5, Black); });
+            bool smooth = true;
+            for (int i = 51; i < 350; i++)
+                if ((p[150 * W + i] & 255) < (p[150 * W + i - 1] & 255)) smooth = false;
+            Check("continuous tracer fades and narrows from the impact", smooth && (p[150 * W + 54] & 255) < 14 &&
+                (p[150 * W + 346] & 255) > 240 && p[153 * W + 70] != White && p[153 * W + 330] == White, "");
 
             p = Paint(t, d, 1, delegate { d.Circle(200.3f, 150.7f, 40, Black); });
             Measure(p, W, out area, out x, out y);

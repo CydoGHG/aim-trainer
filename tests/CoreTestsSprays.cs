@@ -119,10 +119,12 @@ public static partial class CoreTests
                 float yaw = live[0].Yaw, pitch = live[0].Pitch;
                 run.OnMouse(t, yaw, pitch);
                 True(run.OnClick(t, yaw, pitch) && run.BulletsFired == before + 1, "the first bullet goes where you aim, at once");
+                double start = t;
                 run.Advance(t += (p.Length - 1) * 60 / p.PerMinute + 0.001);
                 True(run.BulletsFired == before + p.Length && run.GetMarks(holes) == p.Length, "whole magazine in time: {0}", run.BulletsFired - before);
                 for (int i = 0; i < p.Length; i++)
                 {
+                    Near(holes[i].T, start + i * 60 / p.PerMinute, 1e-6, "impact age starts at shot time");
                     Near((holes[i].Yaw - yaw) * Math.Cos(pitch * Math.PI / 180), p.X[i], 1e-3, "across");
                     Near(holes[i].Pitch - pitch, p.Y[i], 1e-3, "up");
                 }

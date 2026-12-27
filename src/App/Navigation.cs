@@ -13,7 +13,7 @@ namespace AimTrainer.App
         internal bool Finding { get { return find != null; } }
         static readonly string[] railNames = { "Find", "Home", "Drills", "Training", "Daily", "Progress", "Ranks", "Board", "Sens", "Crosshair", "Settings" };
         internal static readonly string[] destinations = { "Find a drill or setting", "Home", "All drills", "Training", "Daily challenge", "Progress", "Ranks",
-            "Leaderboard", "Sensitivity finder", "Crosshair", "Settings", "Audio", "Movement", "Replay settings", "Interface", "Practice settings", "Targets", "Bookmarks", "Own drills" };
+            "Leaderboard", "Sensitivity finder", "Crosshair", "Settings", "Audio", "Movement", "Replay settings", "Interface", "Practice settings", "Targets", "Bookmarks", "Own drills", "Recoil" };
 
         bool MenuPage(Screen s)
         {
@@ -69,9 +69,9 @@ namespace AimTrainer.App
             U.Focus(null);
             if (n == 0) { OpenFind(); return; }
             if (n == 1) { Home(); return; }
-            if (n >= 9 && n <= 15)
+            if ((n >= 9 && n <= 15) || n == 19)
             {
-                int tab = n == 9 ? 4 : n == 10 ? 0 : n < 14 ? n - 10 : n - 9;
+                int tab = n == 19 ? 7 : n == 9 ? 4 : n == 10 ? 0 : n < 14 ? n - 10 : n - 9;
                 SettingsScreen prefs = Current as SettingsScreen;
                 if (prefs != null) prefs.Tab = tab;
                 else Navigate(new SettingsScreen { Tab = tab });
@@ -178,6 +178,8 @@ namespace AimTrainer.App
                 case 2: case 18:
                     for (int i = 0; i < 4; i++) Box(-8 + 10 * (i % 2), -8 + 10 * (i / 2), 6, 6);
                     break;
+                case 19:
+                    u.Ring(x - 4, y - 5, 4, 1.7f, c); L(-1, -2, 8, 8); L(-5, 0, 0, 6); break;
                 case 3:
                     Box(-7, -7, 14, 16); L(-3, -9, 3, -9); L(-4, 1, -1, 4); L(-1, 4, 4, -2); break;
                 case 4:

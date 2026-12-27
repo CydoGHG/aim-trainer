@@ -192,6 +192,7 @@ namespace AimTrainer.App
             playing = false;
             if (i < 0) return;
             FlickResult f = items[i];
+            if (spray) LoadBullets(an.Spray.Sprays[i]);
             t0 = f.StartT;
             t1 = Math.Max(f.EndT, f.StartT + 0.05) + 0.05;
             t = t1;
@@ -516,6 +517,7 @@ namespace AimTrainer.App
                 u.TextMid(vals[i], rx + rw, y + 16, Theme.Body, Theme.Text, false, 1);
                 y += 32;
             }
+            if (spray && !whole) BulletControls(u, rx, u.H - 260, rw);
         }
 
         void PeekNumbers(FlickResult f, out string[] names, out string[] vals)

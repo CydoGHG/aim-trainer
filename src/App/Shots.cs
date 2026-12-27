@@ -395,6 +395,7 @@ namespace AimTrainer.App
             Show("82_settings_crosshair", new SettingsScreen { Tab = 4 });
             Show("82_settings_interface", new SettingsScreen { Tab = 5 });
             Show("82_settings_practice", new SettingsScreen { Tab = 6 });
+            Show("82_settings_recoil", new SettingsScreen { Tab = 7 });
             AppSettings keep = a.Settings;
             a.Settings = new AppSettings { Palette = 1, AccentIndex = 2, Sidebar = 1, Arena = 1, HitMarker = true, ShowFps = true };
             a.Settings.CrosshairSlots[0] = a.Settings.SightCode();
@@ -628,6 +629,8 @@ namespace AimTrainer.App
             Playing("39_memory_wrong", "memory", null, 1, false, delegate(RunSession r) { return r.TargetCount == 0 && r.Run.LastEnd == TryEnd.WrongShot; });
             Count("39_memory_hint", "memory");
             Playing("39_spray_half", "spray_heavy", null, 1, false, delegate(RunSession r) { return r.Run.BulletsFired % 30 == 14; });
+            Playing("39_spray_light", "spray_light", null, 1, false, delegate(RunSession r) { return r.MarkCount == 10; });
+            Playing("39_spray_quick", "spray_quick", null, 1, false, delegate(RunSession r) { return r.MarkCount == 19; });
             Playing("39_spray_done", "spray_heavy", null, 1, false, delegate(RunSession r) { return r.MarkCount == 30; });
             Count("39_spray_hint", "spray_light");
             Playing("39_strafe_run", "counter_strafe", null, 1, false, delegate(RunSession r) { return r.TargetCount > 0 && r.Targets[0].State == TargetState.Waiting && Math.Abs(r.Walk.X) > 1; });

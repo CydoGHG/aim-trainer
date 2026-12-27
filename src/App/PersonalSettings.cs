@@ -99,7 +99,7 @@ namespace AimTrainer.App
             Option(u, "Live score", "Show points or hits as you play.", ref s.HideScore, rx, 231, true);
             Option(u, "Race difference", "Show how far ahead or behind you are when racing.", ref s.HideRace, rx, 297, true);
             Option(u, "Hit marker", "Briefly mark each hit around the crosshair.", ref s.HitMarker, rx, 363);
-            Option(u, "Bullet marks", "Show where your shots landed in spray drills.", ref s.HideMarks, rx, 429, true);
+            Option(u, "Bullet marks", "Keep spray impacts visible. Adjust tracers in Recoil.", ref s.HideMarks, rx, 429, true);
             Option(u, "Frame rate", "Show frames per second in the top right during play.", ref s.ShowFps, rx, 495);
             u.Divider(rx, 577, 500);
             u.Text("These controls leave scoring and replay data unchanged.", rx, 594, Theme.Small, Theme.Muted);

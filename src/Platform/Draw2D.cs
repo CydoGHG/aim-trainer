@@ -241,6 +241,15 @@ void main() {
             SegmentPx(x0 * scale, y0 * scale, x1 * scale, y1 * scale, w / 2, 0, 0, 0, 0, color);
         }
 
+        /// <summary>A single smooth streak, bright at the first point and fading out at the second.</summary>
+        public void Streak(float x0, float y0, float x1, float y1, float lineWidth, uint color)
+        {
+            float w = lineWidth * scale;
+            if (!(w > 0)) return;
+            if (w < 1) { color = Fade(color, w); w = 1; }
+            SegmentPx(x0 * scale, y0 * scale, x1 * scale, y1 * scale, w / 2, 0, 0, 0, 0, color, true);
+        }
+
         /// <summary>
         /// Joined line through count points given as x, y pairs. Neighbouring pieces are cut where they meet, so
         /// a see-through line keeps an even colour. Points closer than a pixel or so are merged.
@@ -289,7 +298,7 @@ void main() {
             return -1;
         }
 
-        void SegmentPx(float ax, float ay, float bx, float by, float half, float cutAx, float cutAy, float cutBx, float cutBy, uint color)
+        void SegmentPx(float ax, float ay, float bx, float by, float half, float cutAx, float cutAy, float cutBx, float cutBy, uint color, bool taper = false)
         {
             float dx = bx - ax, dy = by - ay, len = (float)Math.Sqrt(dx * dx + dy * dy);
             if (len > 0) { dx /= len; dy /= len; } else { dx = 1; dy = 0; }
@@ -301,7 +310,9 @@ void main() {
                 float x = ax + dx * along - dy * across, y = ay + dy * along + dx * across;
                 float sideA = cutAx == 0 && cutAy == 0 ? 1 : (x - ax) * cutAx + (y - ay) * cutAy;
                 float sideB = cutBx == 0 && cutBy == 0 ? 1 : (bx - x) * cutBx + (by - y) * cutBy;
-                Set(v + i, x, y, along, across, len, half, sideA, sideB, color, Segment);
+                // Interpolate line radius and premultiplied colour along the same quad.
+                bool tail = taper && along > 0;
+                Set(v + i, x, y, along, across, len, tail ? half * 0.35f : half, sideA, sideB, tail ? 0u : color, Segment);
             }
         }
 

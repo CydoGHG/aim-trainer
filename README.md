@@ -143,8 +143,20 @@ freeze the surface. The cover and timing stay the same.
 Other situations include friend or enemy, enemies behind you, and survival, where every enemy is faster than the last.
 Memory lights up three to six targets, and you hit them in the same order. The replay shows where you lost it.
 
-Spray control has three patterns: a light rifle, a heavy rifle and a machine pistol. They are made by hand to feel like
-real weapons, so they are approximate. You see your own pull on top of the perfect one, and from which bullet on it drifts.
+**Spray control** uses three hand-made patterns for the light rifle, heavy rifle and machine pistol.
+Hold fire and follow the tracer to the newest impact. Mint dots mark hits and amber diamonds mark misses.
+The map stays centred on the target as you pull down. Its strip shows each bullet in firing order.
+
+Open [**Settings → Recoil**](docs/readme/recoil.png) or search for `tracers` with **Ctrl+K**. Preview each weapon,
+change the tracer length, origin, brightness and lifetime, or move the map to the other side. You can also hide
+the map, ring, marks, trail and tracers independently. During a spray, **Esc → Settings** opens these controls.
+
+In **Replay → One spray**, click the strip or step through the bullets. The same number marks the impact
+and your hand position. The readout shows the time from the first shot and the horizontal and vertical error.
+
+| Heavy rifle in play | A missed shot in the replay |
+|---|---|
+| ![A tracer ending at the newest shot with an enlarged impact map in the corner](docs/readme/spray.png) | ![Bullet 20 on both charts with its time and offset from the target](docs/readme/spray-replay.png) |
 
 **Counter-strafe** trains you to run, brake and fire one accurate shot. **Peek and shoot** adds a return to cover.
 **Clear the rooms** lets you move with WASD through sixteen rooms with one hidden enemy each. The replay shows

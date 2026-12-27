@@ -11,6 +11,8 @@ namespace AimTrainer.Core
         public int MenuLimit = 144, GridOpacity = 100;
         public int Countdown = 3, ResumeCountdown = 2;
         public bool HideClock, HideScore, HideHints, HitMarker, ShowFps, HideMarks;
+        public int TracerMode, TracerOrigin, TracerLife = 140, TracerStrength = 85, ImpactScale = 100, SprayPanel;
+        public bool HideImpactPulse, HideSprayTrail;
         public int CrosshairType, CrosshairGap = 3, CrosshairWidth = 2, CrosshairOutline = 2;
         public int CrosshairOpacity = 100, CrosshairDot, CrosshairRim, ScopeSight, MovementGap = 7;
         public string[] CrosshairSlots = new string[3];
@@ -31,6 +33,13 @@ namespace AimTrainer.Core
             HideClock = HideScore = HideHints = HitMarker = ShowFps = HideMarks = HideRace = false;
         }
 
+        public void ResetRecoil()
+        {
+            TracerMode = TracerOrigin = SprayPanel = 0;
+            TracerLife = 140; TracerStrength = 85; ImpactScale = 100;
+            HideImpactPulse = HideSprayTrail = HideMarks = false;
+        }
+
         internal void RepairAppearance()
         {
             Palette = Choice(Palette, 3); AccentIndex = Choice(AccentIndex, 5);
@@ -38,6 +47,9 @@ namespace AimTrainer.Core
             GridOpacity = Limit(GridOpacity, 0, 100);
             if (MenuLimit != 60 && MenuLimit != 90 && MenuLimit != 120 && MenuLimit != 144) MenuLimit = 144;
             Countdown = Limit(Countdown, 1, 5); ResumeCountdown = Limit(ResumeCountdown, 1, 5);
+            TracerMode = Choice(TracerMode, 2); TracerOrigin = Choice(TracerOrigin, 2); SprayPanel = Choice(SprayPanel, 2);
+            TracerLife = Limit(TracerLife, 60, 240); TracerStrength = Limit(TracerStrength, 10, 100);
+            ImpactScale = Limit(ImpactScale, 60, 200);
             CrosshairType = Choice(CrosshairType, 3); CrosshairSize = Limit(CrosshairSize, 1, 24);
             CrosshairWidth = Limit(CrosshairWidth, 1, 8); CrosshairGap = Limit(CrosshairGap, 0, 20);
             CrosshairOutline = Limit(CrosshairOutline, 0, 4); CrosshairOpacity = Limit(CrosshairOpacity, 10, 100);
